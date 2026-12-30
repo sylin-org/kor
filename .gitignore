@@ -1,0 +1,16 @@
+# Local probes and build output
+.tmp/
+target/
+__pycache__/
+*.py[cod]
+
+# Local configuration and editor state
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db

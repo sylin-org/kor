@@ -1,0 +1,27 @@
+# KoR
+
+> A Rust meta-framework for business applications, currently in design. A rule written for one use should still be useful to a contributor writing a new framework years later.
+
+KoR:Prelude has no Cargo workspace or published runtime. Examples show proposed behavior. The repository is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
+
+## Start here
+
+- [First application](README.md) follows a ticket from a save into a live queue and a report.
+- [Vision](VISION.md) explains the [six founding laws](VISION.md#six-founding-laws) and the cost of changing a business decision.
+- [Documentation](docs/README.md) separates adopted decisions, plans and historical studies.
+- [Agent guidance](AGENTS.md) sets the engineering boundaries. [Contributing](CONTRIBUTING.md) gives the checks available today.
+- [Security](SECURITY.md) covers private reporting and the intended trust boundaries. [AI disclosure](AI-DECLARATION.md) records how maintainers use and verify assisted work.
+
+## Find the relevant contract
+
+- [Revision 8 decision ledger](docs/architecture/decisions.md#6-revision-8-decision-ledger) and [developer sovereignty](docs/architecture/developer-sovereignty.md) govern current work. ADR-003 is deprecated.
+- [Identity](docs/architecture/decisions.md#identity-and-construction) belongs to the domain. [A detached save](docs/architecture/decisions.md#saving-a-value) creates. A tracked edit checks the complete observation. An explicit upsert requests replacement.
+- [Persisted, queryable and permitted state](docs/architecture/decisions.md#persisted-queryable-and-permitted-state) answer separate questions. A view has no edit stamp. A protected field remains an ordinary Rust value.
+- [Support walkthrough](docs/guides/support.md) covers assignments, publication and live updates. [Subscription service](docs/guides/application-experience.md) tests what a late change costs a maintainer.
+
+## Investigate a design
+
+- [Contributor composition](docs/study/composability.md) and [contributor sovereignty](docs/study/contributor-sovereignty.md) ask what a third-party crate can build using public APIs.
+- [Value placement](docs/study/value-placement.md) separates ownership from the choice of storage. [Serving](docs/study/serving.md) explores REST and MCP publication.
+- [Prototype epic](docs/plans/prototype.md) proposes experiments to decide what belongs in core. [Delivery plan](docs/plans/delivery.md) defines the milestones and [M0 acceptance cases](docs/plans/delivery.md#m0-acceptance-cases).
+- [Study archive](docs/study/2026-12-29-preliminary/README.md) preserves dated findings and historical briefs. Check the cited revision before reusing one.
