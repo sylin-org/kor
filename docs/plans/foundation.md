@@ -598,6 +598,12 @@ Both operations accept ordinary Rust functions. Their bodies are opaque. Contrib
 
 Run all three cases in a standalone host, a nested suite and a second concurrent app. Use independent packages for the target, two extensions and the consumers. Give each the same public contracts a third party receives. Repeat with reporting off. No application entry point should have to name the internal phases.
 
+The [combined host](../../core/kor/tests/extensions/tests/combined.rs) ran the indexer and archive in two concurrent apps. A standalone host selected its local worker and a nested suite explicitly chose a development preview. Both consumed the same command definitions. Their region, destination and public decisions stayed separate. The host read the chosen rows through LinqR with reporting off. With reporting enabled, it rendered the same decision in a `BootSection`.
+
+Removing the archive affected the table without blocking the key command. The actual rebuild lost the path command, kept the key command and left the standalone host unchanged. A separate call chose a deferred destination. The missing development input prevented the command from running. The next local choice succeeded without changing the saved host decisions.
+
+This proves selection and command execution. The sample computes the selected destination and record address. It makes no network delivery or durability claim.
+
 ### F12.3 · Remove the contributors
 
 Run on native Rust 1.89 and stable. Compile for `wasm32-unknown-unknown`. Deliberately permit a development-only choice in production, lose one fact, cross-wire two placements, erase an origin and allow late mutation. Each failure must be observable. Remove the examples and every optional dependency. Recheck the portable graph, the seven founding laws and the smallest surviving public surface. This closes Wave 1D.

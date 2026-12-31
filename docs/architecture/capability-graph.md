@@ -97,6 +97,8 @@ flowchart LR
 - A target calls [`assemble(menu)`](../../core/kor/README.md#combine-declarations-before-startup). The existing catalog selects the literal inputs visible at that installation. The target's function gets a slice with their origins and returns one owned result. It can accept zero declarations. The target defines conflicts and meaningful ordering.
 - An embedding host can use [`build_if(review)`](../../core/kor/README.md#review-choices-before-installation). It sees the resolved choices and their origins after assembly, while every owner is still unattached. The host has no need to run a fallible acquisition just to inspect its route. A successful review installs that same composition. Plain `build()` skips the snapshot.
 
+The [combined host](../../core/kor/tests/extensions/tests/combined.rs) uses the graph in both directions. Its chosen destination yields an advisory even with reporting off. Removing a contributor changes the menu. The key command still answers in the caller's region. Only a rebuild tells the host which verbs the menu author retained.
+
 Assembly works on definitions. `provide`, `acquire` and role constructors remain demand-driven. A contributor can use `Scope` to interpret a request when the work runs. No one needs to pass a region through the catalog to get it to both consumers.
 
 ## App establishes the root scope

@@ -1,38 +1,16 @@
 #![forbid(unsafe_code)]
 
 use kor::explain::{Selection, SettingOrigin};
-use kor::{
-    App, AppBuilder, CompositionError, Lifecycle, LinqSource, Module, Scope, Setting, acquire,
-    managed, provide,
-};
+use kor::{App, AppBuilder, CompositionError, Lifecycle, LinqSource, Scope, acquire, managed};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{self, Sender};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-struct Development;
-struct AllowLocal;
-struct DurableQueue;
-struct Destination(String);
-struct Dispatch(String);
-const WORKER: Setting<u16> = Setting::new("queue.worker", 1);
+mod support;
+use support::{AllowLocal, Destination, Development, Dispatch, WORKER, routes};
 
-// A contributor supplies alternatives. Only the host opts into either one.
-fn routes(reverse: bool) -> Result<Module, CompositionError> {
-    let preview = provide(|_: &Development| Destination("preview".into()));
-    let local = provide(|_: &AllowLocal, id: &u16| Destination(format!("worker-{id}")));
-    let mut choices = [("preview", preview), ("local", local)];
-    if reverse {
-        choices.reverse();
-    }
-    let mut module = Module::new().with_named("worker", WORKER.offer())?;
-    for (name, route) in choices {
-        module = module.with_named(name, route)?;
-    }
-    Ok(module
-        .select::<Destination>("local")
-        .with(provide(|to: &Destination| Dispatch(to.0.clone()))))
-}
+struct DurableQueue;
 
 struct Listener(Sender<()>);
 impl Lifecycle for Listener {
