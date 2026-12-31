@@ -19,6 +19,24 @@ pub struct Related<P: Record, C: Record> {
     pub(crate) bound: Arc<Bound>,
 }
 
+// A writer must account for the other table even in a host that only
+// mounts this end. Both contracts change when either model gains a bin.
+// Ordinary pairs keep their original bytes. An old writer cannot match
+// a contract whose count or parent check now depends on membership.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Retention {
+    parent: bool,
+    children: bool,
+}
+
+impl Retention {
+    fn attach(self, bytes: &mut Vec<u8>) {
+        if self.parent || self.children {
+            bytes.extend([0xfa, u8::from(self.parent), u8::from(self.children)]);
+        }
+    }
+}
+
 /// Counts of distinct (tenant, referenced key) pairs across the store.
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
 pub struct Audit {
@@ -62,7 +80,11 @@ impl<P: Record> Table<P> {
         }
         let p = kor_data::rules::<P>().map_err(|_| Error::Incompatible)?;
         let c = kor_data::rules::<C>().map_err(|_| Error::Incompatible)?;
-        self.install_pair(children, &p, &c, &a.names().collect::<Vec<_>>())
+        let retention = Retention {
+            parent: kor_data::retains::<P>().map_err(|_| Error::Incompatible)?,
+            children: kor_data::retains::<C>().map_err(|_| Error::Incompatible)?,
+        };
+        self.install_pair(children, &p, &c, &a.names().collect::<Vec<_>>(), retention)
             .await
     }
 
@@ -72,6 +94,7 @@ impl<P: Record> Table<P> {
         parent_policy: &Policy<P>,
         child_policy: &Policy<C>,
         keys: &[&'static str],
+        retention: Retention,
     ) -> Result<SchemaChange, Error> {
         let (Some(bound), Some(other)) = (&self.limit, &children.limit) else {
             return Err(Error::Incompatible);
@@ -82,12 +105,14 @@ impl<P: Record> Table<P> {
         {
             return Err(Error::Incompatible);
         }
-        let p = self.requirements(parent_policy)?;
-        let c = children.requirements(child_policy)?;
+        let mut p = self.requirements(parent_policy)?;
+        let mut c = children.requirements(child_policy)?;
+        retention.attach(&mut p);
+        retention.attach(&mut c);
         let parent_work = self.auxiliary()?;
         let child_work = children.auxiliary()?;
-        let parent = self.scoped_layout(keys.iter().copied())?;
-        let child = children.scoped_layout(keys.iter().copied())?;
+        let parent = self.scoped_layout(keys.iter().copied(), retention.parent)?;
+        let child = children.scoped_layout(keys.iter().copied(), retention.children)?;
         let dialect = bound.dialect;
         self.db
             .transaction(move |session| {
@@ -163,7 +188,7 @@ impl<P: Record, C: Record> Related<P, C> {
         children: &Policy<C>,
     ) -> Result<SchemaChange, Error> {
         self.parent
-            .install_pair(&self.children, parent, children, &[])
+            .install_pair(&self.children, parent, children, &[], Retention::default())
             .await
     }
 
@@ -316,30 +341,67 @@ impl Bound {
         Ok(Some(params[owner].clone()))
     }
 
+    pub fn verify(
+        &self,
+        session: &mut dyn Session,
+        writing: &Layout,
+        required: &[u8],
+    ) -> Result<Retention, Error> {
+        let actual = contract::locked(session, self.dialect, &writing.name)?;
+        let retention = match actual.strip_prefix(required) {
+            Some([]) => Retention::default(),
+            Some([0xfa, parent @ 0..=1, children @ 0..=1]) if *parent + *children > 0 => {
+                Retention {
+                    parent: *parent == 1,
+                    children: *children == 1,
+                }
+            }
+            _ => return Err(Error::Incompatible),
+        };
+        let own = if writing.name == self.parent.name {
+            retention.parent
+        } else {
+            retention.children
+        };
+        if own != writing.retained() {
+            return Err(Error::Incompatible);
+        }
+        Ok(retention)
+    }
+
     pub fn check(
         &self,
         session: &mut dyn Session,
         partition: &Partition,
         key: Value,
+        retention: Retention,
     ) -> Result<(), Error> {
-        self.audit(session, Some((partition, key)))?.require()
+        self.audit(session, Some((partition, key, retention)))?
+            .require()
     }
 
     pub(crate) fn audit(
         &self,
         session: &mut dyn Session,
-        focus: Option<(&Partition, Value)>,
+        focus: Option<(&Partition, Value, Retention)>,
     ) -> Result<Audit, Error> {
         let tenant = quote(TENANT);
         let owner = quote(&self.children.columns[self.owner].name);
         let mut params = self.values.clone();
         let mut group = String::new();
         let mut join = String::new();
-        let filter = if let Some((scope, key)) = focus {
+        let filter = if let Some((scope, key, retention)) = focus {
             let ts = slot(self.dialect, params.len());
             let ks = slot(self.dialect, params.len() + 1);
             params.extend([Value::I64(scope.tenant.0), key]);
             let mut filter = format!(" AND {tenant} = {ts} AND {owner} = {ks}");
+            let archived = quote(crate::mapping::ARCHIVED);
+            if retention.children {
+                filter.push_str(&format!(" AND NOT {archived}"));
+            }
+            if retention.parent {
+                join.push_str(&format!(" AND NOT p.{archived}"));
+            }
             // The parent and the count must agree on every coordinate.
             for (name, value) in scope.keys.iter() {
                 let column = quote(&crate::mapping::scope_column(name)?);

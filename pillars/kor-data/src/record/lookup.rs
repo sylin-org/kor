@@ -75,6 +75,7 @@ impl<T: Record> FindMany<T> {
                         route: receipt.route,
                         source: receipt.source.clone(),
                         revision: receipt.revision,
+                        archived: receipt.archived,
                         partition: receipt.partition.clone(),
                     },
                 });

@@ -27,8 +27,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 | Capability | What works in Prelude | What the next author should be able to add |
 | --- | --- | --- |
 | **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries, tracked edits and [interchangeable relational stores](capability-families.md#what-counts-as-swappable). A [running app](../../poc/0/partitions/tests/routes.rs) can choose a source for each operation. | Reconcile commands that read several records and retry on the same owner. |
-| **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership for a subject. [Data and an attachment consumer](../../poc/0/partitions/README.md) read the same keys. The host can use the same keys to choose a database or share one table. | Keep the branch and grant in force when a caller opens the recycle bin. |
-| **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and committed transitions have working examples. | An independent Archive contributor changes which tickets count as live. Lookups, pages, direct writes, restores and watches all honor that choice alongside branch isolation. |
+| **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership for a subject. [Data and an attachment consumer](../../poc/0/partitions/README.md) read the same keys. The host can use the same keys to choose a database or share one table. | Carry the same membership into a published operation and a durable reaction. |
+| **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and committed transitions have working examples. | Carry the branch, [archive](../../poc/0/archive/README.md) and grant through retries and durable consequences. |
 | **EntityController experience** | The [serving study](../study/serving.md) is a proposal. Managing a model today assembles local rules. | Publish a conventional REST resource in one decision. A team can also offer just the triage queue and its assignment action. Web and MCP can each use that operation on their own. |
 
 [M0.1](../plans/delivery.md#m01-domain-evidence) gives the Entity two independent consumers. A [delivery contributor](../../core/kor/README.md#mark-a-field-for-a-delivery-contributor) can inspect a field hint before a host exists. Data uses the complete declared paths to check a mapping. A protected field can be absent from a query, and a queryable field can be protected. Neither fact decides who may see the value.
@@ -38,6 +38,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 [M0.3a](../plans/delivery.md#m03a-scope-evidence) connects [F7](#what-travels-with-the-work) and [F12](#which-connections-can-an-author-reuse). A contributor declares a [scope key](../../core/kor/README.md#share-a-subjects-scope) for a subject. Consumers can inspect the names at build time. Each operation needs a value for every declared key. The relational family applies them before a count or projection. The library consumer uses them to look up a version. A job can still use the shared catalog without any of those facts.
 
 [M0.3b](../plans/delivery.md#m03b-routing-evidence) separates three questions. A [partition](../../pillars/kor-data/src/provider.rs) identifies the scope inside a store. A [route](../../pillars/kor-data/README.md#choose-the-store-for-this-operation) selects the binding for a read or write. The tracked record remembers that binding. For a [grouped save](../../pillars/kor-data/README.md#save-edits-together), distinct bindings can share a transaction only if their family can submit the entire group to the same owner.
+
+[M0.3c](../plans/delivery.md#m03c-pipeline-evidence) keeps identity separate from membership. A [recycle bin](../../poc/0/partitions/README.md#open-the-branchs-recycle-bin) changes which rows appear. The same partition, source, key and revision history survive. [A live answer](../../poc/0/live/tests/archive.rs) also respects the caller’s permit. [A capacity check](../../poc/0/partitions/tests/archive_capacity.rs) counts every live assignment in the partition, even if the caller cannot see it.
 
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows apply when the application opts into branch isolation. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
@@ -59,7 +61,11 @@ flowchart TD
     Declaration -->|model checks| Rules["Data · combine rules for this host"]
     Parts -->|installed checks| Rules
     Rules --> Data
-    Archive["Independent Archive contributor"] --> Data
+    Archive["Independent Archive contributor"] --> Parts
+    Parts --> Membership["Data · live, archived or both"]
+    Membership --> Data
+    Membership -->|live records in business scope| Limits["Family · validate related writes"]
+    Owner --> Limits
     Questions -->|filter or select a view| Data
     Declaration -->|complete field paths| Data
     Data --> Entity["Entity · require, query, save"]

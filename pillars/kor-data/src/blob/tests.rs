@@ -145,6 +145,7 @@ fn a_provider_can_take_the_parameters_without_copying_the_pending_bytes() {
         content: Blob::from(b"exact bytes".as_slice()),
     };
     let proposal = Proposal {
+        retained: false,
         record: &record,
         partition: crate::provider::Partition {
             tenant: Tenant(9),

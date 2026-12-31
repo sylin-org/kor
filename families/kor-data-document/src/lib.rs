@@ -169,7 +169,7 @@ fn prepare<T: HasKey>(
     fetch: Fetch,
     tracked: bool,
 ) -> Result<(DocPipeline, Vec<Scalar>), Error> {
-    let (plan, params) = managed::lower(tenant.0, visible, question, fetch, tracked)
+    let (plan, params) = managed::lower(tenant.0, None, visible, question, fetch, tracked)
         .map_err(|_| Error::Unsupported)?;
     if plan.is_multi_relation() || plan.mandatory_scope.is_empty() {
         return Err(Error::Unsupported);
@@ -197,19 +197,18 @@ fn prepare<T: HasKey>(
 impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
     fn read(
         &self,
-        partition: &kor_data::provider::Partition,
-        visible: Option<&Rule<T>>,
+        scope: &kor_data::provider::ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        if !partition.keys.is_empty() {
+        if scope.rows.is_some() || !scope.partition.keys.is_empty() {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let prepared = prepare(
             P::DIALECT,
-            partition.tenant,
-            visible,
+            scope.partition.tenant,
+            scope.visible,
             question,
             fetch,
             tracked,
@@ -229,7 +228,11 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
                     } else {
                         None
                     };
-                    Ok(Observation { values, revision })
+                    Ok(Observation {
+                        values,
+                        revision,
+                        archived: false,
+                    })
                 })
                 .collect()
         })
@@ -238,6 +241,9 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
 
 impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
+        if proposal.retained() {
+            return Box::pin(async { Err(kor_data::Error::Incompatible) });
+        }
         let (partition, values, intent, policy) = proposal.into_parts();
         if !partition.keys.is_empty() {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });

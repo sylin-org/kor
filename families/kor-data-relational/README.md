@@ -25,6 +25,16 @@ The [mapping](src/mapping.rs) adds a private binary column for each key. The pri
 
 The original administrative operations, including `verify`, `audit`, adoption and handoff, expect the original layout. They refuse additional scope columns. Provisioning also refuses scoped content and scoped outbox records until those operations can preserve the full key. An [attachment consumer](../../poc/0/library/README.md) can already apply its own scoped name index independently.
 
+## Retain removed records
+
+A managed table with retention has a private `__kor_archived` flag. It keeps one row, key and revision sequence. Archiving leaves unique values reserved. The [read compiler](src/read.rs) adds membership to the mandatory LinqR conditions. Complete rows carry the flag alongside the revision. A plain projection can filter on the flag without returning it.
+
+[Archive and restore](src/write.rs) compare the full record in the modifying statement. A create conflicts with an occupied key. An upsert can replace only a live row. An ordinary edit also needs the matching revision. The [staffing rule](src/limit.rs) uses every live assignment in the partition, including assignments outside the caller’s view.
+
+The two ends of a relationship can opt in separately. A change to either end marks both writer contracts. A process managing only tickets learns from its own contract whether a referenced agent must be live. An older writer expecting the previous bytes refuses. Unrelated tables and relationships without retention keep their original layout and contract.
+
+Use `ensure_managed` or `ensure_related` on fresh tables. Neither migrates existing rows. Tables with content or durable work refuse retention until those operations can account for it. [Archive cases](../../poc/0/partitions/tests/archive.rs) · [Related writers](../../poc/0/partitions/tests/archive_capacity.rs)
+
 ## Keep one value unique
 
 A required field marked `#[unique]` can occur once per tenant. With an additional key named `tenant`, the index includes its value alongside the original tenant. A narrower branch cannot split that guarantee, even for a [business key](../../poc/0/partitions/tests/unique.rs). The database enforces the declaration on creates, edits and replacements. Text comparisons are exact and case-sensitive. Multiple declarations protect each field independently. Optional fields need a decision about nulls and are refused here.

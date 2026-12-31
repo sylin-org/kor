@@ -270,6 +270,7 @@ impl<T: HasKey> Table<T> {
         // A model-wide choice targets named fields. Fixed siblings keep
         // their placement. With no named fields the request cannot be met.
         let requested = match intent {
+            Intent::Archive(_) | Intent::Restore(_) => return Err(Refusal::Incompatible),
             Intent::Create | Intent::Replace => Destination::<T>::preferred(),
             Intent::Edit(_) => Destination::<T>::scoped(),
         };

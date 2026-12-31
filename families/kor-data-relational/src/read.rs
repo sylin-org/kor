@@ -44,13 +44,14 @@ pub(crate) fn fields<T: HasKey>() -> Result<(Vec<String>, Vec<String>), Error> {
 
 pub(crate) fn lower<T: HasKey>(
     tenant: i64,
+    rows: Option<kor_data::provider::Rows>,
     visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
     fetch: Fetch,
     tracked: bool,
 ) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
     check_aliases::<T>()?;
-    managed::lower(tenant, visible, question, fetch, tracked).map_err(refusal)
+    managed::lower(tenant, rows, visible, question, fetch, tracked).map_err(refusal)
 }
 
 #[cfg(test)]
@@ -77,11 +78,19 @@ mod tests {
     #[test]
     fn tenant_precedes_the_window_and_only_whole_rows_get_a_stamp() {
         let (meta, value) = fields::<Task>().unwrap();
-        assert_eq!(meta, ["left_tenant", "left_revision"]);
+        assert_eq!(meta, ["left_tenant", "left_revision", "left_archived"]);
         assert_eq!(value, ["right_id", "right_title", "right_done"]);
         let open = Task::plan().query(|t| !t.done).order_by(|t| t.id).take(3);
-        let rows = lower(42, None, &open.all(), Fetch::All, true).unwrap();
-        let titles = lower(42, None, &open.select(|t| t.title).all(), Fetch::All, false).unwrap();
+        let rows = lower(42, None, None, &open.all(), Fetch::All, true).unwrap();
+        let titles = lower(
+            42,
+            None,
+            None,
+            &open.select(|t| t.title).all(),
+            Fetch::All,
+            false,
+        )
+        .unwrap();
         for ((template, params), projection) in [
             (
                 rows,
@@ -112,9 +121,10 @@ mod tests {
     fn both_restrictions_precede_the_window_for_either_result_shape() {
         let visible = Task::rule(|t| t.id == 17);
         let first = Task::plan().order_by(|t| t.title).take(1);
-        let complete = lower(8, Some(&visible), &first.all(), Fetch::All, true).unwrap();
+        let complete = lower(8, None, Some(&visible), &first.all(), Fetch::All, true).unwrap();
         let scalar = lower(
             8,
+            None,
             Some(&visible),
             &first.select(|t| t.title).all(),
             Fetch::All,
@@ -134,10 +144,52 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_question_adds_only_the_required_membership_and_permission_fields() {
+        use kor_data::provider::Rows;
+        let visible = Task::rule(|t| t.id == 17);
+        let question = Task::plan()
+            .order_by(|t| t.title)
+            .take(1)
+            .select(|t| t.title)
+            .all();
+        assert_eq!(question.plan().needed_fields(false), [Task::F_TITLE]);
+        for rows in [Rows::Live, Rows::Archived, Rows::All] {
+            let (plan, _) =
+                lower(8, Some(rows), Some(&visible), &question, Fetch::All, false).unwrap();
+            let inputs = plan.map_inputs(|_, _, _| ());
+            let [input] = inputs.as_slice() else {
+                panic!("expected one relation")
+            };
+            let needed: HashSet<_> = input
+                .demanded_columns
+                .iter()
+                .map(|&i| column_name(&input.schema.columns[i]))
+                .collect();
+            let mut expected = HashSet::from([
+                "left_tenant".to_owned(),
+                "right_id".to_owned(),
+                "right_title".to_owned(),
+            ]);
+            if rows != Rows::All {
+                expected.insert("left_archived".into());
+            }
+            assert_eq!(needed, expected);
+            assert_eq!(plan.output_types().len(), 1);
+        }
+    }
+
+    #[test]
     fn keyed_reads_preserve_an_unrelated_entity_and_its_key_type() {
         assert_eq!(fields::<Country>().unwrap().1, ["right_code", "right_name"]);
-        let (template, params) =
-            lower(9, None, &Country::plan().find("BR"), Fetch::First, true).unwrap();
+        let (template, params) = lower(
+            9,
+            None,
+            None,
+            &Country::plan().find("BR"),
+            Fetch::First,
+            true,
+        )
+        .unwrap();
         let dialect = Dialect::Postgres;
         let compiled = compile_relational(&template, dialect, false).unwrap();
         let sql = compiled
@@ -157,12 +209,12 @@ mod tests {
     fn projected_and_merged_answers_cannot_be_stamped() {
         let title = Task::plan().select(|t| t.title).all();
         assert!(matches!(
-            lower(1, None, &title, Fetch::All, true),
+            lower(1, None, None, &title, Fetch::All, true),
             Err(Error::Unsupported)
         ));
         let distinct = Task::plan().distinct().all();
         assert!(matches!(
-            lower(1, None, &distinct, Fetch::All, true),
+            lower(1, None, None, &distinct, Fetch::All, true),
             Err(Error::Unsupported)
         ));
     }
@@ -186,7 +238,7 @@ mod tests {
                 "right_to_name"
             ]
         );
-        assert!(lower(2, None, &Route::plan().find(12), Fetch::First, true).is_ok());
+        assert!(lower(2, None, None, &Route::plan().find(12), Fetch::First, true).is_ok());
     }
 
     #[test]
@@ -208,7 +260,7 @@ mod tests {
         assert_eq!(fields::<Address>(), Err(Error::Schema));
         assert_eq!(fields::<Alias>(), Err(Error::Schema));
         assert!(matches!(
-            lower(1, None, &Alias::plan().all(), Fetch::All, true),
+            lower(1, None, None, &Alias::plan().all(), Fetch::All, true),
             Err(Error::Schema)
         ));
     }

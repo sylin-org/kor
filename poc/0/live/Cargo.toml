@@ -15,6 +15,9 @@ kor-data-relational = { path = "../../../families/kor-data-relational", features
 kor-media = { path = "../../../pillars/kor-media" }
 linqr.workspace = true
 p1-relational = { path = "../relational" }
+p1-archive = { path = "../archive" }
+p1-branches = { path = "../branches" }
+p1-domain.workspace = true
 p6-attachments = { path = "../attachments" }
 p6-previews = { path = "../previews" }
 futures-executor = "0.3"

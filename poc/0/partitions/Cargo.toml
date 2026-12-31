@@ -19,13 +19,14 @@ kor-storage-file = { path = "../../../adapters/kor-storage-file", optional = tru
 
 [dev-dependencies]
 kor = { workspace = true, features = ["entity", "discovery"] }
-kor-data.workspace = true
+kor-data = { workspace = true, features = ["guard"] }
+p1-archive = { path = "../archive" }
 kor-data-relational = { path = "../../../families/kor-data-relational" }
 p1-domain.workspace = true
 p1-staffing.workspace = true
 p1-branches = { path = "../branches" }
 p1-relational = { path = "../relational", default-features = false }
-linqr.workspace = true
+linqr = { workspace = true, features = ["guard"] }
 futures-executor = "0.3"
 futures-lite = "2"
 

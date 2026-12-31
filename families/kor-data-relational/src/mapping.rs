@@ -33,6 +33,7 @@ pub enum SchemaChange {
 }
 
 pub(crate) const TENANT: &str = "__kor_tenant";
+pub(crate) const ARCHIVED: &str = "__kor_archived";
 pub(crate) const REVISION: &str = "__kor_revision";
 
 pub(crate) fn quote(name: &str) -> String {
@@ -125,7 +126,8 @@ impl Database {
                 }
             }
             let key = T::KEY_FIELDS.iter().position(|f| usize::from(f.0) == index);
-            if columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
+            if name.eq_ignore_ascii_case(ARCHIVED)
+                || columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
                 || (key.is_some() && field.nullable)
             {
                 return Err(Error::Schema);
@@ -202,15 +204,29 @@ fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error>
     Ok(unique)
 }
 
+fn archive_column(dialect: Dialect) -> Result<Column, Error> {
+    Ok(Column {
+        name: ARCHIVED.into(),
+        declared: native(ColType::Bool, dialect)?,
+        nullable: false,
+        primary: 0,
+    })
+}
+
 impl Layout {
+    pub(crate) fn retained(&self) -> bool {
+        self.columns.last().is_some_and(|c| c.name == ARCHIVED)
+    }
+
     // Keep the original column positions stable for the model and its
     // revision. Every additional coordinate participates in the primary key.
     fn scoped<T: HasKey>(
         self: &Arc<Self>,
         dialect: Dialect,
         names: impl ExactSizeIterator<Item = &'static str>,
+        retain: bool,
     ) -> Result<Arc<Self>, Error> {
-        if names.len() == 0 {
+        if names.len() == 0 && !retain {
             return Ok(self.clone());
         }
         let mut layout = self.as_ref().clone();
@@ -236,6 +252,10 @@ impl Layout {
             });
         }
         layout.unique = unique_keys::<T>(&layout.columns)?;
+        // Membership never changes an identity or releases a unique key.
+        if retain {
+            layout.columns.push(archive_column(dialect)?);
+        }
         Ok(Arc::new(layout))
     }
 
@@ -356,14 +376,15 @@ impl<T: HasKey> Table<T> {
     pub(crate) fn scoped_layout(
         &self,
         names: impl ExactSizeIterator<Item = &'static str>,
+        retain: bool,
     ) -> Result<Arc<Layout>, Error> {
-        if names.len() > 0
+        if (names.len() > 0 || retain)
             && (!self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty())
         {
             // The durable work and content layouts currently carry tenant only.
             return Err(Error::Unsupported);
         }
-        self.layout.scoped::<T>(self.db.dialect, names)
+        self.layout.scoped::<T>(self.db.dialect, names, retain)
     }
 
     pub(crate) fn auxiliary(&self) -> Result<Vec<Layout>, Error> {
@@ -431,7 +452,8 @@ impl<T: HasKey> Table<T> {
     pub async fn ensure_managed(&self) -> Result<SchemaChange, Error> {
         let keys = kor_data::scope_keys::<T>().map_err(|_| Error::Incompatible)?;
         let policy = kor_data::rules::<T>().map_err(|_| Error::Incompatible)?;
-        self.install(self.scoped_layout(keys.names())?, &policy)
+        let retain = kor_data::retains::<T>().map_err(|_| Error::Incompatible)?;
+        self.install(self.scoped_layout(keys.names(), retain)?, &policy)
             .await
     }
 

@@ -8,6 +8,7 @@ pub mod provider;
 mod query;
 mod reaction;
 mod record;
+mod retention;
 mod route;
 #[cfg(feature = "watch")]
 mod watch;
@@ -21,6 +22,7 @@ pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_match
 pub use record::{Edit, save_together};
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};
+pub use retention::{ArchiveAction, Retention, retains};
 pub use route::{Placement, Route, Store, Stores, uses_named_stores};
 #[cfg(feature = "watch")]
 pub use watch::WatchQuery;
@@ -147,7 +149,7 @@ impl Manage for AppBuilder {
     #[track_caller]
     fn manage<T: Entity>(self) -> Self {
         let binding = Arc::new(OnceLock::new());
-        self.use_scope_keys::<T>()
+        retention::install::<T>(self.use_scope_keys::<T>())
             .context(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
                 let combined = parts

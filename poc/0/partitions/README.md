@@ -74,6 +74,22 @@ When either store is acceptable, return `Placement::Prefer` instead. An explicit
 
 The [grouped edit](tests/together.rs) saves two models through one transaction. Two files can use the same SQLite adapter and still have separate owners. That split must fail before either opens.
 
+## Open the branch’s recycle bin
+
+Give the same ticket model two independent contributions. The [Archive module](../archive/README.md) has no knowledge of membership. The order of these two lines makes no difference.
+
+```rust
+let app = App::builder()
+    .with(branches::<Ticket>())
+    .with(archive::<Ticket>())
+    .store_shared(tickets.clone())
+    .build()?;
+```
+
+A writer can call `ticket.archive().await?`. In a scope with `InspectArchive`, ask `Ticket::archived().under(&staff).count().await?`. Including archived records leaves the staff permit and the account and branch intact. Returning a ticket to service takes a separate `Restore` grant.
+
+The [read and write cases](tests/archive.rs) put three tickets ahead of the first visible one. One belongs to another branch, one is archived and one is private. The [staffing cases](tests/archive_capacity.rs) show why visibility cannot answer whether a slot is free. Every live assignment counts. The [queue](../live/tests/archive.rs) follows both lists through a round trip.
+
 ## Change the composition
 
 - [One store](tests/branches.rs) serves East and West concurrently, then repeats East for a different account. The test checks projections, counts, batched reads, nested cancellation, cross-branch edits, missing facts and reopening with and without the contributor.

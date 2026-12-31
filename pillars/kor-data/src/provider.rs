@@ -36,6 +36,7 @@ pub fn unique_fields<T: HasKey>() -> impl Iterator<Item = &'static linqr::entity
 pub struct Meta {
     pub tenant: i64,
     pub revision: i64,
+    pub archived: bool,
 }
 
 /// A typed view of metadata and value in one observation.
@@ -90,6 +91,7 @@ impl<T: Queryable, K> Answer<Lower<T>, Question<Stored<T>, K>, Lower<T>> for () 
 pub struct Observation {
     pub values: Vec<Scalar>,
     pub revision: Option<i64>,
+    pub archived: bool,
 }
 
 /// Form a balanced disjunction without making an empty lookup match all rows.
@@ -120,6 +122,23 @@ impl Partition {
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value.as_str())
     }
+}
+
+/// Membership within one partition. A retained record keeps its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    Live,
+    Archived,
+    All,
+}
+
+/// All mandatory restrictions on one read, including every batch of a lookup.
+/// `None` means the model has no archive. A provider must reject populated
+/// restrictions it cannot apply before the first caller stage.
+pub struct ReadScope<'a, T: HasKey> {
+    pub partition: &'a Partition,
+    pub visible: Option<&'a linqr::Rule<T>>,
+    pub rows: Option<Rows>,
 }
 
 /// Apply the partition and any mandatory row rule before the first caller
@@ -153,8 +172,7 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
     /// Refuse unsupported reductions before reading any values.
     fn read(
         &self,
-        partition: &Partition,
-        visible: Option<&linqr::Rule<T>>,
+        scope: &ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,
@@ -165,12 +183,11 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
     /// must keep the same scope and snapshot for every part.
     fn read_many(
         &self,
-        partition: &Partition,
-        visible: Option<&linqr::Rule<T>>,
+        scope: &ReadScope<'_, T>,
         combined: &dyn Selection<T>,
         _keys: &[linqr::Rule<T>],
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
-        self.read(partition, visible, combined, Fetch::All, true)
+        self.read(scope, combined, Fetch::All, true)
     }
 }
 
@@ -180,12 +197,15 @@ pub enum Intent {
     Create,
     Replace,
     Edit(i64),
+    Archive(i64),
+    Restore(i64),
 }
 
 /// A decision Data has checked against the current model, scope and rules.
 /// Only the managed write path can submit this value. The provider can
 /// consume it once without copying binary fields.
 pub struct Proposal<'a, T: HasKey> {
+    pub(crate) retained: bool,
     pub(crate) record: &'a T,
     pub(crate) partition: Partition,
     pub(crate) values: Vec<Scalar>,
@@ -194,6 +214,11 @@ pub struct Proposal<'a, T: HasKey> {
 }
 
 impl<'a, T: HasKey> Proposal<'a, T> {
+    /// Required even for a create or replace, so a tombstone cannot be overwritten.
+    pub fn retained(&self) -> bool {
+        self.retained
+    }
+
     /// Borrow the checked value to capture pending content before consuming
     /// the scalar parameters with [`Self::into_parts`].
     pub fn record(&self) -> &'a T {

@@ -281,7 +281,7 @@ For a field included in a conventional REST answer, show the value to a caller w
 
 ### Add capabilities without changing the ticket
 
-In the [planned branch example](../plans/delivery.md#composition-in-m03), East and West each have a ticket `#43`. A supervisor in East can assign East's ticket without learning whether West has one. Including archived tickets still shows only East's records. Moving between branches while editing leaves the proposed change in hand and both records untouched.
+In the [branch example](../../poc/0/partitions/README.md#open-the-branchs-recycle-bin), East and West each have a ticket `#43`. A supervisor in East can assign East's ticket without learning whether West has one. Including archived tickets still shows only East's records. Moving between branches while editing leaves the proposed change in hand and both records untouched.
 
 | Next requirement | How the application changes |
 | --- | --- |

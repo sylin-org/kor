@@ -93,12 +93,24 @@ pub(crate) fn check(
     table: &str,
     expected: &[u8],
 ) -> Result<(), Error> {
+    if locked(session, dialect, table)? == expected {
+        Ok(())
+    } else {
+        Err(Error::Incompatible)
+    }
+}
+
+pub(crate) fn locked(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+) -> Result<Vec<u8>, Error> {
     let sql = match dialect {
         Dialect::SqliteHeadless => "SELECT required FROM __kor_writers WHERE model = ?1",
         Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1 FOR SHARE",
         _ => return Err(Error::Unsupported),
     };
-    verify(session, sql, table, expected)
+    read(session, sql, table)
 }
 
 #[cfg(feature = "storage")]
@@ -121,15 +133,22 @@ pub(crate) fn drain(
 }
 
 fn verify(session: &mut dyn Session, sql: &str, table: &str, expected: &[u8]) -> Result<(), Error> {
-    let rows = session.query(sql, &[Value::Text(table.into())])?;
-    if let [row] = rows.as_slice()
-        && let [Value::Bytes(actual)] = row.as_slice()
-        && actual == expected
-    {
+    if read(session, sql, table)? == expected {
         Ok(())
     } else {
         Err(Error::Incompatible)
     }
+}
+
+fn read(session: &mut dyn Session, sql: &str, table: &str) -> Result<Vec<u8>, Error> {
+    let mut rows = session.query(sql, &[Value::Text(table.into())])?;
+    if rows.len() == 1
+        && rows[0].len() == 1
+        && let Some(Value::Bytes(actual)) = rows[0].pop()
+    {
+        return Ok(actual);
+    }
+    Err(Error::Incompatible)
 }
 
 pub(crate) fn encode(bytes: &mut Vec<u8>, values: Vec<Value>) -> Result<(), Error> {

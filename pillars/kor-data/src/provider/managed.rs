@@ -119,10 +119,11 @@ fn side<T: HasKey, Q: Queryable>(
 }
 
 /// Apply tenant and visibility constraints before caller stages. A tracked
-/// read projects every model field followed by the revision. A plain read
+/// read projects every model field, revision and any retention flag. A plain read
 /// keeps exactly the caller's projection.
 pub fn lower<T: HasKey>(
     tenant: i64,
+    rows: Option<super::Rows>,
     visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
     fetch: Fetch,
@@ -148,6 +149,15 @@ pub fn lower<T: HasKey>(
         .select(|_| Visible::<Meta>(&meta, PhantomData))
         .then(&rule);
     let mut relation = StorageRelation::from_table::<Stored<T>>((), Some(&scope));
+    if let Some(super::Rows::Live | super::Rows::Archived) = rows {
+        let archived = rows == Some(super::Rows::Archived);
+        let membership =
+            Meta::try_rule(|m| m.archived == archived).map_err(|_| Error::Unsupported)?;
+        let active = Stored::<T>::plan()
+            .select(|_| Visible::<Meta>(&meta, PhantomData))
+            .then(&membership);
+        relation.push_mandatory_scope(&active);
+    }
     if let Some(visible) = visible {
         // Keep both restrictions on the relation itself. Later user stages
         // cannot move a window or an alternative ahead of either filter.
@@ -173,6 +183,9 @@ pub fn lower<T: HasKey>(
         }
         relation.push_plan(&mapped);
         value.push(meta[usize::from(Meta::F_REVISION.0)]);
+        if rows.is_some() {
+            value.push(meta[usize::from(Meta::F_ARCHIVED.0)]);
+        }
         Stored::<T>::plan()
             .select_fields(&value)
             .map_err(|_| Error::Schema)?
@@ -239,7 +252,7 @@ mod tests {
             .map(|&id| stored.col(id).required_in())
             .collect();
         assert_eq!(boundaries, [None, Some(2), Some(3), Some(3), None]);
-        let (plan, _) = lower(1, None, &Route::plan().find(8), Fetch::First, true).unwrap();
+        let (plan, _) = lower(1, None, None, &Route::plan().find(8), Fetch::First, true).unwrap();
         assert_eq!(plan.output_types().len(), Route::LEAVES + 1);
     }
 
@@ -256,10 +269,10 @@ mod tests {
         }
 
         let full = Document::plan().all();
-        let (plan, _) = lower(3, None, &full, Fetch::All, true).unwrap();
+        let (plan, _) = lower(3, None, None, &full, Fetch::All, true).unwrap();
         assert_eq!(plan.output_types().len(), Document::LEAVES + 1);
         let titles = Document::plan().select(|d| d.title).all();
-        let (plan, _) = lower(3, None, &titles, Fetch::All, false).unwrap();
+        let (plan, _) = lower(3, None, None, &titles, Fetch::All, false).unwrap();
         assert_eq!(plan.output_types().len(), 1);
 
         let by_index = Document::plan()
@@ -271,12 +284,12 @@ mod tests {
         let ordered = Document::plan().order_by(|_| version()).all();
         let restricted = Document::try_rule(|_| version().is_in([Uuid::NIL])).unwrap();
         for result in [
-            lower(3, None, &full, Fetch::All, false),
-            lower(3, None, &by_index, Fetch::All, false),
-            lower(3, None, &by_type, Fetch::All, false),
-            lower(3, None, &ordered, Fetch::All, true),
-            lower(3, None, &restricted.all(), Fetch::All, true),
-            lower(3, Some(&restricted), &titles, Fetch::All, false),
+            lower(3, None, None, &full, Fetch::All, false),
+            lower(3, None, None, &by_index, Fetch::All, false),
+            lower(3, None, None, &by_type, Fetch::All, false),
+            lower(3, None, None, &ordered, Fetch::All, true),
+            lower(3, None, None, &restricted.all(), Fetch::All, true),
+            lower(3, None, Some(&restricted), &titles, Fetch::All, false),
         ] {
             assert!(matches!(result, Err(Error::Unsupported)));
         }

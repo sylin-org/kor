@@ -77,7 +77,22 @@ The host in the [branch example](../../poc/0/partitions/README.md) installs `bra
 
 `Ticket::query(|t| t.needs_attention()).count().await?` sends a count to the store. The [SQL test](../../poc/0/relational/tests/count.rs) checks the actual result shape, including a window, distinct values and zero matches. Full records, projected fields, counts, batched lookups and saves all resolve the current partition. A tracked edit must match the original partition in full.
 
-Store authors receive a [`Partition`](src/provider.rs) containing the legacy tenant plus each declared key and value. `Read::read`, `read_many` and `bind` take it by reference. A writer offering binary copies receives it through `destination`. `Proposal::into_parts` passes it to the writer. Check destination support before opening a blob for copying. Refuse unsupported keys before provider I/O. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
+Store authors receive a [`Partition`](src/provider.rs) containing the legacy tenant plus each declared key and value. `Read::read` and `read_many` receive it in `ReadScope` alongside any row permit and membership restriction. `bind` borrows the partition directly. A writer offering binary copies receives it through `destination`. `Proposal::into_parts` passes it to the writer. Check destination support before opening a blob for copying. Refuse unsupported keys before provider I/O. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
+
+## Give a model a recycle bin
+
+An [outside module](../../poc/0/archive/src/lib.rs) lets the host add `.with(archive::<Ticket>())`. The entity stays unchanged. Given a tracked ticket and a caller allowed to restore it, the round trip is short.
+
+```rust,ignore
+let retained = ticket.archive().await?;
+let ticket = retained.restore().await?;
+```
+
+Ordinary reads skip retained records. The module offers `Ticket::archived()` and `Ticket::including_archived()`. Both keep the original partition and any `.under(&permit)`. The module checks inspection and restoration independently in the executing scope. The application decides when to supply those grants. A read permit alone makes no promise about who may issue a write.
+
+A contributor supplies one [`Retention<T>`](src/retention.rs) declaration and decides when each action is allowed. Two declarations conflict at startup. A missing declaration leaves ordinary reads and writes alone and refuses an archive request. The [provider](src/provider.rs) gets the membership requirement for every read and `Proposal::retained()` even on detached creates and replacements.
+
+An archive or restore compares the original key, revision, membership and all proposed values. Save any pending edits first. On refusal, `error.proposal` keeps the tracked record. Both transitions advance the revision. A stale copy from before the round trip still conflicts. The [relational implementation](../../families/kor-data-relational/README.md#retain-removed-records) currently excludes content and durable reactions.
 
 ## Choose the store for this operation
 

@@ -281,7 +281,7 @@ flowchart TD
 
 | Call | Atomic condition | Result |
 | --- | --- | --- |
-| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L340-L344). |
+| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L350-L354). |
 | `tracked.save().await?` on `Tracked<T>` | Same identity, route and scope, live record, matching observed revision | Commit the edit and advance the caller's stamp. Refuse stale, moved, missing or deleted records. |
 | `value.upsert().await?` on plain `T` | Caller explicitly requests creation or replacement without an observation and has authority for the actual operation | Create or replace an active row. Check the stored pre-image and final proposal under the same guards. Return a tracked result. |
 

@@ -14,7 +14,7 @@ use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
-use crate::{AccessError, Records, Route, Store, route::Sources, rules};
+use crate::{AccessError, ArchiveAction, Records, Route, Store, retention, route::Sources, rules};
 
 /// The built-in tenant coordinate. An operation can also require
 /// contributed keys as part of its full [`Partition`].
@@ -188,6 +188,7 @@ impl<T: HasKey> Row<T> {
             value,
             receipt: Receipt {
                 revision,
+                archived: self.data.archived,
                 partition: self.partition,
                 source: self.source,
                 route: self.route,
@@ -227,15 +228,20 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         Ok(s) => s,
         Err(e) => return Box::pin(async move { Err(e) }),
     };
+    let rows = match retention::selection::<T>(request.rows) {
+        Ok(rows) => rows,
+        Err(e) => return Box::pin(async move { Err(e) }),
+    };
     let visible = request.visible.as_ref();
+    let scope = crate::provider::ReadScope {
+        partition: &partition,
+        visible,
+        rows,
+    };
     let pending = if request.keys.is_empty() {
-        source
-            .read
-            .read(&partition, visible, &question, fetch, tracked)
+        source.read.read(&scope, &question, fetch, tracked)
     } else {
-        source
-            .read
-            .read_many(&partition, visible, &question, &request.keys)
+        source.read.read_many(&scope, &question, &request.keys)
     };
     Box::pin(async move {
         pending
@@ -273,6 +279,8 @@ pub enum Error {
     Unavailable,
     Conflict,
     Incompatible,
+    DuplicateRetention(&'static str),
+    RetentionRequired,
     UnknownCommit,
     Rejected(Vec<String>),
     InvalidValue,
@@ -310,6 +318,8 @@ impl fmt::Display for Error {
             Self::Incompatible => {
                 f.write_str("The model and store disagree. Check the mapping and installed rules.")
             }
+            Self::DuplicateRetention(model) => write!(f, "Choose a single retention declaration for {model}."),
+            Self::RetentionRequired => f.write_str("Enable retention for this model to use its archive."),
             Self::UnknownCommit => {
                 f.write_str("The commit result is unknown. Reconcile before retrying.")
             }
@@ -337,7 +347,7 @@ impl std::error::Error for Error {
     }
 }
 
-/// A detached write always returns the caller's proposal on failure.
+/// A refused write returns the caller's proposal, including any observation.
 pub struct Refused<T> {
     pub proposal: T,
     pub reason: Error,
@@ -365,6 +375,7 @@ impl<T> std::error::Error for Refused<T> {
 struct Receipt<T: HasKey> {
     route: Route,
     revision: i64,
+    archived: bool,
     partition: Partition,
     source: Arc<Source<T>>,
     key: Vec<Scalar>,
@@ -390,6 +401,14 @@ fn prepare<T: Record, R>(
     {
         return Err(Error::RouteChanged);
     }
+    if observed.is_some_and(|old| old.archived != matches!(intent, Intent::Restore(_))) {
+        return Err(Error::Conflict);
+    }
+    let retained = retention::authorize::<T>(match intent {
+        Intent::Archive(_) => Some(ArchiveAction::Archive),
+        Intent::Restore(_) => Some(ArchiveAction::Restore),
+        _ => None,
+    })?;
     let writer = source.write.as_ref().ok_or(Error::ReadOnly)?;
     let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
     let key = T::KEY_FIELDS
@@ -415,6 +434,7 @@ fn prepare<T: Record, R>(
     let work = submit(
         writer.as_ref(),
         Proposal {
+            retained,
             record: value,
             partition: partition.clone(),
             values,
@@ -424,6 +444,7 @@ fn prepare<T: Record, R>(
     )?;
     Ok((
         Receipt {
+            archived: matches!(intent, Intent::Archive(_)),
             revision: observed.map_or(0, |old| old.revision),
             partition,
             source,
@@ -461,6 +482,35 @@ async fn detached<T: Record>(value: T, intent: Intent) -> Result<Tracked<T>, Ref
 }
 
 impl<T: Record> Tracked<T> {
+    /// Membership at the last successful observation or transition.
+    pub fn is_archived(&self) -> bool {
+        self.receipt.archived
+    }
+
+    /// Retain this exact observation under its current key. Save edits first.
+    pub async fn archive(self) -> Result<Self, Box<Refused<Self>>> {
+        self.transition(Intent::Archive).await
+    }
+
+    /// Make the retained record live again, rechecking the current rules.
+    pub async fn restore(self) -> Result<Self, Box<Refused<Self>>> {
+        self.transition(Intent::Restore).await
+    }
+
+    async fn transition(mut self, change: fn(i64) -> Intent) -> Result<Self, Box<Refused<Self>>> {
+        let intent = change(self.receipt.revision);
+        match commit(&self.value, Some(&self.receipt), intent).await {
+            Ok(receipt) => {
+                self.receipt = receipt;
+                Ok(self)
+            }
+            Err(reason) => Err(Box::new(Refused {
+                proposal: self,
+                reason,
+            })),
+        }
+    }
+
     /// The actual route of the last successful read or save.
     pub fn route(&self) -> Route {
         self.receipt.route

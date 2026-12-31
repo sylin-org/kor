@@ -2,7 +2,9 @@
 
 use crate::mapping::{Layout, REVISION, TENANT, quote};
 use crate::{Dialect, Error, Table, Value, read};
-use kor_data::provider::{Observation, Partition, Read, Selection};
+#[cfg(feature = "blob")]
+use kor_data::provider::Partition;
+use kor_data::provider::{Observation, Read, ReadScope, Selection};
 use linqr::ir::{Scalar, ValueKind, ValueType};
 use linqr::{BoxFuture, Fetch, HasKey};
 use linqr_store::sql::{bind_relational_params, column_name, compile_relational};
@@ -25,20 +27,28 @@ impl<T: HasKey> Read<T> for Table<T> {
 
     fn read(
         &self,
-        partition: &Partition,
-        visible: Option<&linqr::Rule<T>>,
+        scope: &ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
+        let partition = scope.partition;
+        let retained = scope.rows.is_some();
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0)) {
+        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0), retained) {
             Ok(layout) => layout,
             Err(error) => return Box::pin(async move { Err(error.into()) }),
         };
         let keys = partition.keys.clone();
-        let lowered = read::lower(partition.tenant.0, visible, question, fetch, tracked);
+        let lowered = read::lower(
+            partition.tenant.0,
+            scope.rows,
+            scope.visible,
+            question,
+            fetch,
+            tracked,
+        );
         Box::pin(async move {
             let (plan, params) = lowered?;
             let statement = compile::<T>(&layout, &plan, &params, dialect, tracked, &keys)?;
@@ -49,25 +59,26 @@ impl<T: HasKey> Read<T> for Table<T> {
                 })
                 .await?;
             rows.into_iter()
-                .map(|row| observe(row, &statement.outputs, dialect, tracked))
+                .map(|row| observe(row, &statement.outputs, dialect, tracked, retained))
                 .collect()
         })
     }
 
     fn read_many(
         &self,
-        partition: &Partition,
-        visible: Option<&linqr::Rule<T>>,
+        scope: &ReadScope<'_, T>,
         combined: &dyn Selection<T>,
         keys: &[linqr::Rule<T>],
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
         let limit = self.db.keys_per_query.get();
         if keys.len() <= limit {
-            return self.read(partition, visible, combined, Fetch::All, true);
+            return self.read(scope, combined, Fetch::All, true);
         }
+        let partition = scope.partition;
+        let retained = scope.rows.is_some();
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0)) {
+        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0), retained) {
             Ok(layout) => layout,
             Err(error) => return Box::pin(async move { Err(error.into()) }),
         };
@@ -77,8 +88,14 @@ impl<T: HasKey> Read<T> for Table<T> {
                 let question = kor_data::provider::any_key(chunk)
                     .ok_or(Error::InvalidValue)?
                     .all();
-                let (plan, params) =
-                    read::lower(partition.tenant.0, visible, &question, Fetch::All, true)?;
+                let (plan, params) = read::lower(
+                    partition.tenant.0,
+                    scope.rows,
+                    scope.visible,
+                    &question,
+                    Fetch::All,
+                    true,
+                )?;
                 compile::<T>(&layout, &plan, &params, dialect, true, &partition.keys)
             })
             .collect::<Result<Vec<_>, Error>>();
@@ -100,7 +117,7 @@ impl<T: HasKey> Read<T> for Table<T> {
             let mut answer = Vec::new();
             for (outputs, part) in rows {
                 for row in part {
-                    answer.push(observe(row, &outputs, dialect, true)?);
+                    answer.push(observe(row, &outputs, dialect, true, retained)?);
                 }
             }
             Ok(answer)
@@ -141,11 +158,15 @@ fn compile<T: HasKey>(
     }) {
         return Err(Error::Unsupported);
     }
-    if tracked
-        && (compiled.outputs.len() != T::LEAVES + 1
-            || compiled.outputs.last() != Some(&ValueType::of(ValueKind::I64, false)))
-    {
-        return Err(Error::Schema);
+    if tracked {
+        let stamp = [
+            ValueType::of(ValueKind::I64, false),
+            ValueType::of(ValueKind::Bool, false),
+        ];
+        let width = if layout.retained() { 2 } else { 1 };
+        if compiled.outputs.get(T::LEAVES..) != Some(&stamp[..width]) {
+            return Err(Error::Schema);
+        }
     }
     let alias = if layout.name.eq_ignore_ascii_case("__kor_source") {
         "__kor_source_2"
@@ -203,8 +224,10 @@ fn inputs<T: HasKey>(
         .iter()
         .map(|&i| column_name(&input.schema.columns[i]))
         .collect();
-    let (meta, model) = read::fields::<T>()?;
-    if meta.len() + model.len() + keys != layout.columns.len() {
+    let (mut meta, model) = read::fields::<T>()?;
+    let membership = meta.pop().ok_or(Error::Schema)?;
+    let width = meta.len() + model.len();
+    if width + keys + usize::from(layout.retained()) != layout.columns.len() {
         return Err(Error::Schema);
     }
     // Intermediate SELECTs can repeat the entire schema. Supply a name
@@ -226,6 +249,18 @@ fn inputs<T: HasKey>(
         };
         fields.push(format!("{source} AS {}", quote(&alias)));
     }
+    if needed.contains(&membership) {
+        if !layout.retained() {
+            return Err(Error::Schema);
+        }
+        fields.push(format!(
+            "{} AS {}",
+            quote(crate::mapping::ARCHIVED),
+            quote(&membership)
+        ));
+    } else if nested {
+        fields.push(format!("NULL AS {}", quote(&membership)));
+    }
     Ok(fields.join(", "))
 }
 
@@ -234,11 +269,24 @@ fn observe(
     outputs: &[ValueType],
     dialect: Dialect,
     tracked: bool,
+    retained: bool,
 ) -> Result<Observation, kor_data::Error> {
     use kor_data::Error::Decode;
     if row.len() != outputs.len() {
         return Err(Decode);
     }
+    let archived = if tracked && retained {
+        match scalar(
+            row.pop().ok_or(Decode)?,
+            *outputs.last().ok_or(Decode)?,
+            dialect,
+        )? {
+            Scalar::Bool(value) => value,
+            _ => return Err(Decode),
+        }
+    } else {
+        false
+    };
     let revision = if tracked {
         match row.pop() {
             Some(Value::I64(n)) if n > 0 => Some(n),
@@ -252,7 +300,11 @@ fn observe(
         .zip(outputs)
         .map(|(value, ty)| scalar(value, *ty, dialect))
         .collect::<Result<_, _>>()?;
-    Ok(Observation { values, revision })
+    Ok(Observation {
+        values,
+        revision,
+        archived,
+    })
 }
 
 pub(crate) fn scalar(
@@ -304,7 +356,7 @@ mod tests {
     #[test]
     fn a_tracked_row_needs_every_value_and_one_positive_revision() {
         let outputs = [ValueType::BOOL, ValueType::of(ValueKind::I64, false)];
-        let decode = |row| observe(row, &outputs, Dialect::SqliteHeadless, true);
+        let decode = |row| observe(row, &outputs, Dialect::SqliteHeadless, true, false);
         let valid = decode(vec![Value::I64(0), Value::I64(3)]).unwrap();
         assert_eq!(valid.values, [Scalar::Bool(false)]);
         assert_eq!(valid.revision, Some(3));
@@ -328,7 +380,7 @@ mod tests {
             (Dialect::SqliteHeadless, bytes),
             (Dialect::Postgres, Value::Uuid(id)),
         ] {
-            let data = observe(vec![value, Value::Null], &[ty, ty], dialect, false).unwrap();
+            let data = observe(vec![value, Value::Null], &[ty, ty], dialect, false, false).unwrap();
             assert_eq!(data.values, [Scalar::Uuid(id), Scalar::Null]);
             assert_eq!(data.revision, None);
         }

@@ -105,6 +105,14 @@ def test(work, package, *flags, provider=None, failure=None):
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("families/kor-data-relational/src/limit.rs", "retention.attach(&mut c);", "",
+         "p1-partitions", "archive_capacity", "sqlite", "separate writer accepted an archived parent"),
+        ("pillars/kor-data/src/provider/managed.rs", "relation.push_mandatory_scope(&active);",
+         "let _ = active;", "p1-partitions", "archive", "sqlite", "archive leaked into a live lookup"),
+        ("families/kor-data-relational/src/write.rs", "AND _old.{revision} < {}{live}",
+         "AND _old.{revision} < {}", "p1-partitions", "archive", "sqlite", "upsert wrote a retained record"),
+        ("families/kor-data-relational/src/limit.rs", "if retention.children {",
+         "if false && retention.children {", "p1-partitions", "archive_capacity", "sqlite", "over_limit"),
         ("pillars/kor-data/src/record.rs", "!Arc::ptr_eq(&old.source, &source)", "false",
          "p1-partitions", "choices", "sqlite", "same partition let B take A's edit"),
         # Only projections go to the wrong store. Retain the original SQL
@@ -235,7 +243,9 @@ def check(work, args):
     check_tree(work, "p1-domain", required=("kor", "linqr"),
                forbidden=("kor-data", "linqr-stream", *sql, *mongo, *storage))
     check_tree(work, "p1-records", "--no-default-features", forbidden=("p1-completion", *sql, *mongo))
-    check_tree(work, "p1-branches", required=("kor",), forbidden=("kor-data", *sql, *mongo, *storage))
+    check_tree(work, "p1-branches", required=("kor",), forbidden=("kor-data", "p1-archive", *sql, *mongo, *storage))
+    check_tree(work, "p1-archive", required=("kor", "kor-data"),
+               forbidden=("p1-domain", "p1-branches", "p1-staffing", *sql, *mongo, *storage))
     check_tree(work, "p1-library", required=("kor", "kor-storage"), forbidden=("kor-data", "p1-branches", *sql, *mongo))
     check_tree(work, "p1-partitions", "--no-default-features", "--features", "sqlite",
                required=(*sqlite, "p1-branches"), forbidden=(*storage, "p1-library", *postgres, *mongo))
@@ -254,6 +264,7 @@ def check(work, args):
     # Separate invocations keep native-copy and file placement from leaking across proofs.
     test(work, "p1-records", "--no-default-features")
     test(work, "p1-branches")
+    test(work, "p1-archive")
     test(work, "p1-library")
     test(work, "p1-partitions")
     test(work, "p1-partitions", "--no-default-features", "--features", "sqlite")

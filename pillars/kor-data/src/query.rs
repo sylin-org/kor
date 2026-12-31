@@ -20,6 +20,7 @@ use crate::{Error, Record, Row, Tracked};
 
 /// A LinqR source for a managed entity. Building a question starts no work.
 pub struct Records<T: HasKey> {
+    pub(crate) rows: crate::provider::Rows,
     pub(crate) visible: Option<Rule<T>>,
     pub(crate) keys: Box<[Rule<T>]>,
 }
@@ -28,6 +29,7 @@ pub struct Records<T: HasKey> {
 impl<T: HasKey> Clone for Records<T> {
     fn clone(&self) -> Self {
         Self {
+            rows: self.rows,
             visible: self.visible.clone(),
             keys: self.keys.clone(),
         }
@@ -35,12 +37,25 @@ impl<T: HasKey> Clone for Records<T> {
 }
 
 impl<T: HasKey> Records<T> {
+    /// Request only retained records, subject to all other restrictions.
+    pub fn archived_only(mut self) -> Self {
+        self.rows = crate::provider::Rows::Archived;
+        self
+    }
+
+    /// Keep live and retained records, preserving the partition and row rule.
+    pub fn including_archived(mut self) -> Self {
+        self.rows = crate::provider::Rows::All;
+        self
+    }
+
     pub(crate) fn new() -> Self {
         Self::lookup(Box::default())
     }
 
     pub(crate) fn lookup(keys: Box<[Rule<T>]>) -> Self {
         Self {
+            rows: crate::provider::Rows::Live,
             visible: None,
             keys,
         }

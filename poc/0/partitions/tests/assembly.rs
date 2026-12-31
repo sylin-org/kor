@@ -17,3 +17,17 @@ fn duplicate_keys_are_never_implicitly_chosen() {
     };
     assert!(source.to_string().contains("branch"));
 }
+
+#[test]
+fn two_retention_declarations_conflict_even_if_they_agree() {
+    use p1_archive::archive;
+    let result = App::builder()
+        .with(archive::<Ticket>())
+        .manage::<Ticket>()
+        .with(archive::<Ticket>())
+        .build();
+    let Err(CompositionError::Assembly { source, .. }) = result else {
+        panic!("duplicate retention accepted")
+    };
+    assert!(source.to_string().contains("Ticket"));
+}

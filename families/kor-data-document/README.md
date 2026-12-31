@@ -29,6 +29,8 @@ The [embedded record](../../poc/0/document/tests/embedded.rs) survives an unrela
 
 [Managed questions](../../pillars/kor-data/src/provider/managed.rs) supply the same restrictions as a relational read. The [document compiler](src/lib.rs) translates the scoped question for the chosen dialect. A tracked answer includes the revision. A projection returns only the selected values. Unsupported shapes fail before execution.
 
+Managed reads and writes reject retention before opening a session. This family has no archive mapping yet. See the [relational contract](../kor-data-relational/README.md#retain-removed-records).
+
 ## Contribute a provider
 
 Implement `Provider` and pass it to `Database::new`. The family submits a complete compiled pipeline for a read and the expected writer requirement for a save. A provider handles its native values, schema checks, conditional update and commit. The current boundary runs synchronous native operations on a blocking worker. Applications await the same `Record` methods as on other families.
