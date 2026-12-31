@@ -117,6 +117,10 @@ let complete = on_exit("completed", Todo::pending());
 
 The [relational family](../../families/kor-data-relational/README.md#commit-work-with-the-record) records the tenant, typed key, recipient and resulting revision. No worker needs to be running at commit. The current proof covers single-record creates, edits and replacements. It stops at reading the durable requests.
 
+## Map a managed query
+
+Adapters that compile LinqR questions can enable `kor-data/store`. [The managed mapping](src/provider/managed.rs) checks column origins and the required fields of optional values, adds the tenant and any permit before caller stages, and requests a revision only for a complete editable record. Each family still supplies its own layout and compiler dialect. A contributor that only declares a rule needs neither compiler nor driver.
+
 ## Supply a store
 
 Implement [`Read<T>`](src/provider.rs) to answer the supplied question. An editable answer needs one observation of the full row and revision. Implement `Write<T>` separately. Data submits a checked proposal. A provider compares its required contract with the application's and changes the record atomically. Only return the new revision after commit. An uncertain outcome needs reconciliation. See the [relational family](../../families/kor-data-relational/README.md) for an implementation.

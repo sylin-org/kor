@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 blocking = "1.7"
-kor-data = { path = "../../pillars/kor-data" }
+kor-data = { path = "../../pillars/kor-data", features = ["store"] }
 linqr.workspace = true
 linqr-store = { version = "=0.4.1", default-features = false, features = ["sql"] }
 

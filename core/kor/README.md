@@ -33,6 +33,24 @@ The [model crate](../../poc/0/domain/README.md) runs the same rule against a val
 
 An operation that retries the same sequence of allocations can keep one `RetryIds::default()` and use `app.scope(work).with(ids.attempt())` for each attempt. The [retry cases](tests/identity.rs) cover nested work and two hosts. Retries in another process need durable state beyond this in-memory sequence.
 
+### Describe a value inside a record
+
+```rust,ignore
+#[value]
+pub struct Draft {
+    pub summary: String,
+    pub note: Option<String>,
+}
+
+#[entity]
+pub struct Article {
+    pub title: String,
+    pub draft: Option<Draft>,
+}
+```
+
+`#[value]` makes a named struct queryable without assigning it an identity. Both attributes retain the author's field paths, including [nested fields excluded from queries](../../poc/0/domain/tests/embedded.rs). A family can check that it accounts for every field before offering an editable record. The current relational binding accepts flat records.
+
 ## Start an application
 
 Enable the `launcher` feature on your `kor` dependency. If your contributors already declare the work to run, this is the whole entry point.

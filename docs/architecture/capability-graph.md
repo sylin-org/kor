@@ -131,7 +131,7 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires the exact inventory, a fresh destination, a way to retire previous writers and a snapshot after their final commits. The family reuses the writer requirements as the admission point. The declaration supplies both mappings. The copy includes all tenants, revisions and pending work. A destination must compare every value and recheck shared limits before admitting any writer.
 
-The next test of the Data boundary is [a document store](../plans/prototype.md#p1c--a-second-family-challenges-data). A shared application needs scoped observations, projections and conditional writes. It has no reason to know about table layout, transaction syntax or relational cutover.
+[A second family](../plans/prototype.md#p1c-dependencies) needs the same managed mapping from domain paths to a scoped question. The `store` feature on Data provides that step without selecting a dialect. A shared application needs scoped observations, projections and conditional writes. It has no reason to know about table layout, transaction syntax or relational cutover.
 
 ## App establishes the root scope
 

@@ -366,6 +366,7 @@ version = "0.0.0"
 dependencies = [
  "kor",
  "linqr",
+ "linqr-store",
 ]
 
 [[package]]
@@ -592,6 +593,7 @@ dependencies = [
  "linqr",
  "p1-completion",
  "p1-domain",
+ "p1-records",
  "p1-staffing",
  "tempfile",
 ]

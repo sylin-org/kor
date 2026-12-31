@@ -21,4 +21,4 @@ cargo test --locked --no-default-features
 cargo tree --locked --no-default-features
 ```
 
-The host has no store at this point. An in-memory audit establishes which predicate was bound. The [provider runs](../../../docs/plans/prototype.md#p1a--an-outside-rule-on-a-real-save) still need to prove enforcement on a real save, including when another process has the old rules.
+The in-memory tests check which predicate the host bound. [Shared cases](src/lib.rs) take applications prepared by each provider. Both relational engines run the same scoped queries, conflicting edits and unique-address race. The host supplies its executor and inspection steps. The library depends on no driver.

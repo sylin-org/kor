@@ -62,6 +62,7 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
         }
     };
 
+    let paths = paths(fields);
     let declared_fields = fields
         .named
         .iter()
@@ -80,6 +81,44 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
 
         impl ::kor::Entity for #name {
             const DECLARED_FIELDS: &'static [&'static str] = &[#(#declared_fields),*];
+            fn declared_paths() -> ::std::vec::Vec<::std::vec::Vec<&'static str>> { #paths }
+        }
+    })
+}
+
+fn paths(fields: &syn::FieldsNamed) -> TokenStream {
+    let declarations = fields.named.iter().map(|field| {
+        let name = field.ident.as_ref().expect("named field").to_string();
+        let name = name.trim_start_matches("r#");
+        let cfg = field.attrs.iter().filter(|a| a.path().is_ident("cfg"));
+        let ty = &field.ty;
+        quote! {
+            #(#cfg)*
+            (&&::kor::declared::field::<#ty>()).declare(#name,&mut paths);
+        }
+    });
+    quote! {
+        use ::kor::declared::Declare as _;
+        let mut paths=::std::vec::Vec::new();
+        #(#declarations)*
+        paths
+    }
+}
+
+pub(super) fn value(item: ItemStruct) -> Result<TokenStream> {
+    let Fields::Named(fields) = &item.fields else {
+        return Err(Error::new_spanned(
+            &item,
+            "an embedded value needs named fields",
+        ));
+    };
+    let paths = paths(fields);
+    let name = &item.ident;
+    Ok(quote! {
+        #[derive(::linqr::Queryable)]
+        #item
+        impl ::kor::declared::Embedded for #name {
+            fn paths() -> ::std::vec::Vec<::std::vec::Vec<&'static str>> { #paths }
         }
     })
 }

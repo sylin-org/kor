@@ -1,5 +1,8 @@
 //! Contracts for a contributor that supplies managed records.
 
+#[cfg(feature = "store")]
+pub mod managed;
+
 use linqr::capture::LeafTerm;
 use linqr::exec::{After, Answer};
 use linqr::ir::{FieldId, LogicalPlan, Scalar};

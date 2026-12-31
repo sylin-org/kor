@@ -210,6 +210,12 @@ Record the evidence for running on either engine separately from the evidence fo
 
 This [offline protocol](../../families/kor-data-relational/README.md#move-an-offline-store) covers the currently managed record shapes. The caller still controls routing. External writers, job execution, tombstones, recovery from loss of the reserved store and online migration are outside this proof.
 
+### P1c dependencies
+
+[Shared application cases](../../poc/0/records/src/lib.rs) now take two apps. The provider chooses how to open the store and how the app runs. The cases own the assertions about tenant isolation, claiming an address, saving an observation and projecting results. They run independently of provider names.
+
+[Data's managed lowering](../../pillars/kor-data/src/provider/managed.rs) supplies the scoped logical relation to both compilers. Each family still decides how to store the record. The [embedded value check](../../poc/0/domain/tests/embedded.rs) retains a skipped leaf through two optional values. The query has four leaves while the author declared five. A complete writer must account for the difference or refuse the mapping.
+
 ### P1c · A second family challenges Data
 
 Use a real MongoDB collection and a separate document family. Repeat the scoped key, save, uniqueness, tracked conflict, query and projection cases with the same domain source. Test a nested value, including a missing field and explicit null. State which distinctions the model preserves. Show the native operation and explain any refused shape. A required operation that fails remains open.

@@ -4,9 +4,9 @@
 use futures_executor::block_on;
 use kor::App;
 use kor::prelude::*;
-use kor_data::{Error, Manage, Record, Tenant};
+use kor_data::{Error, Manage, Record};
 use kor_data_relational::{Database, Dialect, Error as RelationalError, SchemaChange};
-use std::sync::Barrier;
+use p1_records::Customer;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -25,45 +25,6 @@ fn postgres() -> Test {
     block_on(contract(p1_relational::postgres()))
 }
 
-#[entity]
-struct Customer {
-    #[unique]
-    email: String,
-}
-
-const EMAIL: &str = "buyer@example.org";
-
-fn race(first: &App, second: &App) -> (CustomerId, Customer) {
-    let start = Barrier::new(2);
-    let create = |app: &App| {
-        let draft = new!(Customer {
-            email: EMAIL.into()
-        });
-        let id = draft.id;
-        start.wait();
-        match block_on(app.scope(draft.save()).with(Tenant(1))).unwrap() {
-            Ok(saved) => {
-                assert_eq!(saved.id, id);
-                Ok(id)
-            }
-            Err(refused) => {
-                assert!(matches!(refused.reason, Error::Conflict));
-                assert_eq!(refused.proposal.id, id);
-                assert_eq!(refused.proposal.email, EMAIL);
-                Err(refused.proposal)
-            }
-        }
-    };
-    std::thread::scope(|threads| {
-        let a = threads.spawn(|| create(first));
-        let b = threads.spawn(|| create(second));
-        match (a.join().unwrap(), b.join().unwrap()) {
-            (Ok(id), Err(draft)) | (Err(draft), Ok(id)) => (id, draft),
-            _ => panic!("expected one customer and one recoverable conflict"),
-        }
-    })
-}
-
 async fn contract(db: Database) -> Test {
     catalog(&db).await?;
     for name in [None, Some("shop buyers")] {
@@ -76,51 +37,14 @@ async fn contract(db: Database) -> Test {
         assert_eq!(initial.ensure().await?, SchemaChange::Created);
         let first = App::builder().store(initial).build()?;
         let second = App::builder().store(table()?).build()?;
-        let (winner, draft) = race(&first, &second);
-        assert_ne!(winner, draft.id);
+        let (winner, draft) = p1_records::race(&first, &second, |app, tenant, draft| {
+            block_on(app.scope(draft.save()).with(tenant)).unwrap()
+        });
 
         let reopened = table()?;
         assert_eq!(reopened.ensure().await?, SchemaChange::Unchanged);
         let app = App::builder().store(reopened).build()?;
-        app.scope(async {
-            let customers = Customer::query(|c| c.email == EMAIL).all().await?;
-            assert_eq!(customers.len(), 1);
-            assert_eq!(customers[0].id, winner);
-            assert!(Customer::find(draft.id).await?.is_none());
-
-            let mut other = new!(Customer {
-                email: "other@example.org".into()
-            })
-            .save()
-            .await?;
-            other.email = EMAIL.into();
-            assert!(matches!(other.save().await, Err(Error::Conflict)));
-            assert_eq!(other.email, EMAIL);
-            let replacement = Customer {
-                id: other.id,
-                email: EMAIL.into(),
-            };
-            let refused = replacement.upsert().await.err().unwrap();
-            assert!(matches!(refused.reason, Error::Conflict));
-            assert_eq!(refused.proposal.id, other.id);
-            assert_eq!(
-                Customer::require(other.id).await?.email,
-                "other@example.org"
-            );
-            assert_eq!(Customer::require(winner).await?.email, EMAIL);
-            Test::Ok(())
-        })
-        .with(Tenant(1))
-        .await??;
-
-        app.scope(async {
-            let accepted = draft.save().await?;
-            assert_eq!(Customer::require(accepted.id).await?.email, EMAIL);
-            assert!(Customer::find(winner).await?.is_none());
-            Test::Ok(())
-        })
-        .with(Tenant(2))
-        .await??;
+        p1_records::unique(&app, winner, draft).await?;
     }
     Ok(())
 }

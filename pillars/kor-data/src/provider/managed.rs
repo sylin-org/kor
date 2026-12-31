@@ -1,0 +1,202 @@
+//! Lower a question over a model to one observation of its value and metadata.
+//! The provider chooses how to represent these fields in its own store.
+
+use super::{Meta, Selection, Stored, Visible};
+use linqr::ir::{FieldId, LogicalStage, Scalar};
+use linqr::{Fetch, HasKey, Queryable};
+use linqr_store::{PhysicalTemplate, StorageRelation, lower_relation_to_physical};
+use std::collections::HashMap;
+use std::fmt;
+use std::marker::PhantomData;
+
+/// A refusal before any request reaches the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// A field lost its identity or type in the stored shape.
+    Schema,
+    /// The question cannot produce the requested kind of observation.
+    Unsupported,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Schema => "The stored shape does not preserve the model's fields.",
+            Self::Unsupported => "The question cannot produce this kind of managed observation.",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Metadata and model fields of [`Stored`], each in decoder order.
+/// Check path and provenance before assigning any provider-specific names.
+pub fn fields<T: HasKey>() -> Result<(Vec<FieldId>, Vec<FieldId>), Error> {
+    let columns = &Stored::<T>::schema().columns;
+    if columns.len() != Stored::<T>::LEAVES || columns.len() > u16::MAX as usize {
+        return Err(Error::Schema);
+    }
+    let mut paths = HashMap::new();
+    for (i, column) in columns.iter().enumerate() {
+        let (&branch, path) = column.path.split_first().ok_or(Error::Schema)?;
+        if path.is_empty() || paths.insert((branch, path), FieldId(i as u16)).is_some() {
+            return Err(Error::Schema);
+        }
+    }
+    Ok((
+        side::<T, Meta>("left", &paths)?,
+        side::<T, T>("right", &paths)?,
+    ))
+}
+
+fn side<T: HasKey, Q: Queryable>(
+    branch: &'static str,
+    paths: &HashMap<(&str, &[&str]), FieldId>,
+) -> Result<Vec<FieldId>, Error> {
+    let expected = Q::schema();
+    let stored = Stored::<T>::schema();
+    if expected.columns.len() != Q::LEAVES {
+        return Err(Error::Schema);
+    }
+    expected
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(i, column)| {
+            let id = *paths
+                .get(&(branch, column.path.as_slice()))
+                .ok_or(Error::Schema)?;
+            let (source, local) = Stored::<T>::source_leaf(id);
+            let physical = stored.col(id);
+            // Stored adds one segment above the nearest optional parent.
+            let required_in = match column.required_in() {
+                Some(depth) if (1..column.path.len()).contains(&depth) => Some(depth + 1),
+                Some(_) => return Err(Error::Schema),
+                None => None,
+            };
+            if !std::ptr::eq(source, expected)
+                || usize::from(local.0) != i
+                || physical.value_type() != column.value_type()
+                || physical.domain != column.domain
+                || physical.validates != column.validates
+                || physical.notes != column.notes
+                || physical.required_in() != required_in
+            {
+                return Err(Error::Schema);
+            }
+            Ok(id)
+        })
+        .collect()
+}
+
+/// Apply tenant and visibility constraints before caller stages. A tracked
+/// read projects every model field followed by the revision. A plain read
+/// keeps exactly the caller's projection.
+pub fn lower<T: HasKey>(
+    tenant: i64,
+    visible: Option<&linqr::Rule<T>>,
+    question: &dyn Selection<T>,
+    fetch: Fetch,
+    tracked: bool,
+) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
+    let (meta, mut value) = fields::<T>()?;
+    let rule = Meta::try_rule(|m| m.tenant == tenant).map_err(|_| Error::Unsupported)?;
+    let scope = Stored::<T>::plan()
+        .select(|_| Visible::<Meta>(&meta, PhantomData))
+        .then(&rule);
+    let mut relation = StorageRelation::from_table::<Stored<T>>((), Some(&scope));
+    if let Some(visible) = visible {
+        // Keep both restrictions on the relation itself. Later user stages
+        // cannot move a window or an alternative ahead of either filter.
+        let allowed = Stored::<T>::plan()
+            .select(|_| Visible::<T>(&value, PhantomData))
+            .then(visible);
+        relation.push_mandatory_scope(&allowed);
+    }
+    let mapped = question.over(&value);
+    let output = if tracked {
+        // Only a complete, unmerged model can carry an editable revision.
+        if !question.plan().projections().is_empty()
+            || question.plan().stages().iter().any(|stage| {
+                matches!(
+                    stage,
+                    LogicalStage::Group(_)
+                        | LogicalStage::GroupWindow(_)
+                        | LogicalStage::Analytic(_)
+                )
+            })
+        {
+            return Err(Error::Unsupported);
+        }
+        relation.push_plan(&mapped);
+        value.push(meta[usize::from(Meta::F_REVISION.0)]);
+        Stored::<T>::plan()
+            .select_fields(&value)
+            .map_err(|_| Error::Schema)?
+            .into()
+    } else {
+        mapped
+    };
+    let (template, params, _) =
+        lower_relation_to_physical(&relation, &output, fetch).map_err(|_| Error::Unsupported)?;
+    Ok((template, params))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Queryable)]
+    struct Country {
+        #[linqr(key)]
+        code: String,
+        name: String,
+    }
+
+    #[test]
+    fn matching_paths_and_types_are_insufficient_for_an_unrelated_schema() {
+        #[derive(Queryable)]
+        struct Currency {
+            #[linqr(key)]
+            code: String,
+            name: String,
+        }
+        let paths = Country::schema()
+            .columns
+            .iter()
+            .map(|column| ("right", column.path.as_slice()))
+            .zip(fields::<Country>().unwrap().1)
+            .collect();
+        assert_eq!(
+            side::<Country, Currency>("right", &paths),
+            Err(Error::Schema)
+        );
+    }
+
+    #[test]
+    fn nested_optional_objects_keep_their_own_required_children() {
+        #[derive(Queryable)]
+        struct Address {
+            city: String,
+            country: Option<Country>,
+            unit: Option<String>,
+        }
+
+        #[derive(Queryable)]
+        struct Route {
+            #[linqr(key)]
+            id: i64,
+            destination: Option<Address>,
+        }
+
+        let (_, value) = fields::<Route>().unwrap();
+        let stored = Stored::<Route>::schema();
+        let boundaries: Vec<_> = value
+            .iter()
+            .map(|&id| stored.col(id).required_in())
+            .collect();
+        assert_eq!(boundaries, [None, Some(2), Some(3), Some(3), None]);
+        let (plan, _) = lower(1, None, &Route::plan().find(8), Fetch::First, true).unwrap();
+        assert_eq!(plan.output_types().len(), Route::LEAVES + 1);
+    }
+}

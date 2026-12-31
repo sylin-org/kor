@@ -110,7 +110,7 @@ mod contribution {
     fn a_generic_check_and_an_independent_audit_share_the_installed_rule() {
         let host = App::builder()
             .manage::<Todo>()
-            .with(p1_completion::rules().unwrap())
+            .with(p1_records::completion().unwrap())
             .with(
                 Policy::<Todo>::new()
                     .warn("draft", "Still open", |t| t.done)
@@ -145,7 +145,7 @@ mod contribution {
     fn a_separate_policy_for_a_preview_cannot_replace_the_managed_input() {
         let host = App::builder()
             .manage::<Todo>()
-            .with(p1_completion::rules().unwrap())
+            .with(p1_records::completion().unwrap())
             .with(Arc::new(Policy::<Todo>::new()))
             .build()
             .unwrap();
@@ -162,7 +162,7 @@ mod contribution {
     #[test]
     fn the_same_type_can_have_two_concurrent_hosts() {
         let strict = App::builder()
-            .with(p1_completion::rules().unwrap())
+            .with(p1_records::completion().unwrap())
             .manage::<Todo>()
             .build()
             .unwrap();

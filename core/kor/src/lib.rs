@@ -10,6 +10,15 @@ pub use linqr::prelude::LinqSource;
 /// A store must account for those fields before it offers a complete edit.
 pub trait Entity: linqr::HasKey {
     const DECLARED_FIELDS: &'static [&'static str];
+
+    /// Declared leaf paths in author order. A persistence mapping can check
+    /// completeness even when a value contains a non-queryable field.
+    fn declared_paths() -> Vec<Vec<&'static str>> {
+        Self::DECLARED_FIELDS
+            .iter()
+            .map(|name| vec![*name])
+            .collect()
+    }
 }
 
 mod compose;
@@ -18,12 +27,15 @@ mod identity;
 #[cfg(feature = "entity")]
 pub use identity::{__fresh_id, GeneratedIdentity, Id, RetryIds};
 #[cfg(feature = "entity")]
-pub use macros::entity;
+pub use macros::{entity, value};
+#[cfg(feature = "entity")]
+#[doc(hidden)]
+pub mod declared;
 
 /// Common imports for a domain declaration and its collection queries.
 #[cfg(feature = "entity")]
 pub mod prelude {
-    pub use crate::{Id, LinqSource, entity, new};
+    pub use crate::{Id, LinqSource, entity, new, value};
     pub use linqr::{HasKey, Queryable};
 }
 mod error;

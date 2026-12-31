@@ -1,82 +1,39 @@
-//! Map public questions onto a single managed table. Pair supplies column
-//! provenance and a typed shape here. No join or second read is involved.
+//! Resolve private SQL aliases after the shared managed field mapping.
 
 use crate::Error;
 use crate::mapping::check_name;
-use kor_data::provider::{Meta, Selection, Stored, Visible};
-use linqr::ir::{FieldId, LogicalStage, Scalar};
+use kor_data::provider::{Selection, Stored, managed};
+use linqr::ir::Scalar;
 use linqr::{Fetch, HasKey, Queryable};
+use linqr_store::PhysicalTemplate;
 use linqr_store::sql::column_name;
-use linqr_store::{PhysicalTemplate, StorageRelation, lower_relation_to_physical};
-use std::collections::{HashMap, HashSet};
-use std::marker::PhantomData;
+use std::collections::HashSet;
 
-struct Layout {
-    meta: Vec<FieldId>,
-    value: Vec<FieldId>,
+fn refusal(error: managed::Error) -> Error {
+    match error {
+        managed::Error::Schema => Error::Schema,
+        managed::Error::Unsupported => Error::Unsupported,
+    }
 }
 
-// Validate paths before flattening, and names after flattening and column
-// overrides. SQLite folds ASCII case even for quoted column names.
-fn layout<T: HasKey>() -> Result<Layout, Error> {
-    let columns = &Stored::<T>::schema().columns;
-    if columns.len() != Stored::<T>::LEAVES || columns.len() > u16::MAX as usize {
-        return Err(Error::Schema);
-    }
-    let mut paths = HashMap::new();
+// Flattening and column overrides can introduce collisions. SQLite folds
+// ASCII case even for quoted column names.
+fn check_aliases<T: HasKey>() -> Result<(), Error> {
     let mut names = HashSet::new();
-    for (i, column) in columns.iter().enumerate() {
+    for column in &Stored::<T>::schema().columns {
         let name = column_name(column);
         check_name(&name)?;
-        let (&branch, path) = column.path.split_first().ok_or(Error::Schema)?;
-        if !names.insert(name.to_ascii_lowercase())
-            || paths.insert((branch, path), FieldId(i as u16)).is_some()
-        {
+        if !names.insert(name.to_ascii_lowercase()) {
             return Err(Error::Schema);
         }
     }
-    Ok(Layout {
-        meta: side::<T, Meta>("left", &paths)?,
-        value: side::<T, T>("right", &paths)?,
-    })
-}
-
-fn side<T: HasKey, Q: Queryable>(
-    branch: &'static str,
-    paths: &HashMap<(&str, &[&str]), FieldId>,
-) -> Result<Vec<FieldId>, Error> {
-    let expected = Q::schema();
-    let stored = Stored::<T>::schema();
-    if expected.columns.len() != Q::LEAVES {
-        return Err(Error::Schema);
-    }
-    expected
-        .columns
-        .iter()
-        .enumerate()
-        .map(|(i, column)| {
-            let id = *paths
-                .get(&(branch, column.path.as_slice()))
-                .ok_or(Error::Schema)?;
-            let (source, local) = Stored::<T>::source_leaf(id);
-            let physical = stored.col(id);
-            if !std::ptr::eq(source, expected)
-                || usize::from(local.0) != i
-                || physical.value_type() != column.value_type()
-                || physical.domain != column.domain
-                || physical.notes != column.notes
-                || physical.required_in() != column.required_in().map(|depth| depth + 1)
-            {
-                return Err(Error::Schema);
-            }
-            Ok(id)
-        })
-        .collect()
+    Ok(())
 }
 
 /// Private metadata aliases and public model aliases, each in decoder order.
 pub(crate) fn fields<T: HasKey>() -> Result<(Vec<String>, Vec<String>), Error> {
-    let Layout { meta, value } = layout::<T>()?;
+    let (meta, value) = managed::fields::<T>().map_err(refusal)?;
+    check_aliases::<T>()?;
     let schema = Stored::<T>::schema();
     let name = |id| column_name(schema.col(id));
     Ok((
@@ -92,46 +49,8 @@ pub(crate) fn lower<T: HasKey>(
     fetch: Fetch,
     tracked: bool,
 ) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
-    let Layout { meta, mut value } = layout::<T>()?;
-    let rule = Meta::try_rule(|m| m.tenant == tenant).map_err(|_| Error::Unsupported)?;
-    let scope = Stored::<T>::plan()
-        .select(|_| Visible::<Meta>(&meta, PhantomData))
-        .then(&rule);
-    let mut relation = StorageRelation::from_table::<Stored<T>>((), Some(&scope));
-    if let Some(visible) = visible {
-        // Keep both restrictions on the relation itself. Later user stages
-        // cannot move a window or an alternative ahead of either filter.
-        let allowed = Stored::<T>::plan()
-            .select(|_| Visible::<T>(&value, PhantomData))
-            .then(visible);
-        relation.push_mandatory_scope(&allowed);
-    }
-    let mapped = question.over(&value);
-    if !tracked {
-        let (template, params, _) = lower_relation_to_physical(&relation, &mapped, fetch)
-            .map_err(|_| Error::Unsupported)?;
-        return Ok((template, params));
-    }
-    // with_plan imports stages only. Never replace a caller's projection
-    // or attach a revision to a result that can merge multiple rows.
-    if !question.plan().projections().is_empty()
-        || question.plan().stages().iter().any(|stage| {
-            matches!(
-                stage,
-                LogicalStage::Group(_) | LogicalStage::GroupWindow(_) | LogicalStage::Analytic(_)
-            )
-        })
-    {
-        return Err(Error::Unsupported);
-    }
-    let relation = relation.with_plan(&mapped);
-    value.push(meta[usize::from(Meta::F_REVISION.0)]);
-    let output = Stored::<T>::plan()
-        .select_fields(&value)
-        .map_err(|_| Error::Schema)?;
-    let (template, params, _) =
-        lower_relation_to_physical(&relation, &output, fetch).map_err(|_| Error::Unsupported)?;
-    Ok((template, params))
+    check_aliases::<T>()?;
+    managed::lower(tenant, visible, question, fetch, tracked).map_err(refusal)
 }
 
 #[cfg(test)]
@@ -231,26 +150,6 @@ mod tests {
         assert_eq!(
             bind_relational_params(&compiled.binds, &params, dialect).unwrap(),
             [Value::I64(9), Value::Text("BR".into()), Value::I64(1)]
-        );
-    }
-
-    #[test]
-    fn matching_paths_and_types_are_insufficient_for_an_unrelated_schema() {
-        #[derive(Queryable)]
-        struct Currency {
-            #[linqr(key)]
-            code: String,
-            name: String,
-        }
-        let paths = Country::schema()
-            .columns
-            .iter()
-            .map(|column| ("right", column.path.as_slice()))
-            .zip(layout::<Country>().unwrap().value)
-            .collect();
-        assert_eq!(
-            side::<Country, Currency>("right", &paths),
-            Err(Error::Schema)
         );
     }
 
