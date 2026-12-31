@@ -13,9 +13,17 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
 
+## Scope a table
+
+Use `app.scope(table.ensure_managed()).await??` after the host builds to take both scope keys and policy from its registrations. This checks the schema without requiring membership in a specific branch. [Two related tables](../../poc/0/partitions/tests/staffing.rs) use `app.scope(parent.ensure_related(&children)).await??`. They must share a bound rule and the same set of keys.
+
+The [mapping](src/mapping.rs) adds a private binary column for each key. The primary key starts with the original tenant and the declared coordinates, followed by the business key. Bind exact bytes at the source of each [SQL read](src/execute.rs), before any user stage. A scoped input also constrains writes and both sides of an owner check. Removing a required declaration changes the expected layout. Both a read and a write fail on that mismatch, even if the host skipped provisioning.
+
+The original administrative operations, including `verify`, `audit`, adoption and handoff, expect the original layout. They refuse additional scope columns. Provisioning also refuses scoped content and scoped outbox records until those operations can preserve the full key. An [attachment consumer](../../poc/0/library/README.md) can already apply its own scoped name index independently.
+
 ## Keep one value unique
 
-A required field marked `#[unique]` can occur once per tenant. The database enforces the declaration on creates, edits and replacements. Text comparisons are exact and case-sensitive. Multiple declarations protect each field independently. Optional fields need a decision about nulls and are refused here.
+A required field marked `#[unique]` can occur once per tenant. With an additional key named `tenant`, the index includes its value alongside the original tenant. A narrower branch cannot split that guarantee, even for a [business key](../../poc/0/partitions/tests/unique.rs). The database enforces the declaration on creates, edits and replacements. Text comparisons are exact and case-sensitive. Multiple declarations protect each field independently. Optional fields need a decision about nulls and are refused here.
 
 The [customer check](../../poc/0/relational/tests/unique.rs) runs the same race against both engines. `verify` compares each non-primary unique index with the expected columns. A missing or incompatible constraint requires an explicit schema change. The stored writer contract also records each unique field.
 

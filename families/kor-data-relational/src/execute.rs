@@ -2,12 +2,11 @@
 
 use crate::mapping::{Layout, REVISION, TENANT, quote};
 use crate::{Dialect, Error, Table, Value, read};
-use kor_data::Tenant;
-use kor_data::provider::{Observation, Read, Selection};
+use kor_data::provider::{Observation, Partition, Read, Selection};
 use linqr::ir::{Scalar, ValueKind, ValueType};
 use linqr::{BoxFuture, Fetch, HasKey};
-use linqr_store::PhysicalTemplate;
 use linqr_store::sql::{bind_relational_params, column_name, compile_relational};
+use linqr_store::{PhysicalTemplate, TerminalDemand};
 use std::collections::HashSet;
 
 impl<T: HasKey> Read<T> for Table<T> {
@@ -20,13 +19,13 @@ impl<T: HasKey> Read<T> for Table<T> {
     }
 
     #[cfg(feature = "blob")]
-    fn bind(&self, tenant: Tenant, record: &T) -> Result<(), kor_data::Error> {
-        self.bind_content(tenant, record)
+    fn bind(&self, partition: &Partition, record: &T) -> Result<(), kor_data::Error> {
+        self.bind_content(partition.tenant, record)
     }
 
     fn read(
         &self,
-        tenant: Tenant,
+        partition: &Partition,
         visible: Option<&linqr::Rule<T>>,
         question: &dyn Selection<T>,
         fetch: Fetch,
@@ -34,11 +33,15 @@ impl<T: HasKey> Read<T> for Table<T> {
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = self.layout.clone();
-        let lowered = read::lower(tenant.0, visible, question, fetch, tracked);
+        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0)) {
+            Ok(layout) => layout,
+            Err(error) => return Box::pin(async move { Err(error.into()) }),
+        };
+        let keys = partition.keys.clone();
+        let lowered = read::lower(partition.tenant.0, visible, question, fetch, tracked);
         Box::pin(async move {
             let (plan, params) = lowered?;
-            let statement = compile::<T>(&layout, &plan, &params, dialect, tracked)?;
+            let statement = compile::<T>(&layout, &plan, &params, dialect, tracked, &keys)?;
             let rows = db
                 .run(move |session| {
                     layout.verify(session)?;
@@ -53,26 +56,30 @@ impl<T: HasKey> Read<T> for Table<T> {
 
     fn read_many(
         &self,
-        tenant: Tenant,
+        partition: &Partition,
         visible: Option<&linqr::Rule<T>>,
         combined: &dyn Selection<T>,
         keys: &[linqr::Rule<T>],
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
         let limit = self.db.keys_per_query.get();
         if keys.len() <= limit {
-            return self.read(tenant, visible, combined, Fetch::All, true);
+            return self.read(partition, visible, combined, Fetch::All, true);
         }
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = self.layout.clone();
+        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0)) {
+            Ok(layout) => layout,
+            Err(error) => return Box::pin(async move { Err(error.into()) }),
+        };
         let statements = keys
             .chunks(limit)
             .map(|chunk| {
                 let question = kor_data::provider::any_key(chunk)
                     .ok_or(Error::InvalidValue)?
                     .all();
-                let (plan, params) = read::lower(tenant.0, visible, &question, Fetch::All, true)?;
-                compile::<T>(&layout, &plan, &params, dialect, true)
+                let (plan, params) =
+                    read::lower(partition.tenant.0, visible, &question, Fetch::All, true)?;
+                compile::<T>(&layout, &plan, &params, dialect, true, &partition.keys)
             })
             .collect::<Result<Vec<_>, Error>>();
         Box::pin(async move {
@@ -113,6 +120,7 @@ fn compile<T: HasKey>(
     params: &[Scalar],
     dialect: Dialect,
     tracked: bool,
+    keys: &[(&'static str, String)],
 ) -> Result<Statement, Error> {
     if plan.is_multi_relation() || plan.mandatory_scope.is_empty() {
         return Err(Error::Unsupported);
@@ -147,18 +155,36 @@ fn compile<T: HasKey>(
     let body = compiled
         .render_sql_with_tables(dialect.capabilities().placeholder_style, &[alias])
         .map_err(|_| Error::Unsupported)?;
-    let fields = inputs::<T>(layout, plan, tracked)?;
+    let fields = inputs::<T>(layout, plan, tracked, keys.len())?;
+    let mut params = bind_relational_params(&compiled.binds, params, dialect)
+        .map_err(|_| Error::InvalidValue)?;
+    // The source relation is already partitioned when LinqR applies the
+    // first user stage, even for a window, aggregate or narrow projection.
+    let mut filter = String::new();
+    for (column, (_, value)) in layout.columns[T::LEAVES + 2..].iter().zip(keys) {
+        let slot = crate::mapping::slot(dialect, params.len());
+        filter.push_str(if filter.is_empty() {
+            " WHERE "
+        } else {
+            " AND "
+        });
+        filter.push_str(&format!("{} = {slot}", quote(&column.name)));
+        params.push(Value::Bytes(value.as_bytes().to_vec()));
+    }
     let sql = format!(
-        "WITH {} AS NOT MATERIALIZED (SELECT {fields} FROM {}) {body}",
+        "WITH {} AS NOT MATERIALIZED (SELECT {fields} FROM {}{filter}) {body}",
         quote(alias),
         quote(&layout.name)
     );
-    let params = bind_relational_params(&compiled.binds, params, dialect)
-        .map_err(|_| Error::InvalidValue)?;
     Ok(Statement {
         sql,
         params,
-        outputs: compiled.outputs,
+        // LinqR describes projected columns. COUNT returns a native scalar
+        // instead, with no projected columns in the compiled shape.
+        outputs: match plan.demand {
+            TerminalDemand::Count => vec![ValueType::of(ValueKind::U64, false)],
+            _ => compiled.outputs,
+        },
     })
 }
 
@@ -166,6 +192,7 @@ fn inputs<T: HasKey>(
     layout: &Layout,
     plan: &PhysicalTemplate,
     tracked: bool,
+    keys: usize,
 ) -> Result<String, Error> {
     let inputs = plan.map_inputs(|_, _, _| ());
     let [input] = inputs.as_slice() else {
@@ -177,7 +204,7 @@ fn inputs<T: HasKey>(
         .map(|&i| column_name(&input.schema.columns[i]))
         .collect();
     let (meta, model) = read::fields::<T>()?;
-    if meta.len() + model.len() != layout.columns.len() {
+    if meta.len() + model.len() + keys != layout.columns.len() {
         return Err(Error::Schema);
     }
     // Intermediate SELECTs can repeat the entire schema. Supply a name

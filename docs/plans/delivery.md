@@ -157,7 +157,7 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 |---|---|
 | **[M0.1 · Domain](#m01-domain-evidence)** | Generate the conventional identity before persistence. Exercise explicit business keys, `#[protected]` hints, ordinary business methods and per-instance `Tracked<T>` provenance. Keep the pure build independent of storage. |
 | **[M0.2 · Expression](#m02-expression-evidence)** | Keep inherent LinqR rules on values and proxies. Use `ticket.needs_attention()` and `Ticket::query(\|t\| t.needs_attention()).all().await?` across crates. Bind the concrete single-row policy. Compile a `#[view(Ticket)]` with an optional nested path and refuse unapproved disclosure. |
-| **[M0.3a · Scope contributor](#composition-in-m03)** | An outside crate can require a branch. Data and a storage consumer honor it independently. |
+| **[M0.3a · Scope contributor](#m03a-scope-evidence)** | An outside crate can require a branch. Data and a storage consumer honor it independently. |
 | **M0.3b · Entity routing** | Given those requirements and the chosen stores, bind the right adapter for each concurrent operation in one host. Preserve the identity of the actual source on a tracked edit. |
 | **M0.3c · Data pipeline** | Combine the bound source, scope, domain rules and an independent Archive contribution. Carry the read and write cases through M0.4–M0.7. |
 | **M0.4 · Persistence** | Exercise both KoR relational adapters through one mapping and save contract. Read complete values and revisions in one snapshot. Expose committed observations only and recover proposals on refusal. Reject indivisible work across different transaction owners, even on the same engine. |
@@ -233,7 +233,36 @@ Build Branches outside the entity and framework crates. It declares which subjec
 - Let an independent storage consumer apply the same requirement to its own mapping of attachment names to immutable versions. Give both branches `report.pdf`. Verify the contents, then remove Storage and repeat the Data cases.
 - Repeat with tenancy supplied through the same public contribution path. Today's [default tenant](../../pillars/kor-data/src/record.rs#L17-L32) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
 
+###### M0.3a scope evidence
+
+**What can another author express?** “Keep each branch’s tickets and reports together. Let everyone use the country catalog.” The [outside contributor](../../poc/0/branches/README.md) depends only on KoR. It exports a key for the account and one for a confirmed membership. The [desk module](../../poc/0/desk/src/lib.rs) chooses which subjects use them. The [host](../../poc/0/partitions/README.md) installs `.with(branches::<Ticket>())`. No additional field, argument or filter appears on Ticket. The application authenticates the caller and obtains membership from the account's directory. A key identifies a scope. It cannot vouch for a caller.
+
+[One database](../../poc/0/partitions/tests/branches.rs) holds East and West in the same table, under one account, with identical business IDs. Another account also has an East. Both SQL adapters apply the keys to reads, projections, native counts, batch lookup, inserts, replacements and edits. Missing membership or account stops the operation before a session opens. A nested switch, including cancellation, leaves the outer caller in East. An edit attempted in West keeps its proposal and can be retried in East. Reversing declaration order preserves the original mapping. Removing the requirement cannot open an existing scoped table.
+
+The [staffing test](../../poc/0/partitions/tests/staffing.rs) uses Cargo discovery and explicit module installation against the same tables. A child needs its parent in the same branch. Two branches can each use the last slot. An explicitly [tenant-wide unique field](../../poc/0/partitions/tests/unique.rs) still covers both branches. The [attachment consumer](../../poc/0/library/README.md) has no Data dependency. Three copies of `report.pdf` resolve independently, including after publishing a replacement. The host keeps its name index in memory. The files remain readable by version after reopening the library.
+
+**What machinery went away?** Calling `Scope::get` directly worked for one known type but left other authors guessing which facts were required. The first host accepted duplicate keys. Assembling those declarations separately in each consumer repeated the same registration and slot. [One F12 assembly](../../core/kor/src/scope_keys.rs) now supplies both. An independent [feed consumer](../../core/kor/tests/scope_keys.rs) needs neither pillar. A contributor can inspect the ordered names without reading any live facts. F7 supplies values only when an operation asks. The raw tenant coordinate remains independent, so its fallback cannot satisfy a required account.
+
+The [count implementation](../../pillars/kor-data/src/query.rs) uses LinqR’s native reduction on the same read path. [Observed SQL](../../poc/0/relational/tests/count.rs) returns one scalar even for zero matches. LinqR 0.4.1 leaves the count’s output list empty. The [relational family](../../families/kor-data-relational/src/execute.rs) reads `TerminalDemand::Count` to decode the single unsigned value. Both drivers inherit the scoped mapping and execution path from their family. Removing Storage and the name index leaves the Data tests intact.
+
+**What still reaches the author?** A host retains the shared table to run `ensure_managed` after assembly. For a related pair it keeps both handles and calls `parent.ensure_related(&children)`. This is a candidate for simplification once M0.3b establishes which bindings own provisioning. Store authors receive the full [partition](../../pillars/kor-data/src/provider.rs). Document storage, [vector spaces](../../families/kor-data-vector/README.md), SQL outbox records and SQL content placement refuse extra keys until their private mappings can carry them. A standalone vector consumer registers its subject with `use_scope_keys::<T>()`. A host that manages T through Data already participates. [A refused copy](../../poc/0/placement/tests/placement.rs) must leave its source unopened. The original SQL administration methods, including audit and handoff, still expect the original layout.
+
+The [reduced workspace](../../scripts/check_prototype.py) checked 13 dependency trees, passed 23 test commands and detected 25 deliberate faults. A second reduced copy caught two more after the uniqueness and copy checks changed. One dropped a tenant-wide constraint on the business key. The other opened the source before refusing a scoped copy. We repeated the affected tests against both SQL engines. The branch tests also passed on Rust 1.89 and stable with Storage removed.
+
+[Reproduce the host and removal tests](../../poc/0/partitions/README.md#change-the-composition) from the repository root.
+
+```sh
+cargo test --frozen -p kor --no-default-features --test scope_keys
+python -B scripts/check_postgres.py --vector cargo test --manifest-path poc/0/Cargo.toml --frozen -p p6-colors --features vector
+python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --frozen -p p1-partitions -p p1-relational -p p2-placement --all-features --test branches --test unique --test staffing --test count --test files --test placement
+python -B scripts/check_prototype.py --mutate --postgres --mongodb
+```
+
+**Next dependency.** A partition identifies which rows belong together inside a store. [M0.3b](#composition-in-m03) needs the identity of the actual store as well. Use a key and revision that coincide across two destinations. A tracked edit must remain with the original observation when the host changes its choice.
+
 ##### M0.3b · Choose the source for this operation
+
+**First failing case.** In a disposable outside host we put two real SQLite tables behind one `.store(switch)`. The switch forwarded `Read<Ticket>` and `Write<Ticket>` according to a request fact. We kept the account and East membership fixed and seeded the same ID at the same revision in files A and B. We loaded A, changed its subject to `"from A"` and saved with B selected. Reading B returned `"from A"` where we expected `"only B"`. [The receipt](../../pillars/kor-data/src/record.rs#L323-L343) checks the partition and the registered source. Both remained identical. A provider that secretly changes its destination breaks that assumption. The framework must resolve the concrete binding before dispatch so a tracked edit can recognize its source.
 
 Keep the branch declaration. Give East and West separate SQLite files, then give West PostgreSQL. Run both requests through one host without restarting. Verify the persisted contents independently. Repeat with a single default and no branch routing. Keep [field placement](prototype.md#p5-destination-evidence) independent.
 

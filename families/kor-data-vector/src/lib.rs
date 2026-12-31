@@ -62,7 +62,7 @@ where
     /// Publish or replace an independent point for this record.
     pub async fn put(&self, key: T::Key, point: Vector<N>) -> Result<(), Error> {
         self.index
-            .put(&self.name, tenant()?, uuid(&key)?, point)
+            .put(&self.name, tenant::<T>()?, uuid(&key)?, point)
             .await
     }
 
@@ -74,7 +74,7 @@ where
         allowed: &[T::Key],
         take: usize,
     ) -> Result<Vec<(T::Key, f64)>, Error> {
-        let tenant = tenant()?;
+        let tenant = tenant::<T>()?;
         if take == 0 || allowed.is_empty() {
             return Ok(Vec::new());
         }
@@ -110,7 +110,11 @@ where
     }
 }
 
-fn tenant() -> Result<Tenant, Error> {
+fn tenant<T: HasKey>() -> Result<Tenant, Error> {
+    let keys = kor_data::scope_keys::<T>().map_err(|error| Error::Provider(Box::new(error)))?;
+    if keys.names().len() != 0 {
+        return Err(Error::Unsupported);
+    }
     Tenant::current().map_err(|error| Error::Provider(Box::new(error)))
 }
 

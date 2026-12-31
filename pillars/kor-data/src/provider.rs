@@ -104,6 +104,14 @@ pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
     }
 }
 
+/// One complete storage identity. The legacy tenant coordinate remains
+/// independent of any keys contributed for this model.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Partition {
+    pub tenant: Tenant,
+    pub keys: std::sync::Arc<[(&'static str, String)]>,
+}
+
 /// Apply the partition and any mandatory row rule before the first caller
 /// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
@@ -122,7 +130,7 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
     /// Attach readers for this observation's content before it becomes
     /// editable. A projection never reaches this hook. A provider without
     /// content support must refuse the model before accepting writes.
-    fn bind(&self, _tenant: Tenant, _record: &T) -> Result<(), Error> {
+    fn bind(&self, _partition: &Partition, _record: &T) -> Result<(), Error> {
         if content_fields::<T>().is_empty() {
             Ok(())
         } else {
@@ -130,9 +138,12 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
         }
     }
 
+    /// Honor the question's reduction. A count returns one untracked
+    /// observation containing a single U64, even for an empty selection.
+    /// Refuse unsupported reductions before reading any values.
     fn read(
         &self,
-        tenant: Tenant,
+        partition: &Partition,
         visible: Option<&linqr::Rule<T>>,
         question: &dyn Selection<T>,
         fetch: Fetch,
@@ -144,12 +155,12 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
     /// must keep the same scope and snapshot for every part.
     fn read_many(
         &self,
-        tenant: Tenant,
+        partition: &Partition,
         visible: Option<&linqr::Rule<T>>,
         combined: &dyn Selection<T>,
         _keys: &[linqr::Rule<T>],
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
-        self.read(tenant, visible, combined, Fetch::All, true)
+        self.read(partition, visible, combined, Fetch::All, true)
     }
 }
 
@@ -166,7 +177,7 @@ pub enum Intent {
 /// consume it once without copying binary fields.
 pub struct Proposal<'a, T: HasKey> {
     pub(crate) record: &'a T,
-    pub(crate) tenant: Tenant,
+    pub(crate) partition: Partition,
     pub(crate) values: Vec<Scalar>,
     pub(crate) intent: Intent,
     pub(crate) policy: &'a linqr::policy::Policy<T>,
@@ -179,8 +190,8 @@ impl<'a, T: HasKey> Proposal<'a, T> {
         self.record
     }
 
-    pub fn into_parts(self) -> (Tenant, Vec<Scalar>, Intent, &'a linqr::policy::Policy<T>) {
-        (self.tenant, self.values, self.intent, self.policy)
+    pub fn into_parts(self) -> (Partition, Vec<Scalar>, Intent, &'a linqr::policy::Policy<T>) {
+        (self.partition, self.values, self.intent, self.policy)
     }
 }
 
@@ -192,9 +203,13 @@ pub trait Write<T: HasKey>: Send + Sync + 'static {
     #[cfg(feature = "blob")]
     fn destination(
         &self,
+        partition: &Partition,
         _field: FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, Error> {
+        if !partition.keys.is_empty() {
+            return Err(Error::Incompatible);
+        }
         match requested {
             Some(name) => Err(Error::MissingDestination(name)),
             None => Ok(None),

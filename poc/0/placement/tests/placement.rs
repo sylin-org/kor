@@ -7,6 +7,7 @@ use futures_executor::block_on;
 use kor::{App, prelude::*};
 use kor_data::{Error, Manage, Record, Tenant};
 use kor_data_relational::{Database, Table};
+use linqr::FirstRow;
 use observe::Reads;
 use p2_placement::{Document, DocumentId};
 use std::path::{Path, PathBuf};
@@ -57,6 +58,9 @@ async fn run(phase: &str, db: Database, _directory: &Path) -> Test {
     let reads = Reads::default();
     let inline = reads.database(&db).named_table::<Document>("inline_docs")?;
     exercise(phase, inline, &reads).await?;
+    if phase == "verify" {
+        scoped_copy(&db).await?;
+    }
 
     #[cfg(feature = "storage")]
     {
@@ -198,4 +202,29 @@ async fn wrong_binding(table: Table<Document>) -> Test {
     })
     .with(TENANT)
     .await?
+}
+
+// A destination that cannot preserve the requested scope must refuse
+// before the new copy opens the source's immutable bytes.
+async fn scoped_copy(db: &Database) -> Test {
+    struct Region;
+    let reads = Reads::default();
+    let original = reads.database(db).named_table::<Document>("inline_docs")?;
+    let source = App::builder().store(original).build()?;
+    let row = source
+        .scope(Document::records().first())
+        .with(TENANT)
+        .await??
+        .unwrap();
+    let destination = App::builder()
+        .with(kor::ScopeKey::<Document>::new("region", |_: &Region| {
+            "North".into()
+        }))
+        .store(db.named_table::<Document>("region_docs")?)
+        .build()?;
+    let copy = row.content.copy_for::<Document>(|d| d.content, None);
+    let result = destination.scope(copy).with(Region).await?;
+    reads.expect(0);
+    assert!(result.is_err(), "accepted a scoped blob destination");
+    Ok(())
 }

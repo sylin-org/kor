@@ -12,28 +12,38 @@ impl<T: HasKey> Write<T> for Table<T> {
     #[cfg(feature = "storage")]
     fn destination(
         &self,
+        partition: &kor_data::provider::Partition,
         field: linqr::ir::FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, kor_data::Error> {
+        self.scoped_layout(partition.keys.iter().map(|key| key.0))?;
         self.destination_for(field, requested)
     }
 
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
         #[cfg(feature = "blob")]
         let record = proposal.record();
-        let (tenant, values, intent, policy) = proposal.into_parts();
+        let (partition, values, intent, policy) = proposal.into_parts();
+        let tenant = partition.tenant;
         #[cfg(feature = "blob")]
         let content = self.content(record, intent);
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = self.layout.clone();
+        let layout = self.scoped_layout(partition.keys.iter().map(|key| key.0));
         let description = self.requirements(policy);
         let limit = self.limit.clone();
         let changes = self.changes();
         Box::pin(async move {
+            let layout = layout?;
             let description = description?;
             let changes = changes?;
-            let params = bind::<T>(tenant, values, intent, dialect)?;
+            let mut params = bind::<T>(tenant, values, intent, dialect)?;
+            params.extend(
+                partition
+                    .keys
+                    .iter()
+                    .map(|(_, v)| Value::Bytes(v.as_bytes().to_vec())),
+            );
             let sql = statement(&layout, intent, dialect);
             #[cfg(feature = "blob")]
             let content = crate::content::prepare(content?, tenant, &db, intent, &params).await?;
@@ -51,7 +61,7 @@ impl<T: HasKey> Write<T> for Table<T> {
                     let rows = session.query(&sql, &params)?;
                     let stamp = revision(&rows, intent)?;
                     if let (Some(limit), Some(parent)) = (limit, affected) {
-                        limit.check(session, tenant, parent)?;
+                        limit.check(session, &partition, parent)?;
                     }
                     #[cfg(feature = "blob")]
                     if let Some(content) = &content {

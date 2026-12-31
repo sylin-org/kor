@@ -74,7 +74,7 @@ impl<T: Record> FindMany<T> {
                         key: receipt.key.clone(),
                         source: receipt.source.clone(),
                         revision: receipt.revision,
-                        tenant: receipt.tenant,
+                        partition: receipt.partition.clone(),
                     },
                 });
             }

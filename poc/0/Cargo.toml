@@ -1,5 +1,5 @@
 [workspace]
-members = ["domain", "completion", "staffing", "records", "questions", "relational", "document", "storage", "placement", "assets", "attachments", "previews", "live", "colors", "captions", "illustrator", "sound", "poster", "marketing", "press", "exhibit", "studio"]
+members = ["desk", "branches", "library", "partitions", "domain", "completion", "staffing", "records", "questions", "relational", "document", "storage", "placement", "assets", "attachments", "previews", "live", "colors", "captions", "illustrator", "sound", "poster", "marketing", "press", "exhibit", "studio"]
 exclude = ["direct"]
 resolver = "3"
 

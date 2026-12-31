@@ -72,6 +72,28 @@ pub(super) async fn search(db: &Database) -> Test {
     let work = artwork(10, "Private", 16)?;
     let point = histogram(&picture("Example", 16)?.open().await?);
     assert_eq!(point.as_slice(), &[0., 0., 0., 0., 1., 0., 0., 0.]);
+    // A UUID allow-list cannot distinguish the same ID in two branches.
+    // A tenant-only index must refuse before returning a distance or replacing a point.
+    struct Branch;
+    let scoped = App::builder()
+        .use_scope_keys::<Artwork>()
+        .with(kor::ScopeKey::<Artwork>::new("branch", |_: &Branch| {
+            "East".into()
+        }))
+        .build()?;
+    scoped
+        .scope(async {
+            assert!(matches!(
+                colors.nearest(point, &[work.id], 1).await,
+                Err(kor_data_vector::Error::Unsupported)
+            ));
+            assert!(matches!(
+                colors.put(work.id, point).await,
+                Err(kor_data_vector::Error::Unsupported)
+            ));
+        })
+        .with(Branch)
+        .await?;
     let refused = app.run(|publish: &PublishAndIndex| (publish.0)(&work, point));
     assert!(matches!(refused,
         Err(RunError::Composition(CompositionError::MissingDependency { path }))

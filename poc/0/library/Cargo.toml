@@ -1,0 +1,13 @@
+[package]
+name = "p1-library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor.workspace = true
+kor-storage = { path = "../../../pillars/kor-storage" }
+
+[lints]
+workspace = true

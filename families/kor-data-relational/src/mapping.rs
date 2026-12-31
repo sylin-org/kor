@@ -39,6 +39,12 @@ pub(crate) fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+pub(crate) fn scope_column(key: &str) -> Result<String, Error> {
+    let name = format!("__kor_scope_{key}");
+    check_name(&name)?;
+    Ok(name)
+}
+
 pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     // PostgreSQL truncates ordinary identifiers beyond 63 bytes.
     if name.is_empty() || name.contains('\0') || name.len() > 63 {
@@ -137,20 +143,7 @@ impl Database {
         {
             return Err(Error::Schema);
         }
-        let mut unique = Vec::new();
-        for field in kor_data::provider::unique_fields::<T>() {
-            if field.nullable {
-                return Err(Error::Unsupported);
-            }
-            let name = column_name(field);
-            // The primary key already provides this guarantee for a sole key.
-            if T::KEY_FIELDS.len() == 1 && columns.iter().any(|c| c.primary == 2 && c.name == name)
-            {
-                continue;
-            }
-            unique.push(vec![TENANT.into(), name]);
-        }
-        unique.sort();
+        let unique = unique_keys::<T>(&columns)?;
         for id in &content {
             let column = &columns[2 + usize::from(id.0)];
             if !cfg!(feature = "blob")
@@ -179,7 +172,73 @@ impl Database {
     }
 }
 
+// A unique field belongs to its declared dimension. A narrower branch
+// must not split a tenant-wide guarantee. A sole business key used to
+// guarantee uniqueness by itself, but a wider primary key may no longer do so.
+fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error> {
+    let mut unique = Vec::new();
+    let extra = &columns[2 + T::LEAVES..];
+    for field in kor_data::provider::unique_fields::<T>() {
+        if field.nullable {
+            return Err(Error::Unsupported);
+        }
+        let name = column_name(field);
+        let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
+        let scoped = scope_column(axis)?;
+        let mut key = vec![TENANT.into()];
+        if extra.iter().any(|c| c.name == scoped) {
+            key.push(scoped);
+        }
+        if T::KEY_FIELDS.len() == 1
+            && key.len() == 1 + extra.len()
+            && columns.iter().any(|c| c.primary > 1 && c.name == name)
+        {
+            continue;
+        }
+        key.push(name);
+        unique.push(key);
+    }
+    unique.sort();
+    Ok(unique)
+}
+
 impl Layout {
+    // Keep the original column positions stable for the model and its
+    // revision. Every additional coordinate participates in the primary key.
+    fn scoped<T: HasKey>(
+        self: &Arc<Self>,
+        dialect: Dialect,
+        names: impl ExactSizeIterator<Item = &'static str>,
+    ) -> Result<Arc<Self>, Error> {
+        if names.len() == 0 {
+            return Ok(self.clone());
+        }
+        let mut layout = self.as_ref().clone();
+        // Keep the scoped lookup prefix useful even when no business ID is known.
+        for column in layout.columns.iter_mut().filter(|c| c.primary > 1) {
+            column.primary += names.len();
+        }
+        for (primary, key) in (2..).zip(names) {
+            let name = scope_column(key)?;
+            if layout
+                .columns
+                .iter()
+                .any(|c| c.name.eq_ignore_ascii_case(&name))
+            {
+                return Err(Error::Schema);
+            }
+            layout.columns.push(Column {
+                name,
+                // Exact identity must survive both a NUL and the database collation.
+                declared: native(ColType::Bytes, dialect)?,
+                nullable: false,
+                primary,
+            });
+        }
+        layout.unique = unique_keys::<T>(&layout.columns)?;
+        Ok(Arc::new(layout))
+    }
+
     pub fn keys(&self) -> Vec<&Column> {
         let mut keys: Vec<_> = self.columns.iter().filter(|c| c.primary != 0).collect();
         keys.sort_by_key(|c| c.primary);
@@ -294,6 +353,19 @@ impl Layout {
 }
 
 impl<T: HasKey> Table<T> {
+    pub(crate) fn scoped_layout(
+        &self,
+        names: impl ExactSizeIterator<Item = &'static str>,
+    ) -> Result<Arc<Layout>, Error> {
+        if names.len() > 0
+            && (!self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty())
+        {
+            // The durable work and content layouts currently carry tenant only.
+            return Err(Error::Unsupported);
+        }
+        self.layout.scoped::<T>(self.db.dialect, names)
+    }
+
     pub(crate) fn auxiliary(&self) -> Result<Vec<Layout>, Error> {
         let work = self.work_layout()?;
         #[cfg(feature = "blob")]
@@ -351,7 +423,23 @@ impl<T: HasKey> Table<T> {
 
     /// Install the initial writer requirements or confirm they are unchanged.
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
-        let layout = self.layout.clone();
+        self.install(self.layout.clone(), policy).await
+    }
+
+    /// Provision this table with the running host's declared keys and checks.
+    /// No request, membership or actual key value is needed to check the layout.
+    pub async fn ensure_managed(&self) -> Result<SchemaChange, Error> {
+        let keys = kor_data::scope_keys::<T>().map_err(|_| Error::Incompatible)?;
+        let policy = kor_data::rules::<T>().map_err(|_| Error::Incompatible)?;
+        self.install(self.scoped_layout(keys.names())?, &policy)
+            .await
+    }
+
+    async fn install(
+        &self,
+        layout: Arc<Layout>,
+        policy: &Policy<T>,
+    ) -> Result<SchemaChange, Error> {
         let dialect = self.db.dialect;
         if self.limit.is_some() {
             return Err(Error::Incompatible);

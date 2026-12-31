@@ -139,6 +139,8 @@ let queue = Ticket::query(|t| t.needs_attention())
 
 To [require an owner](poc/0/domain/src/support.rs) on assigned tickets, mark the check with `#[must]`. A failed save returns the proposed ticket for correction. A contributor can add another requirement without editing this model.
 
+When a second branch opens, both teams can keep their own queue. The host adds `.with(branches::<Ticket>())`. The query stays the same, including when a team only wants `.count().await?`. An [attachment library](poc/0/partitions/README.md) can use that single declaration too. Each team can call its report `report.pdf`.
+
 The next step in the design is to keep the answer live.
 
 ```rust

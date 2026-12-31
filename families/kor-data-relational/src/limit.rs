@@ -2,7 +2,10 @@
 //! one audit and one transaction boundary, including during adoption.
 use std::sync::Arc;
 
-use kor_data::{CountLimit, Entity, Record, Tenant, provider::Intent};
+use kor_data::{
+    CountLimit, Entity, Record,
+    provider::{Intent, Partition},
+};
 use linqr::policy::Policy;
 
 use crate::mapping::{Layout, TENANT, quote, slot};
@@ -46,6 +49,58 @@ impl Database {
 }
 
 impl<P: Record> Table<P> {
+    /// Install both writers using the keys and policies assembled in this host.
+    /// Refuse a relationship that would span different sets of scope keys.
+    pub async fn ensure_related<C: Record>(
+        &self,
+        children: &Table<C>,
+    ) -> Result<SchemaChange, Error> {
+        let a = kor_data::scope_keys::<P>().map_err(|_| Error::Incompatible)?;
+        let b = kor_data::scope_keys::<C>().map_err(|_| Error::Incompatible)?;
+        if !a.names().eq(b.names()) {
+            return Err(Error::Incompatible);
+        }
+        let p = kor_data::rules::<P>().map_err(|_| Error::Incompatible)?;
+        let c = kor_data::rules::<C>().map_err(|_| Error::Incompatible)?;
+        self.install_pair(children, &p, &c, &a.names().collect::<Vec<_>>())
+            .await
+    }
+
+    async fn install_pair<C: Record>(
+        &self,
+        children: &Table<C>,
+        parent_policy: &Policy<P>,
+        child_policy: &Policy<C>,
+        keys: &[&'static str],
+    ) -> Result<SchemaChange, Error> {
+        let (Some(bound), Some(other)) = (&self.limit, &children.limit) else {
+            return Err(Error::Incompatible);
+        };
+        if !Arc::ptr_eq(bound, other)
+            || self.name() != bound.parent.name
+            || children.name() != bound.children.name
+        {
+            return Err(Error::Incompatible);
+        }
+        let p = self.requirements(parent_policy)?;
+        let c = children.requirements(child_policy)?;
+        let parent_work = self.auxiliary()?;
+        let child_work = children.auxiliary()?;
+        let parent = self.scoped_layout(keys.iter().copied())?;
+        let child = children.scoped_layout(keys.iter().copied())?;
+        let dialect = bound.dialect;
+        self.db
+            .transaction(move |session| {
+                let first = parent.ensure(session, dialect, p, parent_work)?;
+                let second = child.ensure(session, dialect, c, child_work)?;
+                if first != second {
+                    return Err(Error::Incompatible);
+                }
+                Ok(first)
+            })
+            .await
+    }
+
     /// Use explicitly selected tables on one connection factory.
     pub fn related<C: Record>(
         mut self,
@@ -107,26 +162,8 @@ impl<P: Record, C: Record> Related<P, C> {
         parent: &Policy<P>,
         children: &Policy<C>,
     ) -> Result<SchemaChange, Error> {
-        let bound = self.bound.clone();
-        let p = self.parent.requirements(parent)?;
-        let c = self.children.requirements(children)?;
-        let parent_work = self.parent.auxiliary()?;
-        let child_work = self.children.auxiliary()?;
         self.parent
-            .db
-            .transaction(move |session| {
-                let first = bound
-                    .parent
-                    .ensure(session, bound.dialect, p, parent_work)?;
-                let second = bound
-                    .children
-                    .ensure(session, bound.dialect, c, child_work)?;
-                if first != second {
-                    // A missing half of an installed pair needs deliberate repair.
-                    return Err(Error::Incompatible);
-                }
-                Ok(first)
-            })
+            .install_pair(&self.children, parent, children, &[])
             .await
     }
 
@@ -282,36 +319,48 @@ impl Bound {
     pub fn check(
         &self,
         session: &mut dyn Session,
-        tenant: Tenant,
+        partition: &Partition,
         key: Value,
     ) -> Result<(), Error> {
-        self.audit(session, Some((tenant, key)))?.require()
+        self.audit(session, Some((partition, key)))?.require()
     }
 
     pub(crate) fn audit(
         &self,
         session: &mut dyn Session,
-        focus: Option<(Tenant, Value)>,
+        focus: Option<(&Partition, Value)>,
     ) -> Result<Audit, Error> {
         let tenant = quote(TENANT);
         let owner = quote(&self.children.columns[self.owner].name);
         let mut params = self.values.clone();
+        let mut group = String::new();
+        let mut join = String::new();
         let filter = if let Some((scope, key)) = focus {
             let ts = slot(self.dialect, params.len());
             let ks = slot(self.dialect, params.len() + 1);
-            params.extend([Value::I64(scope.0), key]);
-            format!(" AND {tenant} = {ts} AND {owner} = {ks}")
+            params.extend([Value::I64(scope.tenant.0), key]);
+            let mut filter = format!(" AND {tenant} = {ts} AND {owner} = {ks}");
+            // The parent and the count must agree on every coordinate.
+            for (name, value) in scope.keys.iter() {
+                let column = quote(&crate::mapping::scope_column(name)?);
+                let binding = slot(self.dialect, params.len());
+                params.push(Value::Bytes(value.as_bytes().to_vec()));
+                filter.push_str(&format!(" AND {column} = {binding}"));
+                group.push_str(&format!(", {column}"));
+                join.push_str(&format!(" AND p.{column} = g.{column}"));
+            }
+            filter
         } else {
             String::new()
         };
         let sql = format!(
             "SELECT COUNT(*) FILTER (WHERE p.{tenant} IS NULL),
             COUNT(*) FILTER (WHERE g.amount > p.{capacity})
-            FROM (SELECT {tenant} AS scoped, {owner} AS holder,
+            FROM (SELECT {tenant} AS scoped, {owner} AS holder{group},
                     COUNT(*) FILTER (WHERE {predicate}) AS amount
                   FROM {children} WHERE {owner} IS NOT NULL{filter}
-                  GROUP BY {tenant}, {owner}) g
-            LEFT JOIN {parent} p ON p.{tenant} = g.scoped AND p.{key} = g.holder",
+                  GROUP BY {tenant}, {owner}{group}) g
+            LEFT JOIN {parent} p ON p.{tenant} = g.scoped AND p.{key} = g.holder{join}",
             capacity = quote(&self.parent.columns[self.capacity].name),
             key = quote(&self.parent.columns[self.key].name),
             parent = quote(&self.parent.name),

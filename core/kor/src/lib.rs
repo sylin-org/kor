@@ -70,6 +70,7 @@ pub mod report;
 #[doc(hidden)]
 pub mod roles;
 mod scope;
+mod scope_keys;
 mod settings;
 mod shared;
 #[cfg(feature = "watch")]
@@ -122,6 +123,7 @@ pub use lifecycle::{
 };
 pub use module::{Module, Visibility};
 pub use scope::{Scope, ScopeError, Scoped};
+pub use scope_keys::{InvalidScopeKey, ScopeKey, ScopeKeys, scope_keys};
 pub use settings::{Deployment, Resolved, Setting, SettingError, SettingOffer, SettingSource};
 pub use shared::{Lease, LeaseError, Shared};
 

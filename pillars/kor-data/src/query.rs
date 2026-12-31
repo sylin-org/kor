@@ -4,9 +4,13 @@ use linqr::scoped::{NarrowScope, OneShotSource};
 use linqr::{Rule, ScopeExt};
 use std::time::Instant;
 
-use linqr::exec::{AllOp, Answer, Binding, Dispatch, FirstOp, ObserveRowsFuture, QuestionAsync};
+use linqr::exec::{
+    AllOp, Answer, Binding, Dispatch, FirstOp, ObserveRowsFuture, ObserveScalarFuture,
+    QuestionAsync,
+};
 use linqr::monitor::Reporting;
 use linqr::query::ComposeMode;
+use linqr::question::RowCount;
 use linqr::{
     BoxFuture, ExecAsync, Fetch, HasKey, LinqSource, Observe, Predicate, Projected, RunFacts,
     WholeRow,
@@ -221,5 +225,35 @@ where
         Self::Fut::new(rows, monitor, start, RunFacts::unknown(), |rows| {
             Ok(rows.into_iter().next())
         })
+    }
+}
+
+impl<T: Record, M: Observe<usize>, Q> QuestionAsync<Records<T>, M, Managed, Q> for RowCount
+where
+    Q: Binding<Entity = T, Op = Self>,
+{
+    type Item = usize;
+    type Output = usize;
+    type Error = Error;
+    type Fut = ObserveScalarFuture<BoxFuture<'static, Result<usize, Error>>, usize, M>;
+
+    fn answer_async(binding: Q, source: Records<T>, monitor: M) -> Self::Fut {
+        let start = Instant::now();
+        // The question carries the reduction through the same scoped read.
+        // Fetch the single scalar the store returns, including for zero matches.
+        let result = crate::fetch(
+            &source,
+            binding.detach(),
+            Fetch::All,
+            false,
+            Row::plain::<u64>,
+        );
+        let count = async move {
+            match result.await?.as_slice() {
+                [n] => usize::try_from(*n).map_err(|_| Error::Decode),
+                _ => Err(Error::Decode),
+            }
+        };
+        Self::Fut::new(Box::pin(count), monitor, start, RunFacts::output(1))
     }
 }

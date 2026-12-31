@@ -1,0 +1,33 @@
+[package]
+name = "p1-partitions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["sqlite", "files"]
+files = ["dep:p1-library", "dep:kor-storage", "dep:kor-storage-file"]
+sqlite = ["p1-relational/sqlite"]
+postgres = ["p1-relational/postgres"]
+
+[dependencies]
+team-kor-desk = { package = "p1-desk", path = "../desk" }
+p1-library = { path = "../library", optional = true }
+kor-storage = { path = "../../../pillars/kor-storage", optional = true }
+kor-storage-file = { path = "../../../adapters/kor-storage-file", optional = true }
+
+[dev-dependencies]
+kor = { workspace = true, features = ["entity", "discovery"] }
+kor-data.workspace = true
+kor-data-relational = { path = "../../../families/kor-data-relational" }
+p1-domain.workspace = true
+p1-staffing.workspace = true
+p1-branches = { path = "../branches" }
+p1-relational = { path = "../relational", default-features = false }
+linqr.workspace = true
+futures-executor = "0.3"
+futures-lite = "2"
+
+[lints]
+workspace = true

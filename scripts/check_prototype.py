@@ -105,6 +105,24 @@ def test(work, package, *flags, provider=None, failure=None):
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("families/kor-data-relational/src/mapping.rs", "&& key.len() == 1 + extra.len()", "",
+         "p1-partitions", "unique", "sqlite", "lost unique key"),
+        ("pillars/kor-data/src/provider.rs", "if !partition.keys.is_empty()", "if false && !partition.keys.is_empty()",
+         "p2-placement", "placement", "restart", "verify exited with"),
+        ("families/kor-data-relational/src/execute.rs", "TerminalDemand::Count => vec![ValueType::of(ValueKind::U64, false)]",
+         "TerminalDemand::Count => Vec::new()", "p1-relational", "count", "sqlite", "Error: Decode"),
+        ("families/kor-data-relational/src/execute.rs", ".iter().zip(keys) {",
+         ".iter().zip(keys).filter(|_| tracked || matches!(plan.demand, TerminalDemand::Count)) {",
+         "p1-partitions", "branches", "sqlite", "scoped projection"),
+        ("pillars/kor-data/src/record.rs", "old.partition != partition", "old.partition.tenant != partition.tenant",
+         "p1-partitions", "branches", "sqlite", "Err(Error::RouteChanged)"),
+        ("families/kor-data-relational/src/limit.rs", "p.{key} = g.holder{join}", "p.{key} = g.holder",
+         "p1-partitions", "staffing", "sqlite", "borrowed a parent from East"),
+        ("poc/0/library/src/lib.rs", "let address = keys.current().map_err(Error::Scope)?;",
+         "let address = { keys.current().map_err(Error::Scope)?; Vec::new() };",
+         "p1-partitions", "files", "one_declaration_separates_names_and_rows", "Err(Error::NotFound)"),
+        ("core/kor/src/scope_keys.rs", "ScopeKeys::collect(parts)?", "ScopeKeys::collect(&[])?",
+         "p1-partitions", "assembly", "duplicate_keys_are_never_implicitly_chosen", "duplicate accepted"),
         ("core/kor/src/declared.rs", "T::invariants()", "Ok(T::invariants().unwrap_or_default())",
          "p1-domain", "invariants", "a_predicate_can_work_on_a_value_but_exceed_the_capture_limit",
          "RuleError::Capture"),
@@ -197,6 +215,10 @@ def check(work, args):
     check_tree(work, "p1-domain", required=("kor", "linqr"),
                forbidden=("kor-data", "linqr-stream", *sql, *mongo, *storage))
     check_tree(work, "p1-records", "--no-default-features", forbidden=("p1-completion", *sql, *mongo))
+    check_tree(work, "p1-branches", required=("kor",), forbidden=("kor-data", *sql, *mongo, *storage))
+    check_tree(work, "p1-library", required=("kor", "kor-storage"), forbidden=("kor-data", "p1-branches", *sql, *mongo))
+    check_tree(work, "p1-partitions", "--no-default-features", "--features", "sqlite",
+               required=(*sqlite, "p1-branches"), forbidden=(*storage, "p1-library", *postgres, *mongo))
     check_tree(work, "p2-storage", required=storage, forbidden=("kor-data", *sql, *mongo))
     check_tree(work, "p1-document", required=mongo, forbidden=sql)
     for package in ("p1-relational", "p2-placement"):
@@ -209,10 +231,15 @@ def check(work, args):
         test(work, package)
     # Separate invocations keep native-copy and file placement from leaking across proofs.
     test(work, "p1-records", "--no-default-features")
+    test(work, "p1-branches")
+    test(work, "p1-library")
+    test(work, "p1-partitions")
+    test(work, "p1-partitions", "--no-default-features", "--features", "sqlite")
     test(work, "p2-storage", "--no-default-features")
     test(work, "p2-placement", "--features", "storage")
     if args.postgres:
         test(work, "p1-relational", *pg_only, provider="postgres")
+        test(work, "p1-partitions", *pg_only, provider="postgres")
         test(work, "p2-placement", *pg_only, provider="postgres")
         test(work, "p2-placement", *pg_storage, provider="postgres")
         test(work, "p1-relational", "--all-features", provider="postgres")

@@ -151,6 +151,20 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
     let db = from_client(Client::with_options(options)?, "embedded");
     let stories = db.named_collection::<Article>("stories")?;
     block_on(stories.ensure())?;
+    // A family that only knows the legacy tenant must refuse the additional key.
+    struct Region;
+    let scoped = App::builder()
+        .with(kor::ScopeKey::<Article>::new("region", |_: &Region| {
+            "North".into()
+        }))
+        .store(db.named_collection::<Article>("stories")?)
+        .build()?;
+    block_on(scoped.scope(async {
+        assert!(matches!(Article::find(1).await, Err(kor_data::Error::Incompatible)));
+        let proposal = Article { id: 1, title: "Wrong region".into(), draft: None };
+        assert!(matches!(proposal.save().await, Err(refused) if matches!(refused.reason, kor_data::Error::Incompatible)));
+    }).with(Region))?;
+    assert!(replies.try_recv().is_err());
     let app = App::builder().store(stories).build()?;
     block_on(app.scope(async {
         let untitled = Article {

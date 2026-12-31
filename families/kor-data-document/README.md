@@ -1,5 +1,7 @@
 # KoR Data · Document
 
+The current document mapping preserves the original tenant and revision. An [additional required scope key](../../poc/0/document/tests/embedded.rs) causes a read or write to refuse before contacting the provider. Native managed counts currently run on the [SQL family](../../poc/0/relational/tests/count.rs).
+
 `collection.ensure().await?` uses the model’s own declarations. Use `ensure_with(&policy)` for the complete policy assembled by a host that adds rules. [The MongoDB cases](../../poc/0/document/tests/embedded.rs) check a local invariant, an optional draft and a view that selects just one of its fields.
 
 An article can have a draft. The draft belongs to the article and has no ID of its own.

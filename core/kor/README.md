@@ -732,6 +732,32 @@ app.run(|| -> Result<(), Box<dyn std::error::Error>> {
 
 Guards release in reverse order. A saved scope carries facts without extending a guard's lifetime. Keep a guard in a local variable if you want to release it sooner. Use `managed` for an owner that needs asynchronous shutdown.
 
+### Share a subject’s scope
+
+A support team wants its ticket list and attachment names to follow the same branch. Someone else can introduce that requirement without editing the model or either storage provider.
+
+```rust
+use kor::{App, ScopeKey, scope_keys};
+
+struct Ticket;
+struct Membership { branch: String }
+
+let by_branch = ScopeKey::<Ticket>::new("branch", |m: &Membership| m.branch.clone());
+let app = App::builder()
+    .with(by_branch)
+    .use_scope_keys::<Ticket>()
+    .context(Membership { branch: "East".into() })
+    .build()?;
+
+let keys = app.run(|| scope_keys::<Ticket>()?.current())??;
+assert_eq!(keys, [("branch", "East".into())]);
+# Ok::<_, Box<dyn std::error::Error>>(())
+```
+
+An application normally installs a [contributor](../../poc/0/branches/src/lib.rs) and supplies the membership on `app.scope(work)` for each request. A consumer calls `use_scope_keys::<T>()` during registration. Multiple root consumers share the same [assembled declarations](tests/scope_keys.rs). The resolver runs when a consumer asks for `current()`. Reading `names()` needs no current member.
+
+Choose stable names and identities. Keys are ordered by name. A duplicate or empty name fails composition. An installed consumer can receive an empty set. A missing consumer binding or missing required fact is an error. The application establishes the fact's authority. Each consumer owns its meaning, as in the [Data and Storage example](../../poc/0/partitions/README.md).
+
 ## Share a resource
 
 Two tasks can use the same listener while their work overlaps. Give them the same `Shared` owner. Each task asks for a lease and can drop it independently.

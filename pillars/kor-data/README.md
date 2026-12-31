@@ -71,6 +71,14 @@ struct Order { id: i64, units: i64 }
 let _ = Order::query(|o| o.units > 0).distinct().all();
 ```
 
+## Use the subject’s scope
+
+The host in the [branch example](../../poc/0/partitions/README.md) installs `branches::<Ticket>()` once. Data and an independent file consumer request [the same keys](../../core/kor/README.md#share-a-subjects-scope). A shared catalog needs no membership. When an operation requires an account, `Tenant(0)` cannot substitute for that account.
+
+`Ticket::query(|t| t.needs_attention()).count().await?` sends a count to the store. The [SQL test](../../poc/0/relational/tests/count.rs) checks the actual result shape, including a window, distinct values and zero matches. Full records, projected fields, counts, batched lookups and saves all resolve the current partition. A tracked edit must match the original partition in full.
+
+Store authors receive a [`Partition`](src/provider.rs) containing the legacy tenant plus each declared key and value. `Read::read`, `read_many` and `bind` take it by reference. A writer offering binary copies receives it through `destination`. `Proposal::into_parts` passes it to the writer. Check destination support before opening a blob for copying. Refuse unsupported keys before provider I/O. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
+
 ## Declare a write
 
 If a host promises to offer `restock`, it can check the store before accepting work. Pass the function itself so the error names the operation. The declaration never calls the function.

@@ -13,7 +13,7 @@ mod watch;
 
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
-pub use kor::Entity;
+pub use kor::{Entity, scope_keys};
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
@@ -123,7 +123,8 @@ impl Manage for AppBuilder {
     #[track_caller]
     fn manage<T: Entity>(self) -> Self {
         let binding = Arc::new(OnceLock::new());
-        self.context(Binding::<T>(binding.clone()))
+        self.use_scope_keys::<T>()
+            .context(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
                 let combined = parts
                     .iter()

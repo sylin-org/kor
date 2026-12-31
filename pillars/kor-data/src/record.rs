@@ -11,17 +11,17 @@ use linqr::ir::Scalar;
 use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
-use crate::provider::{Intent, Observation, Proposal, Read, Write};
+use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
 use crate::{AccessError, Records, rules};
 
-/// The partition selected for this operation. Applications without
-/// partitioning use the default partition.
+/// The built-in tenant coordinate. An operation can also require
+/// contributed keys as part of its full [`Partition`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tenant(pub i64);
 
 impl Tenant {
-    /// Resolve the same partition for records and any independent contributor.
-    /// Only an application without an explicit partition uses the default.
+    /// Resolve this tenant alone, using zero when the caller supplies none.
+    /// It cannot stand in for an account required by a scope contributor.
     pub fn current() -> Result<Self, kor::ScopeError> {
         match Scope::get::<Self>() {
             Ok(tenant) => Ok(*tenant),
@@ -36,10 +36,19 @@ pub(crate) struct Source<T: HasKey> {
     pub write: Option<Arc<dyn Write<T>>>,
 }
 
-pub(super) fn current<T: HasKey>() -> Result<(Arc<Source<T>>, Tenant), Error> {
+pub(super) fn current<T: HasKey>() -> Result<(Arc<Source<T>>, Partition), Error> {
     let source = Scope::get::<Source<T>>().map_err(|_| Error::NoSource)?;
-    let tenant = Tenant::current().map_err(|_| Error::NoSource)?;
-    Ok((source, tenant))
+    let keys = crate::scope_keys::<T>()
+        .and_then(|keys| keys.current())
+        .map_err(Error::Scope)?;
+    let tenant = Tenant::current().map_err(Error::Scope)?;
+    Ok((
+        source,
+        Partition {
+            tenant,
+            keys: keys.into(),
+        },
+    ))
 }
 
 /// Operations available on a managed model.
@@ -120,7 +129,7 @@ impl<T: HasKey> DerefMut for Tracked<T> {
 
 pub(crate) struct Row<T: HasKey> {
     data: Observation,
-    tenant: Tenant,
+    partition: Partition,
     source: Arc<Source<T>>,
 }
 
@@ -150,12 +159,12 @@ impl<T: HasKey> Row<T> {
             })
             .collect::<Result<_, _>>()?;
         let value = decode(self.data.values)?;
-        self.source.read.bind(self.tenant, &value)?;
+        self.source.read.bind(&self.partition, &value)?;
         Ok(Tracked {
             value,
             receipt: Receipt {
                 revision,
-                tenant: self.tenant,
+                partition: self.partition,
                 source: self.source,
                 key,
             },
@@ -178,7 +187,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
     decode: fn(Row<T>) -> Result<R, Error>,
 ) -> BoxFuture<'static, Result<Vec<R>, Error>> {
     // LinqR's Dispatch enters here on first poll, in the caller's scope.
-    let (source, tenant) = match rules::<T>()
+    let (source, partition) = match rules::<T>()
         .map_err(Error::Access)
         .and_then(|_| current::<T>())
     {
@@ -187,11 +196,13 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
     };
     let visible = request.visible.as_ref();
     let pending = if request.keys.is_empty() {
-        source.read.read(tenant, visible, &question, fetch, tracked)
+        source
+            .read
+            .read(&partition, visible, &question, fetch, tracked)
     } else {
         source
             .read
-            .read_many(tenant, visible, &question, &request.keys)
+            .read_many(&partition, visible, &question, &request.keys)
     };
     Box::pin(async move {
         pending
@@ -200,7 +211,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
             .map(|data| {
                 decode(Row {
                     data,
-                    tenant,
+                    partition: partition.clone(),
                     source: source.clone(),
                 })
             })
@@ -212,6 +223,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
 #[non_exhaustive]
 pub enum Error {
     Access(AccessError),
+    Scope(kor::ScopeError),
     NoSource,
     ReadOnly,
     KeyChanged,
@@ -233,6 +245,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Access(e) => e.fmt(f),
+            Self::Scope(e) => e.fmt(f),
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
             Self::ReadOnly => f.write_str("This binding only supports reads."),
             Self::KeyChanged => f.write_str("An observed identity cannot change on save."),
@@ -275,6 +288,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Access(e) => Some(e),
+            Self::Scope(e) => Some(e),
             Self::Provider(e) => Some(e.as_ref()),
             _ => None,
         }
@@ -308,7 +322,7 @@ impl<T> std::error::Error for Refused<T> {
 
 struct Receipt<T: HasKey> {
     revision: i64,
-    tenant: Tenant,
+    partition: Partition,
     source: Arc<Source<T>>,
     key: Vec<Scalar>,
 }
@@ -320,9 +334,9 @@ async fn commit<T: Record>(
 ) -> Result<Receipt<T>, Error> {
     use linqr::policy::Rejected;
     let policy = rules::<T>().map_err(Error::Access)?;
-    let (source, tenant) = current::<T>()?;
+    let (source, partition) = current::<T>()?;
     if let Some(old) = observed
-        && (old.tenant != tenant || !Arc::ptr_eq(&old.source, &source))
+        && (old.partition != partition || !Arc::ptr_eq(&old.source, &source))
     {
         return Err(Error::RouteChanged);
     }
@@ -351,7 +365,7 @@ async fn commit<T: Record>(
     let revision = writer
         .write(Proposal {
             record: value,
-            tenant,
+            partition: partition.clone(),
             values,
             intent,
             policy: &policy,
@@ -362,7 +376,7 @@ async fn commit<T: Record>(
     }
     Ok(Receipt {
         revision,
-        tenant,
+        partition,
         source,
         key,
     })

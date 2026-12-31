@@ -197,13 +197,23 @@ fn prepare<T: HasKey>(
 impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
     fn read(
         &self,
-        tenant: Tenant,
+        partition: &kor_data::provider::Partition,
         visible: Option<&Rule<T>>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        let prepared = prepare(P::DIALECT, tenant, visible, question, fetch, tracked);
+        if !partition.keys.is_empty() {
+            return Box::pin(async { Err(kor_data::Error::Incompatible) });
+        }
+        let prepared = prepare(
+            P::DIALECT,
+            partition.tenant,
+            visible,
+            question,
+            fetch,
+            tracked,
+        );
         let layout = self.layout.clone();
         let backend = self.provider.clone();
         Box::pin(async move {
@@ -228,7 +238,11 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
 
 impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
-        let (tenant, values, intent, policy) = proposal.into_parts();
+        let (partition, values, intent, policy) = proposal.into_parts();
+        if !partition.keys.is_empty() {
+            return Box::pin(async { Err(kor_data::Error::Incompatible) });
+        }
+        let tenant = partition.tenant;
         let required = self.requirement(policy);
         let layout = self.layout.clone();
         let backend = self.provider.clone();

@@ -184,6 +184,16 @@ jobs:
             cargo +1.89.0 test "${args[@]}" $flag
             cargo test "${args[@]}" $flag
           done
+      - name: Share one subject across independent consumers
+        working-directory: poc/0
+        run: |
+          cargo +1.89.0 test --locked -p p1-branches -p p1-library -p p1-partitions
+          cargo test --locked -p p1-branches -p p1-library -p p1-partitions
+          cargo clippy --locked -p p1-branches -p p1-library -p p1-desk -p p1-partitions --all-targets -- -D warnings
+          args=(--locked -p p1-partitions --no-default-features --features sqlite)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          if grep -Eq '^(p1-library|kor-storage|kor-storage-file|kor-data-postgres|postgres) ' <<< "$tree"; then exit 1; fi
+          cargo test "${args[@]}"
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |
@@ -207,6 +217,11 @@ jobs:
           tree=$(cargo tree "${args[@]}" --prefix none)
           grep -q '^kor-data-postgres ' <<< "$tree"
           if grep -Eq '^(kor-data-sqlite|rusqlite|libsqlite3-sys) ' <<< "$tree"; then exit 1; fi
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+      - name: Repeat branch and staffing checks without Storage or SQLite
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p1-partitions --no-default-features --features postgres)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
       - name: Run both adapters in the same build

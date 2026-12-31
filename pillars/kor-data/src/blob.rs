@@ -147,9 +147,9 @@ impl Blob {
         if matches!(&self.0.content, Content::Stored(reader) if reader.get().is_none()) {
             return Err(Error::Unavailable);
         }
-        let (source, _) = crate::record::current::<T>()?;
+        let (source, partition) = crate::record::current::<T>()?;
         let writer = source.write.as_ref().ok_or(Error::ReadOnly)?;
-        let selected = writer.destination(select::<T>(field)?, requested)?;
+        let selected = writer.destination(&partition, select::<T>(field)?, requested)?;
         if let Some(name) = requested
             && selected != Some(name)
         {

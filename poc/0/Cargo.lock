@@ -1318,10 +1318,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "p1-branches"
+version = "0.0.0"
+dependencies = [
+ "kor",
+]
+
+[[package]]
 name = "p1-completion"
 version = "0.0.0"
 dependencies = [
  "linqr",
+ "p1-domain",
+]
+
+[[package]]
+name = "p1-desk"
+version = "0.0.0"
+dependencies = [
+ "kor",
+ "p1-branches",
  "p1-domain",
 ]
 
@@ -1346,6 +1362,34 @@ version = "0.0.0"
 dependencies = [
  "kor",
  "linqr",
+]
+
+[[package]]
+name = "p1-library"
+version = "0.0.0"
+dependencies = [
+ "kor",
+ "kor-storage",
+]
+
+[[package]]
+name = "p1-partitions"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "futures-lite",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-storage",
+ "kor-storage-file",
+ "linqr",
+ "p1-branches",
+ "p1-desk",
+ "p1-domain",
+ "p1-library",
+ "p1-relational",
+ "p1-staffing",
 ]
 
 [[package]]
