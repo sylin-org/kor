@@ -11,7 +11,12 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = {
     p.relative_to(ROOT).as_posix()
-    for p in (*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), ROOT / "llms.txt")
+    for p in (
+        *ROOT.glob("*.md"),
+        *ROOT.glob("docs/**/*.md"),
+        *ROOT.glob("core/*/README.md"),
+        ROOT / "llms.txt",
+    )
 }
 
 

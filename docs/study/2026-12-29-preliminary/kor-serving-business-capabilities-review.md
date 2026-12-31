@@ -1,6 +1,6 @@
 # Independent review: Koan's EntityController and serving business capabilities in KoR
 
-[Review brief](kor-serving-business-capabilities-review-prompt.md) · [Proposal under review](../serving.md) · [Study index](README.md) · [Revision 8 decisions](../../architecture/decisions.md#6-revision-8-decision-ledger) · [Founding laws](../../../VISION.md#six-founding-laws)
+[Review brief](kor-serving-business-capabilities-review-prompt.md) · [Proposal under review](../serving.md) · [Study index](README.md) · [Revision 8 decisions](../../architecture/decisions.md#6-revision-8-decision-ledger) · [Founding laws](../../../VISION.md#seven-founding-laws)
 
 ## Verdict and strongest counterargument
 

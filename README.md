@@ -1,14 +1,74 @@
 # KoR
 
-KoR is a Rust meta-framework for business applications, currently in design.
+KoR is a general-purpose Rust meta-framework for building applications and frameworks, currently in [Prelude](VISION.md#prelude). A bot following posts, a pipeline processing files and a support desk watching tickets can all describe what interests them and let KoR manage the observation.
 
 Suppose you've written a Rust method that says which support tickets need attention. You'd like to use it to fill a live queue. A colleague needs the same rule for a daily report. Six months from now, when the team changes the cutoff, you'd like to edit that method and know who'll see the difference.
 
 That's the experience we're designing for KoR. It also gives the person writing the reporting crate a way to work with rules from applications they've never seen.
 
-> [KoR:Prelude](VISION.md#prelude) has no published runtime or Cargo workspace yet. The examples sketch the intended API for Rust 1.89 and later. The [prototype](docs/plans/prototype.md) and [delivery plan](docs/plans/delivery.md) describe how we'll test them.
+> In the [current library](core/kor/README.md) you can compose modules, borrow their values, [resolve settings](core/kor/README.md#resolve-a-setting) and query the installed structure. You can [connect Rust functions](core/kor/README.md#bind-a-consumer), [keep inputs local](core/kor/README.md#keep-inputs-local), [ask who depends on a provider and what happens if you remove it](core/kor/README.md#ask-about-a-change), [carry a choice across tasks](core/kor/README.md#run-work-in-context), [share a resource](core/kor/README.md#share-a-resource) and [let the host finish cleanup](core/kor/README.md#let-the-host-finish-cleanup). The `watch` feature supports [events and live answers](core/kor/README.md#watch-a-changing-answer). The ticket and storage APIs below are proposals. [Build and test KoR](CONTRIBUTING.md#rust-checks).
 
-[Start with a Todo](docs/guides/support.md#save-a-todo) · [Build a capability](#build-something-another-team-can-use) · [Vision](VISION.md) · [Documentation](docs/README.md)
+[Run a function today](core/kor/README.md#run-a-rust-function) · [Start with a Todo](docs/guides/support.md#save-a-todo) · [Build a capability](#build-something-another-team-can-use) · [Vision](VISION.md) · [Documentation](docs/README.md)
+
+## What changes when you add a capability?
+
+Enable the `launcher` feature on `kor`. If the modules in your application already declare the work to run, this is your entire `main.rs`.
+
+```rust
+kor::main!();
+```
+
+Add a compatible reporting crate to `Cargo.toml` and leave `main.rs` alone. A direct dependency such as `acme-kor-reports` supplies its own module. At startup you see what loaded, including any modules that contributor brought along. Your reports can still write to standard output. KoR sends the list to standard error.
+
+If your application already has a runtime, it can keep control of the clock, I/O and stop signal. Give KoR the work to run for the lifetime of the app.
+
+```rust
+let mut app = App::builder().with(inbox()).build()?;
+app.launch(async |_| {
+    monitor();
+    stop.await;
+    Ok(())
+}).await
+```
+
+The app starts the declared work and finishes cleanup when the body returns, including on error. The same modules work in either host.
+
+[Run your own operation](core/kor/README.md#start-an-application) · [Embed KoR in an existing runtime](core/kor/README.md#use-your-own-runtime) · [Publish a contributor](core/kor/README.md#publish-a-contributor) · [See what loaded](core/kor/README.md#see-what-loaded)
+
+## Hear about new outages
+
+With `watch` enabled, an ordinary function can describe which outages deserve a report.
+
+```rust
+fn monitor() {
+    let required = Capability::watch(|c| c.required);
+    let missing = required.watch(|c| c.unavailable());
+
+    missing.when(report_outage).otherwise(clear_report);
+}
+```
+
+Call `monitor()` in the body of `kor::main!` or inside an operation. The function returns. The [enclosing scope](core/kor/README.md#who-owns-the-reaction) keeps listening. Existing outages stay quiet. If one resource leaves the list, `clear_report` gets its last matching value. Your own [jobs, posts and events](core/kor/README.md#follow-your-own-data) use the same vocabulary.
+
+Suppose mail can go through either of two relays. One failed relay is worth recording. What deserves a page is a team losing every relay it can use for ten seconds.
+
+```rust
+let blocked = app.of::<Relay>().all_unavailable();
+blocked.for_at_least(Duration::from_secs(10)).when(page);
+```
+
+The handler gets the affected input. A team pinned to one relay can lose service while another keeps sending. The [host supplies time](core/kor/README.md#report-an-outage-only-when-every-route-fails) and the relay contributor decides [when to retry](core/kor/README.md#retry-a-temporary-failure).
+
+## Why is this relay open?
+
+You can ask while the app is running and keep the answer after shutdown.
+
+```rust
+let facts = app.explain();
+println!("{}", facts.why("mail/relay")?);
+```
+
+If you take that relay away, which teams lose their last route? `facts.without("mail/relay")?` follows the choices the app already made. [Explore the answer with LinqR](core/kor/README.md#explain-what-is-running) without opening a connection or running a health check.
 
 ## Save the first ticket
 
@@ -56,9 +116,12 @@ The same method works in a unit test, a query and a subscription.
 ```rust
 assert!(!ticket.needs_attention());
 
-let queue = Ticket::query(|t| t.needs_attention()).all().await?;
-let changes = Ticket::query(|t| t.needs_attention()).watch().await?;
+let count = Ticket::query(|t| t.needs_attention()).count().await?;
+let urgent = Ticket::watch(|t| t.needs_attention());
+urgent.when(add_to_queue).otherwise(remove_from_queue);
 ```
+
+The count answers a one-time question. Declaring the watch opens nothing. The first `when` establishes the starting queue. The [scope running this code](docs/architecture/capability-graph.md#who-owns-a-reaction) keeps listening after the helper returns. Only a subsequent entry calls `add_to_queue`.
 
 A customer reports that deliveries have stopped altogether.
 
@@ -68,7 +131,7 @@ ticket.priority = 9;
 ticket.save().await?;
 ```
 
-After the save commits, *Webhook retry delay* enters the queue. [LinqR](https://github.com/sylin-org/LinqR) gives the supported predicate a form that a query, a live feed and a future reporting crate can all understand.
+After the save commits, *Webhook retry delay* enters the queue. The writer has no listeners to call. [LinqR](https://github.com/sylin-org/LinqR) lets the queue, a live feed and a future reporting crate use the same predicate. When the last listener leaves, KoR releases work held solely for that watch. See [how a watch starts and stops](docs/architecture/capability-graph.md#from-a-declaration-to-a-live-answer).
 
 ## Let the application grow
 
@@ -102,6 +165,8 @@ let artwork = poster.artwork.save().to(&library).await?;
 
 The library might store the bytes in a database on a laptop and in an object store in production. The Marketing code should stay the same. Our [prototype](docs/plans/prototype.md) tests whether a team outside KoR can [build and share a capability like Poster](docs/study/contributor-sovereignty.md) using the same public interfaces we use.
 
+That promise extends to the person writing the storage adapter. If the library can already copy an object by reading and writing it, a new store gets that behavior for free. A store that can copy the same object on the server can supply a faster implementation. [Capability families](docs/architecture/capability-families.md) describe how we want that reuse to work across KoR.
+
 ## Six months later, change one decision
 
 > Include priority-seven tickets in the supervisor queue. Leave the backlog alone when generating drafts.
@@ -120,7 +185,7 @@ The dashboard and report now include older priority-seven tickets. Only tickets 
 
 ## Explore KoR
 
-- [Vision and six founding laws](VISION.md) explain what belongs to the author, the contributor and the core.
+- [Vision and seven founding laws](VISION.md#seven-founding-laws) explain what belongs to the author, the contributor and the core.
 - [Documentation](docs/README.md) separates the adopted design, proposed experiments and earlier reviews.
 - [Contributing](CONTRIBUTING.md) explains how to challenge a design with a concrete example. See the [agent guide](AGENTS.md), [Claude entry point](CLAUDE.md) and [compact index](llms.txt) for assisted work.
 

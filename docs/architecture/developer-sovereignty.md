@@ -1,6 +1,6 @@
 # Developer sovereignty in KoR
 
-[Six founding laws](../../VISION.md#six-founding-laws) · [Amended decision ledger](decisions.md#6-revision-8-decision-ledger) · [Independent review brief](../study/2026-12-29-preliminary/kor-sixth-law-review-prompt.md) · [Study index](../study/2026-12-29-preliminary/README.md)
+[Seven founding laws](../../VISION.md#seven-founding-laws) · [Amended decision ledger](decisions.md#6-revision-8-decision-ledger) · [Independent review brief](../study/2026-12-29-preliminary/kor-sixth-law-review-prompt.md) · [Study index](../study/2026-12-29-preliminary/README.md)
 
 **Adopted as law six.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
 
@@ -70,7 +70,7 @@ The [ledger](decisions.md#6-revision-8-decision-ledger) owns the contracts. This
 
 | ID | Verdict | Test of developer control |
 | --- | --- | --- |
-| KOR-ADR-001 | Clarify | The ordinary call needs no infrastructure arguments. A developer can still choose a custom constructor, collaborator or method. |
+| KOR-ADR-001 | Clarify | The ordinary call needs no infrastructure arguments. A developer can choose a constructor, collaborator or method. Under the [recursive first law](capability-families.md), an adapter author can also replace a family default. |
 | KOR-ADR-002 | Clarify | Separate what persists, what a query can express and what this audience sees. Adding a classification hint alone changes none of the domain's Rust types. |
 | KOR-ADR-003 | **Deprecate** | Retire mandatory protected-value and release machinery. A hint guides each consumer's defaults. |
 | KOR-ADR-004 | Retain | A detached save creates, a tracked edit checks its observation and explicit upsert requests replacement. A convenient retry cannot silently change one intent into another. |
@@ -86,8 +86,8 @@ The [ledger](decisions.md#6-revision-8-decision-ledger) owns the contracts. This
 | KOR-ADR-014 | Clarify | Compare the answer the subscriber actually receives. A custom last-four mask may change when the suffix changes. A fixed replacement stays quiet. Honor explicit events separately. |
 | KOR-ADR-015 | Clarify | Future transitions remain the deployment default. Historical processing is a separate choice. Preserve the worker's stale-input check in either case. |
 | KOR-ADR-016 | Clarify | Default presentation yields to the author's answer for this audience. Preserve undisclosed fields and change history outside a limited response, including conflict details. |
-| KOR-ADR-017 | Clarify | Advice stays advisory. A missing required guarantee blocks the affected operation. Suggested indexes never authorize migrations. |
-| KOR-ADR-018 | Retain | SQLite must deliver the requested transaction and observation. Worker scheduling and storage layout remain provider concerns, with no new requirements from a field hint. |
+| KOR-ADR-017 | Clarify | A native override and a family implementation honor the same choices. A missing guarantee blocks the affected operation. Suggested indexes never authorize migrations. |
+| KOR-ADR-018 | Extend | The host chooses SQLite or PostgreSQL. Both honor the same transaction and observation contract. The choice alone authorizes no data migration. |
 
 ## What a contributor should be able to demonstrate
 

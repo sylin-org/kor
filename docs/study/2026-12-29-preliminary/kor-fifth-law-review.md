@@ -2,7 +2,7 @@
 
 29 December 2026 · Response to [kor-fifth-law-review-prompt.md](kor-fifth-law-review-prompt.md) and [kor-architectural-sufficiency.md](kor-architectural-sufficiency.md)
 
-**Inspected baselines:** `kor` working tree on `main` (including the Fifth Founding Law in [VISION.md](../../../VISION.md#six-founding-laws) and [kor-architectural-sufficiency.md](kor-architectural-sufficiency.md)); `LinqR 0.4.0` at `50987378027fc9f9a2c9c3369c6a391656bdfc83`; `.NET Koan 2.0` at `c7dd101a8e2854310fce9dab443704ae81515d3c`. Multi-crate compiler probes (`kor_core_probe`, `orders_domain`, `orders_consumer`) executed on `rustc 1.100.1 (20ddd0171 2026-11-25)` and `rustc 1.89.0`, then removed from `.tmp/`.
+**Inspected baselines:** `kor` working tree on `main` (including the Fifth Founding Law in [VISION.md](../../../VISION.md#seven-founding-laws) and [kor-architectural-sufficiency.md](kor-architectural-sufficiency.md)); `LinqR 0.4.0` at `50987378027fc9f9a2c9c3369c6a391656bdfc83`; `.NET Koan 2.0` at `c7dd101a8e2854310fce9dab443704ae81515d3c`. Multi-crate compiler probes (`kor_core_probe`, `orders_domain`, `orders_consumer`) executed on `rustc 1.100.1 (20ddd0171 2026-11-25)` and `rustc 1.89.0`, then removed from `.tmp/`.
 
 ## Executive summary
 

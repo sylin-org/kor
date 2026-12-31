@@ -1,8 +1,8 @@
 # KoR · Architectural constitution and decision ledger
 
-**Revision 8 · Specification amended by the sixth founding law.** [Developer sovereignty](developer-sovereignty.md) governs this ledger. [KOR-ADR-003 is deprecated](developer-sovereignty.md#adr-003-is-deprecated). The Rust examples describe the intended experience. The [Revision 8 findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) and [Revision 7 record](../study/2026-12-29-preliminary/kor-revision-7-record.md) preserve earlier evidence and decisions.
+**Revision 8 with amendments.** [Irreducible declaration](capability-families.md) applies at every layer. [Developer sovereignty](developer-sovereignty.md) governs defaults and explicit choices. [Demand-driven activation](capability-graph.md) governs when work starts and who keeps it alive. [KOR-ADR-003 is deprecated](developer-sovereignty.md#adr-003-is-deprecated). The Rust examples are proposals. The [Revision 8 findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) and [Revision 7 record](../study/2026-12-29-preliminary/kor-revision-7-record.md) preserve earlier evidence and decisions.
 
-[Six laws](#2-six-founding-laws) · [Three responsibilities](#persisted-queryable-and-permitted-state) · [Read results](#reading-an-entity) · [Saving a value](#saving-a-value) · [Semantic concurrency](#semantic-concurrency-under-review) · [Decisions](#6-revision-8-decision-ledger) · [Acceptance cases](../plans/delivery.md#m0-acceptance-cases)
+[Seven laws](#2-seven-founding-laws) · [Three responsibilities](#persisted-queryable-and-permitted-state) · [Read results](#reading-an-entity) · [Saving a value](#saving-a-value) · [Semantic concurrency](#semantic-concurrency-under-review) · [Decisions](#6-revision-8-decision-ledger) · [Acceptance cases](../plans/delivery.md#m0-acceptance-cases)
 
 ## 1. What an application author should experience
 
@@ -19,16 +19,17 @@ A developer can read that change in one place. The person maintaining the applic
 
 Keeping the rule with the model should make it easier to change. Test this with a maintainer or coding agent. Can they find the predicate, its registered consumers and the place that enforces it without reconstructing the rule from handlers?
 
-## 2. Six founding laws
+## 2. Seven founding laws
 
-1. **Irreducible declaration.** Authors need only state decisions that Rust types, signatures and active scope leave open. KoR supplies derivable details where the author leaves them to convention ([foundations](../study/2026-12-29-preliminary/Koan-for-Rust-foundations.md?plain=1#L5)).
-2. **Guarantee-driven composition.** Developers declare business guarantees (indivisibility, invariant preservation, tenant isolation, durable reaction, PII locality). Contributors and adapters supply mechanisms. Check fixed requirements at `app.build()` and dynamic facts at the operation boundary. Refuse unsupported requests before effects.
-3. **Path-independent correctness.** Direct `.save()`, domain methods, `#[command]` calls, HTTP endpoints, MCP tools and background reactions all converge on the same invariant and scope enforcement boundary.
+1. **Irreducible declaration.** Application authors and contributors need only state the decisions that Rust types, signatures, active scope and existing capabilities leave open. This applies recursively. Each layer supplies the defaults it can derive so the next author only has to implement what their contribution adds.
+2. **Guarantee-driven composition.** Developers declare the guarantees their operations need. Contributors and adapters supply mechanisms. Check fixed requirements at `app.build()` and dynamic facts at the operation boundary. Refuse unsupported requests before effects.
+3. **Path-independent correctness.** Keep a rule with the operation or value it governs. Direct `.save()`, domain methods, `#[command]` calls, HTTP endpoints, MCP tools and background reactions all converge on the same invariant and scope enforcement boundary.
 4. **Progressive complexity without graduation ceremony.** The framework never requires introducing an abstraction solely to satisfy framework architecture. Applications grow from field edits and `.save().await?` to domain helpers, synchronous or `async` commands and background submissions without rewriting earlier code.
 5. **Architectural sufficiency.** Every responsibility belongs to the smallest layer capable of fulfilling it. Guarantees arise from types, structure, ownership and composition wherever possible. Every additional mechanism must justify the responsibility it introduces.
 6. **Developer sovereignty.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
+7. **Demand-driven activation.** Declaration is inexpensive. Consumption creates demand. Demand determines activation. Ownership determines lifetime.
 
-Apply the first, fifth and sixth laws together. What can the author omit? What machinery can KoR omit? Whose decision is this? The [original audit](../study/2026-12-29-preliminary/kor-architectural-sufficiency.md) and [sixth-law audit](developer-sovereignty.md) show how these tests affect the ledger.
+Apply the [first law](../../VISION.md#irreducible-declaration-in-practice) at each handoff. What can the next author omit? What machinery can KoR omit under the fifth law? Whose decision is this under the sixth? Under the [seventh](capability-graph.md), which consumer needs the work and who releases it? See the [foundations](../study/2026-12-29-preliminary/Koan-for-Rust-foundations.md?plain=1#L5), [original audit](../study/2026-12-29-preliminary/kor-architectural-sufficiency.md) and [sixth-law audit](developer-sovereignty.md).
 
 ### Persisted, queryable and permitted state
 
@@ -183,8 +184,8 @@ pub struct AttentionItem {
     pub priority: u8,
 }
 
-pub fn support(app: &mut DomainModule) {
-    app.entities::<(Agent, Ticket)>()
+pub fn support(module: &mut DomainModule) {
+    module.entities::<(Agent, Ticket)>()
         .read(Ticket::rule(|t| t.needs_attention()))
         .allow_role(Role::Supervisor)
         .select::<AttentionItem>()
@@ -199,10 +200,11 @@ The same predicate is available on the instance and the query proxy. No generate
 ```rust
 let urgent = ticket.needs_attention();
 let count = Ticket::query(|t| t.needs_attention()).count().await?;
-let changes = Ticket::query(|t| t.needs_attention()).watch().await?;
+let attention = Ticket::watch(|t| t.needs_attention());
+attention.when(notify_supervisor);
 ```
 
-This last call follows an application query in its own execution scope. Publishing the supervisor queue is a separate choice. That subscriber sees `AttentionItem` and the changes to that answer, including any deliberate representation the application supplies for it.
+The current scope owns the handler. An installation owns its standing reactions. A request owns its temporary ones. [The first listener](capability-graph.md#from-a-declaration-to-a-live-answer) creates demand. Publishing the supervisor queue is a separate choice. That subscriber sees `AttentionItem` and the changes to that answer, including any deliberate representation the application supplies for it.
 
 ### Reading an entity
 
@@ -254,7 +256,7 @@ A team may separately choose tenant isolation, encryption, a limited supervisor 
 ```mermaid
 flowchart TD
     Save["save, upsert, restore or managed command"] --> Bind["Check authority, scope and one transaction route"]
-    Bind --> Begin["Start transaction before decision reads (SQLite BEGIN IMMEDIATE)"]
+    Bind --> Begin["Protect decision reads inside one transaction on the selected store"]
     Begin --> Diff["Read original state and prepare final values"]
     Diff --> Deps["Identify affected invariants and scoped parents"]
     Deps --> Check["Serialize, recheck revisions and validate the final proposal"]
@@ -336,7 +338,7 @@ Use the committed pre-image and final state for each decision. The store owns th
 
 Pin clocks and ID generation inside replayable frames. Double execution in tests can reveal divergence. Matching row diffs alone cannot prove that external effects are safe to repeat. A durable reaction snapshots an eligible row, releases locks for external work, then rechecks eligibility and revision before committing its result. Provider idempotency or reconciliation is required for claims about single external effects.
 
-For managed SQLite, the proposed upstream primitive is one transaction-bound `driver.immediate(...)` worker submission. KoR owns the guards, envelope and required outbox writes. The [delivery plan](../plans/delivery.md) assigns implementation and proof obligations.
+Data owns the required observations, guards and durable consequences. The [relational family](capability-families.md#what-counts-as-swappable) maps those requirements to one transaction-bound operation. The selected KoR adapter owns the connection and executes the operation, including the outbox writes. SQLite and PostgreSQL must each pass the [same cases](../plans/delivery.md#m0-acceptance-cases). No LinqR database adapter participates.
 
 ### Index advice
 
@@ -348,21 +350,21 @@ This ledger supersedes the [Revision 7 choices](../study/2026-12-29-preliminary/
 
 | ID | Decision | Contract | Failure to prevent |
 | --- | --- | --- | --- |
-| `KOR-ADR-001` | Application idiom | Ordinary Rust and direct saves require no framework plumbing. Accept an explicit constructor, helper or collaborator without asking the author to opt out of conventions. | Repeated scaffolding or a generated default displacing an authored choice. |
+| `KOR-ADR-001` | Irreducible declaration at every layer | Ordinary Rust and direct saves require no framework plumbing. Give contributors the same freedom. A [family](capability-families.md) supplies reusable behavior and tests. Its adapters implement the missing primitives and may replace defaults. Honor explicit constructors, helpers and collaborators. | Every adapter rebuilding shared machinery, a privileged first-party path or a convention displacing an authored choice. |
 | `KOR-ADR-002` | Observation and entity | Maintain one domain entity. Keep [persistence, query capability and permitted answers](#persisted-queryable-and-permitted-state) distinct. A classification hint alone creates no separate type, schema or edit restriction. | Three maintained schemas, accidental publication or a display mask replacing stored data. |
 | `KOR-ADR-003` | **Deprecated · Protected values and release** | [Retired under law six](developer-sovereignty.md#adr-003-is-deprecated). The former mandatory `Pii<T>` wrapper, purpose-bound release and transfer controls are no longer KoR requirements. This ID stays reserved. | Historical rationale in the [Revision 8 findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md). No replacement enforcement mechanism. |
 | `KOR-ADR-004` | Persistence and provenance | [Plain saves create, tracked saves match full observations, explicit upserts may replace](#saving-a-value). Read complete values and stamps together. Publish stamps at commit. Prevent reuse across lifetimes. | A torn read permitting an overwrite, a queried edit becoming an insert or an old handle overwriting a recreated record. |
-| `KOR-ADR-005` | Query results | Use native LinqR queries and a dedicated execution family. Keep [complete entity reads](#reading-an-entity) tracked. Refuse projected entity materialization at compile time, including whole-entity `distinct`. Require mode-safe page decoding. | Untracked entities, implicit partial hydration and a second query engine. |
-| `KOR-ADR-006` | Execution scope | Bind the application’s chosen authority and scope. A hint cannot create a grant or a veto. Reauthorize watches before refresh and delivery, hold no transaction between them, discard pending results and stop on total revocation. | Confusing caller input with developer intent, late disclosure or fabricated exits. |
+| `KOR-ADR-005` | Query results | Keep LinqR questions and result dispatch. Its execution family describes answer types. KoR families map those questions to stores through [KoR-owned adapters](capability-families.md#the-linqr-boundary). Keep [complete entity reads](#reading-an-entity) tracked. Refuse projected entities and whole-entity `distinct` at compile time. Require mode-safe page decoding. | Untracked entities, implicit partial hydration or a second query algebra. |
+| `KOR-ADR-006` | Execution scope | [`App` is the host and establishes one root scope](capability-graph.md#app-establishes-the-root-scope). Definitions have no app scope. Installations inherit the enclosing scope by default. Bind authority at execution. A hint cannot create a grant or a veto. The registration owner retains the listener. Share compatible observation work only. Reauthorize before refresh and delivery, hold no transaction between them, discard pending results and stop on total revocation. | Implicit root switches, scope leaks between installations, leaked registrations, late disclosure or fabricated exits. |
 | `KOR-ADR-007` | Identity and construction | Synthesize a transparent nominal UUIDv7 key by default. `Id<T>` names the actual declared key. Use [`new!`](#identity-and-construction) for fresh generated IDs and ordinary literals for explicit keys. | Repeated ID plumbing, swapped generated IDs or implicit copying of an existing identity. |
 | `KOR-ADR-008` | Relationships | Bind target and role once. The application decides which links require [scoped integrity](#scoped-relationships). Default live enforced links to restricted deletion. Honor explicit lifecycle choices consistently across writers with current contracts. | Inferring a cascade or a historical lifetime from the key type, incomplete checks or cross-scope links. |
 | `KOR-ADR-009` | Invariant binding | Bind concrete LinqR policies and registered contributions independently of publication. Keep `#[must]` binding and `#[should]` advisory. A hint never creates a new invariant. Reject unbound writes and remove the implicit empty fallback upstream. | Dropping a required rule or upgrading advice into a veto. |
 | `KOR-ADR-010` | Concurrency and invariant scope | Serialize affected parents and final-state checks in full business scope. Protect decision reads, including absence. Preserve complete observation checks. Investigate narrower conditions separately. | Overbooking, deletion races or confusing a true predicate now with an unchanged history. |
 | `KOR-ADR-011` | Commands | Keep the plain function. Managed `call` protects decision reads and execution under current authority with serializable semantics. Offer `preview` and `submit` when selected and supportable. Revalidate intent and invariants on apply. | Turning a method into a published verb, replaying external effects or acting on stale previews by convention. |
 | `KOR-ADR-012` | Replay | Use the same managed clock and ID sequence for `new!` and generated constructors. Retry repeatable work only and persist receipts when outcome recovery is promised. | Different IDs on replay or duplicate irreversible effects despite identical row diffs. |
-| `KOR-ADR-013` | Atomicity | Require one transaction owner. Reject incompatible fixed routes at startup and dynamic ones before writes. Use explicit workflows across stores. | Two stores sharing a provider being mistaken for one atomic route. |
-| `KOR-ADR-014` | Transition reconciliation | Derive [owner changes](#state-and-transition-guarantees) and job membership from original and final state. Compare the actual answer for each subscriber, including any authored representation. Preserve explicit events. | Treating storage equality, query membership and delivered equality as interchangeable. |
+| `KOR-ADR-013` | Atomicity | Require one actual transaction owner for indivisible work. Separate adapters may share a client. Verify participation in the same transaction before relying on atomicity. Reject incompatible fixed routes at startup and dynamic ones before writes. Use explicit workflows across stores. | Inferring atomicity from a provider name, pool or shared database. |
+| `KOR-ADR-014` | Transition reconciliation | Derive [owner changes](#state-and-transition-guarantees) and job membership from original and final state even with zero listeners. Compare each active subscriber's actual answer, including any authored representation. Keep baselines separate from entries. Preserve every explicit event occurrence. | Treating storage equality, query membership and delivered equality as interchangeable, or losing a durable job when nobody is listening. |
 | `KOR-ADR-015` | Reactions | Run external work outside locks. Revalidate the full observation, eligibility and authority on commit. Default deployment to future transitions. Historical processing requires an explicit request. | Committing a stale result or starting an unrequested backfill. |
 | `KOR-ADR-016` | Views and conflict reporting | Return plain projections. Apply [defaults only where the author left a choice open](#sensitive-inputs-and-outputs). Keep storage revisions and hidden activity out of limited answers. Check current authority for details and return `Conflict::Unavailable` for undisclosable rows. | Re-masking an authored value, granting unrelated access or revealing private edits through tokens and errors. |
-| `KOR-ADR-017` | Capability checks | Bind fixed plans at startup and dynamic choices when known. Explain conventions. Refuse an unsupported guarantee or incomplete editable read before effects. Keep [index advice](#index-advice) advisory. | Advisory metadata blocking valid work, silent fallback or fabricated completeness. |
-| `KOR-ADR-018` | SQLite integration | Add one transaction-bound worker operation at M0.4. Test trusted single-snapshot mapping against actual SQL. Prefer existing plan composition. Preserve mandatory scope and private decoding. | A schema-prefix assumption dropping a scope filter or a split read attaching a fresh revision to stale data. |
+| `KOR-ADR-017` | Capability checks | Validate fixed choices during composition. Activate on [demand](capability-graph.md), including explicit startup requirements. Check dynamic facts on the actual binding. Explain the selected path. Family defaults and native overrides must meet the same contract. Refuse unmet guarantees or incomplete editable reads before effects. Keep [index advice](#index-advice) advisory. | Starting every declared source, confusing selection with readiness or permission, weakening semantics or turning advice into a veto. |
+| `KOR-ADR-018` | Interchangeable relational adapters | The host selects KoR's SQLite or PostgreSQL adapter. Each binds the operation to one transaction, applies scope in SQL and reads the value and private revision together. Run the [same suite](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) on both. Moving data requires an explicit verified handoff. | Provider branches in the domain, a stale value paired with a fresh stamp or an observation valid on the wrong store. |

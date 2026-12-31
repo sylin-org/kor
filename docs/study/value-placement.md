@@ -9,7 +9,7 @@ let artwork = artwork.save().await?;
 
 An illustrator expects to find that artwork again tomorrow, by its identity or by searching its name and characteristics. A file left somewhere in a bucket would answer only half the request. Saving the artwork should preserve the content and enough structured information to recognize, query and reopen it.
 
-This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. No change to the [six laws](../../VISION.md#six-founding-laws) or decision ledger is implied.
+This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. No change to the [seven laws](../../VISION.md#seven-founding-laws) or decision ledger is implied.
 
 ## One verb, a choice of destination
 
@@ -31,7 +31,7 @@ let cover = library.scope(async {
 }).await?;
 ```
 
-These examples are alternatives. The scoped call sets a destination for compatible work inside it. Each save is independent. Selecting a library does not ask for a transaction.
+These examples are alternatives. The scoped call sets a temporary destination for compatible work within the current [application root](../architecture/capability-graph.md#app-establishes-the-root-scope). It grants no additional access. Each save is independent.
 
 Rust's [async builder pattern](https://doc.rust-lang.org/std/future/trait.IntoFuture.html#async-builders) makes the first two spellings plausible. A pending operation can accept a destination before it is awaited. This gives the author one verb without named arguments or a special context keyword. Compare it with the earlier `.save_to(&library)` sketch in the prototype. Keep a single explicit spelling. Reject the builder if its costs outweigh what it buys.
 
@@ -55,7 +55,7 @@ Resolve the choice when the operation executes and keep it stable across retries
 | `poster.save()` with a reference to an existing artwork | Persist the relationship. The referenced artwork has its own lifecycle. |
 | `tracked.save()` after editing a loaded entity | Match that observation's identity, route, scope and revision. A destination override cannot turn an edit into a move, copy or upsert. |
 
-A contributor can make a plain image independently saveable without requiring every transient image to carry an entity ID. An independent save of a poster's image should not silently edit the poster. Whether the returned asset is itself a managed entity or a smaller library reference is a prototype question. An entity follows [ADR-004](../architecture/decisions.md?plain=1#L354). A low-level object receipt alone cannot represent a tracked entity.
+A contributor can make a plain image independently saveable without requiring every transient image to carry an entity ID. An independent save of a poster's image should not silently edit the poster. Whether the returned asset is itself a managed entity or a smaller library reference is a prototype question. An entity follows [ADR-004](../architecture/decisions.md?plain=1#L356). A low-level object receipt alone cannot represent a tracked entity.
 
 The verb belongs to the subject. Media can define what persists for an image. Data owns the write for a managed entity. Storage should not install a competing `.save()` on every value that can yield bytes. Adding a crate must leave an existing call unambiguous.
 
@@ -126,7 +126,7 @@ Changing the physical layout **within** Monday's library is a separate operation
 
 ### What happens when a save fails?
 
-Inline storage can sometimes share one database transaction. An external object service and a database have different commit owners. [ADR-013](../architecture/decisions.md?plain=1#L363) still applies. The host must explicitly choose a workflow for this combination. The prototype should test one possible composition.
+Inline storage can sometimes share one database transaction. An external object service and a database have different commit owners. [ADR-013](../architecture/decisions.md?plain=1#L365) still applies. The host must explicitly choose a workflow for this combination. The prototype should test one possible composition.
 
 1. Prepare immutable, independently addressable content before publishing the new reference. Keep external I/O outside the database write lock.
 2. Inside the owning transaction, recheck the observation, apply the invariants and record the new reference and any required cleanup work. The previously committed reference remains usable on failure.
@@ -144,6 +144,6 @@ This can make a complete version visible through KoR while an unreferenced objec
 | Store and reopen content | Data's native binary mapping or Storage's public content operations | The same logical field cannot move between supported layouts without domain edits |
 | Coordinate consequences | Data's existing transaction boundary and durable reconciliation where needed | A stale edit, crash or shared reference causes content loss |
 
-Data may ask Storage to hold a field. A Storage adapter may itself use a database. Keep the dependency direction explicit. A database-backed object writer can use a native binary operation without re-entering the managed entity save that requested it. No universal persistence dispatcher follows from sharing a verb.
+Data may ask Storage to hold a field. A Storage adapter may itself use a database. Keep the dependency direction explicit. A database-backed object writer can use a native binary operation without re-entering the managed entity save that requested it. [Capability families](../architecture/capability-families.md) can share the stream-copy behavior across stores while leaving physical execution to an adapter. Sharing a verb or a client confers no transaction guarantee.
 
 [Koan's SQLite mapping](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Connectors/Data/Sqlite/SqliteProvider.Dialect.cs#L116), [owned blob reference](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Storage/Model/BlobRef.cs#L19), [media reference](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Media.Core/Model/MediaRef.cs#L12) and [replacement and rollback specifications](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/tests/Suites/Media/Koan.Media.Web.Tests/BlobRefMediaRefAndGcSpec.cs#L64) are precedents at `c7dd101a8e28`. They demonstrate separate building blocks. Transparent placement of the same KoR field across those layouts remains to be demonstrated.

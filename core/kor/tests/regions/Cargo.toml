@@ -1,0 +1,34 @@
+[workspace]
+members = ["accounting", "regions"]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[workspace.dependencies]
+kor = { path = "../..", default-features = false }
+accounting = { path = "accounting" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[package]
+name = "regional-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+watch = ["kor/watch", "accounting/watch"]
+
+[dependencies]
+kor.workspace = true
+accounting.workspace = true
+regions = { path = "regions" }
+
+[lints]
+workspace = true

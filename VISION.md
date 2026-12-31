@@ -1,8 +1,12 @@
 # KoR's vision
 
+**The deliverable is the meta-framework.** If we delete the application that inspired a capability, what can another author still build with it? Keep the fewest moving parts that let them do that work. Each part should own a decision that would otherwise fall to every author who uses it.
+
 ## What should still be easy in three years?
 
-KoR is a Rust-native meta-framework for business applications. We want a team to be able to change one business decision in one place. We also want someone outside that team to be able to build a useful new capability around the decision, years after the original authors have moved on.
+KoR is a general-purpose Rust meta-framework for building applications and frameworks. A bot, an AT Protocol service and an ETL pipeline can all use a rule that recognizes a new post. The author who wrote the rule shouldn't have to anticipate any of those uses.
+
+We want a team to be able to change a domain decision in one place. We also want someone outside that team to be able to build a useful new capability around the decision, years after the original authors have moved on.
 
 A team can explain its renewal policy in a few sentences. Six months later, changing that policy may require tracing a customer screen, a nightly job, a partner API, a reporting query and an assistant's instructions. A coding agent can write each of those pieces quickly. The next person still has to discover which copies of the policy exist, why they differ and which ones to change.
 
@@ -12,15 +16,17 @@ In KoR, a method on a subscription can say who qualifies for renewal. As the app
 
 1. **Start remarkably small.** Save a value, ask a question and test a rule with ordinary Rust. A local tool can stay a local tool.
 2. **Grow without starting over.** Add a live feed, a second tenant or a remote worker when the business needs one. Keep the earlier domain code wherever the business meaning is unchanged.
-3. **Express business knowledge once.** Give a decision a name. Use it wherever that same decision applies. Give different promises different names, even when today's answers happen to agree.
+3. **Express domain knowledge once.** Give a decision a name. Use it wherever that same decision applies. Give different promises different names, even when today's answers happen to agree.
 4. **Inherit rigorous engineering.** A simple call should carry the guarantees the application depends on. If the chosen environment cannot deliver one, learn which operation is affected and how to resolve it before the effect occurs.
 5. **Understand what you built.** A human or coding agent should be able to explain what will happen, what changed, who can observe it and where the evidence ends.
 
-These are product promises. The [six founding laws](#six-founding-laws) guide how we design for them. The [application experience study](docs/guides/application-experience.md) proposes ways to tell whether we are succeeding.
+These are product promises. The [seven founding laws](#seven-founding-laws) guide how we design for them. The [application experience study](docs/guides/application-experience.md) proposes ways to tell whether we are succeeding.
 
 ## Why a meta-framework?
 
-KoR has two audiences. An application author wants to express what the business does. A framework author wants to make something useful to applications they have never seen. The same person will often do both in a single afternoon.
+KoR has two audiences. An application author wants to express what their program does. A framework author wants to make something useful to applications they have never seen. The same person will often do both in a single afternoon.
+
+A team can use the same accounting module in a standalone tool and inside an ERP. Each [`App` hosts its own root scope](docs/architecture/capability-graph.md#app-establishes-the-root-scope). The module definition can exist before either app. Once installed, it inherits its surroundings. Grouping modules adds structure without creating a new scope or starting any work.
 
 A support team writes `needs_attention` once. A year later someone adds a reporting capability. That contributor has never heard of this team. The team has never written a report adapter. They should be able to select the existing rule, choose a grouping and authorize the result. Changing the rule later should identify the report among the affected consumers.
 
@@ -57,18 +63,54 @@ This is our test of **context efficiency**. Measure how much knowledge a person 
 
 A small diff that silently disables manual renewal fails. A convenient macro that requires reading its expansion for every routine change moves the burden elsewhere. For a contributor, count upstream edits, duplicated facts and private hooks needed to ship a new combination. The [delivery plan](docs/plans/delivery.md#milestone-6--measure-the-cost-of-change-and-assess-10-readiness) proposes a benchmark. We have no measured productivity claim yet.
 
-## Six founding laws
+## Seven founding laws
 
-1. **Irreducible declaration.** Application authors need only state the decisions that Rust types, method signatures and active scope leave open. KoR supplies the derivable details wherever the author leaves them to convention.
-2. **Guarantee-driven composition.** Developers declare business guarantees (indivisibility, cross-entity invariant preservation, tenant isolation, durable reactions, PII locality). Contributors and adapters supply mechanisms. Check known requirements at `app.build()`. Check facts that depend on a particular call when they become available. Refuse an unsupported operation before it can take effect and explain the remedy.
-3. **Path-independent correctness.** Domain invariants belong to the persisted model itself. Direct field assignment followed by `.save().await?`, domain helper methods, `#[command]` invocations, HTTP endpoints, MCP tools, and background reactions all converge on the same invariant, scope, and serialization pipeline.
+1. **Irreducible declaration.** Application authors and contributors need only state the decisions that Rust types, signatures, active scope and existing capabilities leave open. This applies recursively. Each layer supplies the defaults it can derive so the next author only has to implement what their contribution adds.
+2. **Guarantee-driven composition.** Developers state the guarantees an operation needs, such as ordering, isolation, locality or durability. Contributors and adapters supply mechanisms. Check known requirements at `app.build()`. Check facts that depend on a particular call when they become available. Refuse an unsupported operation before it can take effect and explain the remedy.
+3. **Path-independent correctness.** Keep a rule with the operation or value it governs. For example, a persisted model's invariants apply equally to direct edits followed by `.save().await?`, domain methods, commands, HTTP endpoints, MCP tools and background reactions.
 4. **Progressive complexity without graduation ceremony.** Applications never introduce an abstraction solely to satisfy framework architecture. A project can begin with plain structs and `.save().await?`, then add cross-entity invariants, commands, views, multi-tenancy, polyglot databases, and AI reactions without rewriting earlier domain code.
 5. **Architectural sufficiency.** Every responsibility belongs to the smallest layer capable of fulfilling it. Guarantees arise from types, structure, ownership and composition wherever possible. Every additional mechanism must justify the responsibility it introduces.
 6. **Developer sovereignty.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
+7. **Demand-driven activation.** Declaration is inexpensive. Consumption creates demand. Demand determines activation. Ownership determines lifetime.
+
+### Demand-driven activation in practice
+
+A team can offer several ways to watch a feed without opening it. With [KoR's `watch` feature](core/kor/README.md#watch-a-changing-answer), a bot can listen for posts that first appear among mentions from people it follows.
+
+```rust
+let mentions = posts.watch(|p| p.mentions_me);
+let familiar = mentions.watch(|p| p.author_followed);
+
+familiar.when(notify_me);
+```
+
+The watches describe a question. `when` describes a reaction. The [scope that declares the reaction](core/kor/README.md#who-owns-the-reaction) owns it, even when a different module supplies the question. A reaction can add `.otherwise(remove_notification)` to withdraw the last matching value when a post leaves the answer. KoR buffers changes during assembly. A second reaction can share compatible work. When the last owner leaves, KoR releases the resources held solely for that observation.
+
+**The running scope is the natural owner of work.** A helper can return while its reaction stays active. The surrounding call, task or installation determines when it ends. A captured scope can pass along facts without extending anyone's lifetime. A contributor can give a synchronous guard to that same owner with [`Scope::keep`](core/kor/README.md#let-the-scope-keep-a-guard). Explicit handles remain available when the author needs a different lifetime.
+
+The same law applies to a file, a connection or a background task. An explicit instruction to start at boot creates demand. A durable reaction has an owner even while every worker is offline. See the [capability graph](docs/architecture/capability-graph.md) for how this works across modules.
+
+### Irreducible declaration in practice
+
+**Design the public API around the author's intent.** Write down what the author wants to do or learn. Write the Rust expression that says it. Then choose the smallest mechanism that can honor it. Apply this test to applications, contributors and KoR's own diagnostics.
+
+Ask what a developer changes when adding a capability. If they have already chosen a contributor in Cargo, what new decision would another line in `main.rs` express? The [launcher](core/kor/README.md#start-an-application) lets an application opt into that convention once. A host can also choose its modules directly. In either case, the author can see what loaded and why.
+
+Apply the same test to the contributor. An ordinary function can offer a capability. A single type can supply several roles that share state. A name and description are optional data. The author who has nothing to say about health or startup should have nothing to implement for either.
+
+An author who asks “who needs a ledger?” can write `app.of::<Ledger>().consumers()`. An author considering a change can ask `app.if_removed("storage")?.viable()`. Neither question requires reconstructing a dependency graph. The answers remain available for more precise questions through LinqR.
+
+One decision can cover several declarations. In `Module::new().locals([media(), storage(), ai()])` the author chooses the same visibility for three modules. Grouping them adds no installation, scope or lifetime.
+
+An application author asks for a unique customer email. Data knows what counts as a duplicate in that application. The relational family can map the field to a column, choose a conventional name and plan the constraint. The authors of the SQLite and PostgreSQL adapters inherit the same defaults and tests. The shop can choose either database without changing what counts as a duplicate.
+
+That family has the same right to reuse Data as the adapter has to reuse the family. A team introducing a new family can use the public contracts we use. At each step, the author can replace a convention while preserving the commitments of the operation.
+
+**The cognitive burden of contributing to KoR should be proportional to the novelty of the contribution.** The [prototype](docs/plans/prototype.md) tests this by recording what the next author has to learn, repeat or change upstream.
 
 ### Architectural sufficiency in practice
 
-The first law asks what an application author can omit. The fifth asks what KoR itself can omit. Before proposing another mechanism, name the concrete failure it prevents. Look for the type, component or existing combination that already has the facts to prevent it.
+The first law asks what each author can omit. The fifth asks what KoR itself can omit. Before proposing another mechanism, name the concrete failure it prevents. Look for the type, component or existing combination that already has the facts to prevent it.
 
 For example, a tracked save means “apply my edit to the version I read.” A command can mean “raise the priority if this ticket still needs attention.” A worker saving a draft depends on the private description it actually read. These operations can require different evidence even on the same ticket. [The support walkthrough](docs/guides/support.md#what-if-only-the-protected-description-changes) and [independent review](docs/study/2026-12-29-preliminary/kor-revision-8-review.md) explore the distinctions.
 
@@ -108,10 +150,11 @@ The first law asks what the author can omit. The fifth asks what the framework c
 | What a customer qualifies for, which changes are legal and what should follow | Application authors express domain facts, methods, invariants, commands and intended consequences. |
 | Which operations a type supports and who can own or borrow a value | Rust. Preserve ordinary compiler diagnostics and testable functions. |
 | What a supported question means | LinqR provides typed expressions, plans, evaluation and bounded verification. |
-| How declarations and contributions meet | KoR core supplies common contracts, module composition and execution boundaries. |
+| How declarations and contributions meet | KoR supplies composition. Each `App` establishes a root scope. An installation inherits the enclosing scope unless a narrower one is chosen. |
 | What persistence, jobs, streaming, web delivery or AI mean | Each pillar owns its operations and the guarantees they require. |
 | How tenancy, identity or classification applies across capabilities | Contributors supply facts. Each affected pillar applies its own defaults where the author left a choice open and honors the application's explicit commitments. |
-| What a particular store, model or delivery provider can actually guarantee | Adapters implement and test the contract, including how to refuse unsupported work. |
+| What implementations of one kind can share | A [capability family](docs/architecture/capability-families.md) supplies conventions, reusable behavior and conformance tests for its members. |
+| What depends on a particular provider | An adapter supplies the remaining operations and any native overrides. One provider can have independent adapters for different families. |
 | Which capabilities are active here, for this caller and purpose | The host assembles modules and providers. Operations and delivery boundaries check current authority. |
 
 The [Revision 8 ledger](docs/architecture/decisions.md#6-revision-8-decision-ledger) applies these boundaries to the first data and execution decisions. The [capability study](docs/study/2026-12-29-preliminary/kor-capability-study.md) looks across the wider product.
@@ -120,10 +163,10 @@ The [Revision 8 ledger](docs/architecture/decisions.md#6-revision-8-decision-led
 
 A small installation should be able to run with a local store and no dependency on Koi or S². Where a deployment chooses to participate in the wider Sylin ecosystem, the same business decisions can travel with it.
 
-- **LinqR** expresses questions over collections, stores and live sources.
+- **LinqR** expresses and compares rules, routes matching events and tracks changes to answers. KoR can use it to inspect its own capabilities before an application adds Data.
 - **Koi** supplies discovery and identity. A host can discover a service offering a capability.
 - **S²** supplies host observations and operational actions. Running processes and reachable services are different facts.
-- **KoR** binds business operations to the capabilities the application has chosen and is allowed to use.
+- **KoR** composes modules and binds operations to the capabilities the application has chosen and is allowed to use.
 
 For example, discovering a local inference service can give a deployment another place to draft replies. The application still controls which data may leave the process, which provider may receive it and who may see the result. If the service disappears, ordinary ticket handling should continue. Work that requires an approved model must report its actual status.
 
@@ -131,7 +174,7 @@ KoR can know about LinqR. LinqR should never need to know what a KoR ticket is. 
 
 ## Prelude
 
-`KoR:Prelude` is the pre-1.0 design and engineering period. KoR is at the specification stage. [Milestone 0](docs/plans/delivery.md#m0-acceptance-cases) starts with a deliberately small proof using support tickets and managed SQLite. The [roadmap](docs/plans/delivery.md) extends through Milestone 6 and the proposed 1.0 release.
+`KoR:Prelude` is the pre-1.0 design and engineering period. The [foundation epic](docs/plans/foundation.md) begins with [one definition in two independent hosts](docs/plans/f0-root-scope.md). Use KoR's own capabilities to exercise composition, observation and lifetime before introducing any pillar. [PoC 0](docs/plans/prototype.md) then challenges those choices with independent frameworks. [Milestone 0](docs/plans/delivery.md#m0-acceptance-cases) includes the last assignment slot in the same support application on SQLite and PostgreSQL. The [roadmap](docs/plans/delivery.md) extends through Milestone 6 and the proposed 1.0 release.
 
 During Prelude we can replace a flawed design across the workspace and remove the old path in the same change. Every pillar and adapter must have conformance tests that detect a deliberately broken implementation. Documentation must distinguish a proposal, a verified experiment and a shipped capability.
 
@@ -140,4 +183,4 @@ During Prelude we can replace a flawed design across the workspace and remove th
 - A second language for ordinary business logic. Keep Rust usable directly. Keep raw SQL and untyped escape hatches out of inspectable domain rules.
 - Silent changes of meaning. Refuse unsupported execution, including a query that would require an undeclared client-side fallback.
 - Implied atomicity across independent stores. Use a single transaction owner for indivisible work and explicit workflows across stores.
-- Hidden registration or implicit publication. Compose modules explicitly, keep `#![forbid(unsafe_code)]` across framework crates and avoid global constructors.
+- Hidden registration or implicit publication. Let the host choose direct dependencies by convention or compose modules explicitly. Keep `#![forbid(unsafe_code)]` across framework crates and avoid global constructors. Loading a module grants no access to its operations.

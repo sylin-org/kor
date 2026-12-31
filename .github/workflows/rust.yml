@@ -1,0 +1,66 @@
+name: Rust
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -Dwarnings
+      RUSTDOCFLAGS: -Dwarnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: cargo +1.89.0 test --locked -p kor --no-default-features
+      - run: cargo +1.89.0 test --locked -p kor --features toml
+      - run: cargo +1.89.0 test --locked -p kor --features report
+      - run: cargo +1.89.0 test --locked -p kor --features watch
+      - run: cargo +1.89.0 test --locked --workspace --all-features
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo build --locked -p kor --no-default-features --target wasm32-unknown-unknown
+      - run: cargo build --locked -p kor --features discovery --target wasm32-unknown-unknown
+      - run: cargo build --locked -p kor --features watch --target wasm32-unknown-unknown
+      - name: Check the portable graph outside host-side proc macros
+        run: |
+          tree=$(cargo tree --locked -p kor --no-default-features --target all \
+            --edges normal,build,no-proc-macro --prefix none --format '{p} [{f}]')
+          echo "$tree"
+          test "$(tail -n +2 <<< "$tree")" = 'linqr v0.4.1 []'
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
+      - run: cargo doc --locked --workspace --all-features --no-deps
+      - name: Grow the application without rewriting main.rs
+        run: |
+          RUSTUP_TOOLCHAIN=1.89.0 python -B scripts/check_bootstrap.py
+          python -B scripts/check_bootstrap.py
+      - name: Keep the same application working without the launcher
+        run: |
+          rustfmt --edition 2024 --check scripts/subtraction/retained.rs
+          RUSTUP_TOOLCHAIN=1.89.0 python -B scripts/check_subtraction.py
+          python -B scripts/check_subtraction.py
+      - name: Exercise the launcher with and without a third-party renderer
+        working-directory: core/kor/tests/launch
+        run: |
+          cargo fmt --all -- --check
+          cargo +1.89.0 test --locked --workspace
+          cargo +1.89.0 test --locked --workspace --all-features
+          cargo test --locked --workspace
+          cargo test --locked --workspace --all-features
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Check independent contributors using the public API
+        working-directory: core/kor/tests/regions
+        run: |
+          cargo fmt --all -- --check
+          cargo +1.89.0 test --locked --workspace
+          cargo +1.89.0 test --locked --workspace --all-features
+          cargo test --locked --workspace
+          cargo test --locked --workspace --all-features
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo build --locked --workspace --target wasm32-unknown-unknown
+          cargo build --locked --workspace --all-features --target wasm32-unknown-unknown

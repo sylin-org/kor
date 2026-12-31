@@ -1,6 +1,6 @@
-# KoR prototype epic · What must contributors share?
+# PoC 0 · What must contributors share?
 
-[Study index](../study/2026-12-29-preliminary/README.md) · [Saving artwork and placing values](../study/value-placement.md) · [Contributor sovereignty](../study/contributor-sovereignty.md) · [Delivery plan](delivery.md)
+[Capability families](../architecture/capability-families.md) · [Saving artwork and placing values](../study/value-placement.md) · [Contributor sovereignty](../study/contributor-sovereignty.md) · [Delivery plan](delivery.md)
 
 ```rust
 let poster = campaign.poster().generate().await?;
@@ -9,7 +9,21 @@ let poster = poster.save().await?;
 
 The application author wants a poster they can find again. Whoever builds Poster needs a way to transform and save an image from another crate. A Marketing author should be able to use Poster without learning how it produces an image.
 
-How much do those authors need to agree on? This proposed experiment starts with ordinary Rust and asks what KoR needs to add. None of the examples has been implemented or verified.
+Follow that question all the way down. What does the writer of a PostgreSQL adapter have to learn about Poster? Which decisions from the SQLite implementation should they get from the relational family? What would someone building the document family have to ask us to change in Data?
+
+PoC 0 follows the four capability waves of the [foundation epic](foundation.md#capability-waves) (`F0` through `F12`) during Prelude. It tests the foundation through independently useful frameworks. P0 is the direct Rust comparison inside this experiment. M0 is the separate [delivery milestone](delivery.md#m0-acceptance-cases). These are proposed checks.
+
+## What would convince us?
+
+| Claim | Required comparison | What would send us back to the design |
+| --- | --- | --- |
+| Data works on its own. | Save, reopen and edit a Todo on file-backed SQLite and PostgreSQL. Add a rule from a separate crate, then a second consumer of that rule. | A web host, global registration or a privileged save path is required. |
+| A family does real work for its members. | Swap SQLite and PostgreSQL under one application and run the same tests on both. | A branch in the domain, a provider-specific expected result or a mandatory case skipped on one engine. |
+| A different family can join Data. | Repeat the common contract on MongoDB. Keep SQL and table concepts out of its dependencies. | A new database family needs edits to core, a central enum or placeholder relational methods. |
+| One provider can supply independent capabilities. | Run the same PostgreSQL application with and without a separate pgvector adapter. | Ordinary saves require the extension, or sharing a client implies atomicity. |
+| The rule applies outside Data. | Use real Storage and Media to build an attachment preview, then let a separate Marketing crate consume Poster. | An intermediate result requires private access, a new global dispatcher or a change to its producer. |
+
+Start each relational operation with an example that must pass on both SQLite and PostgreSQL. Add the operation to the family once and implement only the engine-specific pieces in each adapter. Check whether the same Data contract makes sense in MongoDB before growing the relational surface further.
 
 ## Why start with a document?
 
@@ -17,20 +31,24 @@ If the first example uses images, it's easy to put a storage decision in Media b
 
 - Start with two independent examples. An entity can persist without Media. An image can change without Data. Compare each with a direct Rust implementation.
 - Bring Data and Storage together early using a document. A change of physical layout should be invisible to its author. A change of ownership should be visible in the model.
-- Introduce scoped execution when a second library creates a real choice. Introduce pipelines when a second consumer needs the same decoded image. Let those experiments tell us which conventions deserve reuse.
+- Exercise the foundation's execution scope when a second library creates a real choice. Introduce pipelines when a second consumer needs the same decoded image. Let those experiments tell us which conventions deserve reuse.
 - Reserve Poster for an independent contributor who has to live with the public APIs. Keep one later consumer outside the initial design.
 
-The [delivery milestones](delivery.md#m0-acceptance-cases) keep their existing acceptance cases. These experiments borrow questions from cutover, AI, storage and author effort early. They do not certify any provider, replace the ticket contention proof or make a media stack a prerequisite for M0.
+The deliverable is the working framework. For every capability, follow the public declaration through composition and execution. Then remove the example application. The implementation and its extension points must remain usable by an independent crate. Tests establish where that claim holds. A working driver, a proposed interface or a sample that supplies missing framework behavior leaves the capability open. The full ticket contention proof still belongs to M0.
 
 ## Working discipline
 
-Apply the [six laws](../../VISION.md#six-founding-laws), the [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and the [repository rules](../../AGENTS.md). Give an external author the same public operations as a Sylin author. Keep each business decision with the author who can explain it.
+Apply the [seven laws](../../VISION.md#seven-founding-laws), the [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and the [repository rules](../../AGENTS.md). Give an external author the same public operations as a Sylin author. Keep each business decision with the author who can explain it.
+
+Use real databases, files, decoders and worker processes. Bind ordinary database libraries directly in KoR. Keep LinqR's database adapters out of the builds, including the tests and direct Rust comparisons. Use actual LinqR questions and inspect the operations the provider executes. Inspect Cargo dependencies separately for each host so a combined workspace build cannot hide an accidental dependency.
+
+No mocks, substitute providers, canned model outputs or in-memory stand-ins count as evidence. Seeded rows, deliberate faults and barriers that pause real operations are useful controls. If a dependency is unavailable, identify the unproved claim. Record the version, setup, exact command and observed result for each run.
 
 For each experiment, save the smallest working example, the dependency graph, the test that exposes a missing capability and the simpler alternative tried first. Disable the relevant check or deliberately break the handoff and show that the test fails. Record an unresolved question when the evidence runs out. A working example that needs no new KoR abstraction is a successful result.
 
 ## P0 · Establish the cost of doing it directly
 
-Write a short Rust program that saves a titled document and one that makes an image smaller. Pass collaborators directly. Record what each caller and contributor has to know, which facts are repeated and which decisions can be changed independently. Give both programs the same observable requirements as their later KoR equivalents.
+Write a short Rust program that saves a titled document to a SQLite file and one that decodes, resizes and encodes an image. Pass collaborators directly. Record what each caller and contributor has to know, which facts are repeated and which decisions can be changed independently. Give both programs the same observable requirements as their later KoR equivalents.
 
 Keep these baselines through P8. Count the files, imports, concepts and business decisions a new human or coding agent must recover to make the same change. A shorter application call that forces every contributor to learn a second programming model is a poor trade.
 
@@ -44,6 +62,54 @@ Run both branches after P0. They should build independently.
 | Use the conventional key with `kor::new!` and repeat with a business key. Require no Storage, Media, AI or web host. | Require no catalog, persistent identity, provider registration, database, AI or running KoR host. |
 
 Inspect the actual Cargo dependencies. Preserve the pure domain build with defaults off on `wasm32-unknown-unknown` and `unsafe_code = "forbid"` in KoR crates. Keep driver dependencies behind their adapters and consumer vocabulary out of LinqR. Explain every shared dependency that remains.
+
+### P1a · An outside rule on a real save
+
+Use the [Todo surface](../guides/support.md#save-a-todo) unchanged. Show the host setup for a file-backed SQLite store and a PostgreSQL database. Verify that collection queries and database queries use the same predicate. Close the process between the first save and the read. Two independent writers load the same version. Only the first edit can commit.
+
+An outside crate contributes a rule that a completed Todo must have a title. Install it once. A direct save and a generic helper must reject the same invalid edit. A separate audit must find a pre-existing violation with the same bound LinqR policy. Compare fresh stores with and without this contribution. On an existing store, prevent an older writer from bypassing the newly required contract. Removing the policy binding must break the test.
+
+Run the [last-slot race](delivery.md#m0-acceptance-cases) through two independent connections, then two processes, against each database. Capture what commits, what rolls back and what the losing caller can recover. A process-local lock cannot be the reason the test passes.
+
+### P1b · Swap SQLite and PostgreSQL
+
+Build one host with both adapters. Run the same compiled scenario twice, changing only the configured store. Keep provider setup outside the shared cases. Also build and run each adapter alone. Record which dependencies disappear. Both implementations must be testable without a second live engine.
+
+Use the [customer uniqueness example](../architecture/capability-families.md#one-declaration-through-the-rings) on each engine. Repeat with an explicit table name. Inspect the catalog before and after a second startup. A compatible schema must stay untouched. Race two creates with different IDs and the same scoped email. Assert one durable record and a useful conflict. Repeat with different tenants and the same address.
+
+Give both adapter authors the same public contracts and inherited cases. Record every missing operation and repeated business decision. If an adapter needs an upstream change, make the smallest correction with its owner and run both engines again.
+
+Run the same logical contract against both engines. For an ordered batch lookup, compare a family implementation using individual reads in a common snapshot with a provider's native batch. Include duplicate keys, missing keys, a concurrent edit and an out-of-scope record. Require the same permitted answer and ordering. Measure round trips. If a snapshot cannot be supplied, refuse that request. Deliberately drop a scope constraint on one path and confirm the inherited test catches it.
+
+#### Shared cases and independent evidence
+
+| Exercise | Required observation on each engine |
+| --- | --- |
+| Apply the mapping twice | The second run preserves records and performs no schema changes. Report incompatible columns, keys or constraints before accepting writes. Respect externally managed schemas. |
+| Save, find, edit and replace | Preserve domain keys and optional values across restart. A detached collision returns the proposed value. A tracked edit cannot change key, store or scope. Only an explicit upsert may replace a live row. |
+| Ask one LinqR question | Compare each answer with a known result, including a hidden row before a limit. Distinguish missing and empty values. Specify text equality, null placement and a unique tie-breaker for ordered answers. |
+| Change the record during a read | The value and its revision come from one snapshot. A projection never gets a write stamp. An unrelated edit preserves binary content. |
+| Race writes and interrupt a transaction | Use independent sessions. A loser cannot overwrite the winner or retain a provisional stamp. Reopen the store and inspect both records and durable work. |
+| Remove an essential check | Bypass the revision comparison, tenant restriction or unique constraint in turn. The same case must catch the defect on either adapter. |
+
+Run the shared cases with no engine-specific skips or expected answers. Keep provider checks separate. For SQLite inspect file reopening, writer contention and admission to the transaction. For PostgreSQL inspect concurrent sessions, serialization failures and rollback before pool reuse. Capture the adapter, engine version, outcome and any unrun case. Two engines agreeing on the wrong answer still fail.
+
+#### Switching with existing records
+
+Configuration selects a destination. Transferring an application with existing state is a separate experiment. Use an offline handoff for PoC 0. Reserve online migration and large streaming copies for M2.
+
+1. Seed SQLite with scoped customers, tickets, relationships and binary attachments. Keep a tracked observation of a record that will stay unchanged. Stop admitting writes and drain in-flight work, including jobs. Verify an old process cannot keep writing.
+2. Transfer the committed state into an isolated PostgreSQL destination. Compare full values, identifiers, scope, lifecycle, relationships and ordered query answers with an independent manifest. Carry outstanding work once or refuse the handoff before switching. Do not replay the import as new business events.
+3. Interrupt a copy and corrupt a destination value in separate runs. Refuse the switch on either failure. Keep the original authoritative and demonstrate recovery.
+4. After verification, activate only the new store. Confirm that old handles and pending attempts cannot write. Make edits on PostgreSQL, then repeat the handoff into a fresh SQLite file. The latest edits must survive. Reject the original tracked observation even when the logical route name, key and row values match again.
+
+Record the evidence for running on either engine separately from the evidence for moving data. A fresh-store run cannot establish migration safety.
+
+### P1c · A second family challenges Data
+
+Use a real MongoDB collection and a separate document family. Repeat the scoped key, save, uniqueness, tracked conflict, query and projection cases with the same domain source. Test a nested value, including a missing field and explicit null. State which distinctions the model preserves. Show the native operation and explain any refused shape. A required operation that fails remains open.
+
+Keep three sets of checks. Data tests observable outcomes. A family tests shared mappings and conventions. The adapter tests what only its provider can do or get wrong. The document adapter must be able to run the Data checks without depending on the relational family. Removing PostgreSQL and MongoDB from the build must leave the SQLite application intact.
 
 ## P2 · Persist one field two ways
 
@@ -64,6 +130,8 @@ First persist the bytes in SQLite. Then bind the content field to a separate loc
 Restart each host. Find the document by title without opening the content, reopen the exact bytes, edit the title and show that the bytes survive. A projected title must never become an editable document. Replace the content and prove that a stale tracked save fails even when the title did not change.
 
 Record the mapping and every dependency required by each host. Reject a design that exposes a bucket key on `Document`, makes inline users install Storage, or requires Media to understand a binary field. If a database backs Storage, trace the write down to a native operation and rule out recursion through the same managed save.
+
+Test the [family default for object copy](../architecture/capability-families.md#what-a-default-may-promise) with a real filesystem store. Copy the same immutable version by streaming and by the filesystem's native copy operation. Verify bytes, promised metadata and destination behavior. Request a condition neither path can enforce and confirm the destination stays untouched. Removing the native optimization should leave the public copy call usable for the contracts the streamed path supports.
 
 ## P3 · Interrupt a save across two stores
 
@@ -103,23 +171,37 @@ let third = library.scope(async { proof.save().await }).await?;
 
 Compare a pending operation with the direct `.save_to(&library)` alternative. Try a scope with two related saves and one explicit exception. Record which form is easiest to discover, explain and compose. Retain one explicit spelling. If a scoped form buys nothing over passing a library to the composition, leave it out.
 
-Test explicit, nested, application and conventional choices in [selection order](../study/value-placement.md#one-verb-a-choice-of-destination). Cancel one scope while another task saves elsewhere. Verify restoration, isolation, retry behavior and a useful error for a missing binding. Neither a database connection nor a model choice should follow an unrelated artwork preference.
+Test explicit, nested, application and conventional choices in [selection order](../study/value-placement.md#one-verb-a-choice-of-destination). Cancel one scope while another task saves elsewhere. Verify that the root stays the same, the outer destination returns and a second app remains independent. Check retry behavior and a useful error for a missing binding. Neither a database connection nor a model choice should follow an unrelated artwork preference.
 
 Change the default and restart. New work follows the new choice. Earlier work still opens through its recorded binding. An attempted route change on a tracked edit must fail. A destination cannot turn a create into an upsert, grant permission or silently group saves into a transaction.
 
 ## P6 · Let another author use the intermediate result
 
-Run one Media recipe on a supplied image, an AI-generated image and a reopened image. Run the first two with Storage absent. Branch a single decode into a thumbnail and a smaller analysis image. Count opens, decodes, copies and peak memory. Let the caller keep the thumbnail, replace the analysis step or stop before saving.
+Run one Media recipe on a supplied image and a reopened image. Run the first with Storage absent. Branch a single decode into a thumbnail and a smaller analysis image. Count opens, decodes, copies and peak memory. Let the caller keep the thumbnail, replace the analysis step or stop before saving.
 
-Follow the [SnapVault path](../study/contributor-sovereignty.md#an-image-can-travel-through-the-same-contributor-twice). Ask AI for a typed description, select searchable facts, embed the text and retrieve the original by ID. Record when indexing can lag or fail independently. A deterministic model fixture can prove the handoffs. Retrieval quality and direct image embeddings require separate evidence.
+Start with functions and typed results. Share the decode in Media. Introduce a broader pipeline abstraction only if an independent consumer encounters a problem the existing operations cannot solve.
 
-Start with functions and typed results. Add a reusable operation only where two consumers repeat knowledge or a resource limit fails. A requirement to share a decode belongs first with Media. It gives no reason by itself to put a workflow engine in core.
+### A real reaction and a live answer
+
+Add an attachment with a filename and owned content to the support application. A separate contributor creates previews for committed screenshots. Save the original and durable work together. Decode outside the transaction, then recheck the source revision and authority before publishing the derivative. Kill the worker between those steps and restart it. Replace the screenshot during another run. A stale preview must never replace the current one.
+
+Repeat the [watch acceptance cases](foundation.md#watch-acceptance-cases) on a permitted list of attachments awaiting a preview. Declare and refine the watch, then attach the first handler. Race a commit against subscription startup. Compare the observed list to a fresh query after recovery. A rollback produces no job or notification. A private change that leaves the answer identical stays silent. Detach the last listener and verify observation stops while required preview jobs still commit. Removing the preview contributor leaves ordinary attachments usable.
+
+### Two adapters for one server
+
+Start PostgreSQL without pgvector. Save and reopen images. On a suitably configured database, add a separate vector adapter and index a small color histogram computed from actual decoded pixels. Query by color similarity and reopen a permitted result through Data. Verify exact nearest neighbors against direct distances on the same inputs, including a closer image outside the caller's scope. Keep the original record adapter unchanged. This result says nothing about semantic relevance.
+
+Remove the vector binding and rerun record operations without provisioning an extension. Inspect dependencies and connection ownership. Try an operation requiring a single commit across the adapters. Accept it only with demonstrated rollback under one transaction owner. Otherwise verify refusal before either write. An explicitly chosen asynchronous index may lag the record.
+
+### Follow-up with real inference
+
+The [SnapVault exercise](../study/contributor-sovereignty.md#an-image-can-travel-through-the-same-contributor-twice) extends the proof when inference is in scope. Run the same recipe on an actual generated image without Storage. Obtain a typed description from a real model, embed selected text and retrieve the original by ID. Record the model and route, failed calls and indexing lag. Leave that claim open until the whole path runs. Direct image embeddings and retrieval quality require separate evidence.
 
 ## P7 · Give the public surface to outsiders
 
 Freeze the upstream packages. Use separate downstream crates with ordinary published interfaces and no private registration route.
 
-- Poster combines generation, transformation and persistence. Accept supplied artwork too. Save just `poster.artwork`, then render the whole poster again. Check for a partial move, an unnecessary clone or an unintended write to the poster.
+- Poster builds a layout from supplied artwork and text using real rendering, transformation and persistence. Save just `poster.artwork`, then render the whole poster again. Check for a partial move, an unnecessary clone or an unintended write to the poster. A generated image can enter through the same public input when a real provider is available.
 - Marketing consumes Poster and supplies a campaign default. Swap the image producer or the library without editing Marketing. Let the application replace the campaign choice for one operation.
 - Apply the [third contributor test](../study/composability.md#the-third-contributor-test). A later author might extract text from a saved document or image. Give them only the public contracts. Have them package the result for another author, then remove their crate.
 
@@ -137,9 +219,16 @@ Delete Poster, Marketing and the late extension from the test assembly. Repeat P
 | Choose compatible implementations | Application composition and typed bindings | What actual choice requires runtime lookup? |
 | Propagate an applicable default | Existing execution scope | Which unrelated owners need identical behavior? |
 | Describe fields and answer queries | Domain declaration, contributor facts and LinqR | Which fact would otherwise have to be declared twice? |
-| Commit an aggregate and its owned state | Data and the selected adapter | Which decision requires the authoritative observation? |
+| Commit an aggregate and its owned state | Data, the family mapping and the selected adapter | Which decision requires the authoritative observation? |
+| Compare physical schemas and resolve names | The family that understands the representation | Did the second adapter inherit this behavior? Which parts depended on one dialect? |
 | Store, reopen and retire content | Storage plus the owner of committed references | Who can prove a particular version is no longer needed? |
 
 A universal `Saveable`, an artifact envelope, a global type registry and a general pipeline scheduler each start outside the design. Retain a mechanism only when a smaller composition fails. Place it with the narrowest owner that can solve the problem for all demonstrated consumers.
 
-The closing review should return a dependency diagram, a short list of surviving public operations and their owners, failed alternatives, runnable counterexamples, the author-effort comparison with P0 and any proposed amendments to the delivery plan. Separate what worked, what failed and what still needs evidence. The decisive result is whether the next contributor can build something we never designed for without asking us to change KoR.
+## What to bring to the closing review
+
+For each comparison in [the opening table](#what-would-convince-us), record the command, provider versions, measured result and the deliberate break that the tests detected. A first adapter proves an end-to-end path. A second tests reuse. A different family tests the boundary above both. Report each separately, including failed or unrun comparisons.
+
+For each new contributor, list what the author had to read, which decisions they supplied, which defaults they inherited or replaced, and every upstream edit or copied rule. Compare with P0 on the same behavior. A tiny adapter that makes its author learn internal registration, patch a macro and write a second schema still fails the first law.
+
+Bring the dependency diagram, runnable counterexamples and the public operations that survived P8. Name the owner of each. Recommend a change to the architecture only where the evidence calls for one.

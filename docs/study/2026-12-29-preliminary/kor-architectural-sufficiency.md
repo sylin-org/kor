@@ -1,6 +1,6 @@
 # Architectural sufficiency · Review of KoR's first 18 decisions
 
-The [fifth founding law](../../../VISION.md#six-founding-laws) is adopted. This review recommends changes to the mechanisms in the [Revision 5 decision ledger](kor-revision-5-record.md#6-revision-5-decision-ledger). For the outcome, see the [Revision 6 ledger](kor-revision-6-record.md#6-revision-6-decision-ledger) and [findings](kor-revision-6-findings.md). Revision 6 retains nominal generated keys and settles the detached save contract.
+The [fifth founding law](../../../VISION.md#seven-founding-laws) is adopted. This review recommends changes to the mechanisms in the [Revision 5 decision ledger](kor-revision-5-record.md#6-revision-5-decision-ledger). For the outcome, see the [Revision 6 ledger](kor-revision-6-record.md#6-revision-6-decision-ledger) and [findings](kor-revision-6-findings.md). Revision 6 retains nominal generated keys and settles the detached save contract.
 
 ## Start with the smallest useful application
 

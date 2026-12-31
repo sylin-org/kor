@@ -1,6 +1,6 @@
 # Save a Todo and build a support desk
 
-This is the detailed walkthrough behind [KoR's application story](../../README.md). Start with Active Record, then follow a ticket through competing assignments, a live supervisor queue and a protected AI draft. The [Revision 8 design](../architecture/decisions.md#6-revision-8-decision-ledger) is a specification. These snippets assume the relevant capabilities have been configured.
+This is the detailed walkthrough behind [KoR's application story](../../README.md). Start with Active Record, then follow a ticket through competing assignments, a live supervisor queue and a protected AI draft. The [Revision 8 design](../architecture/decisions.md#6-revision-8-decision-ledger) is a specification. This example assumes a configured Data module. The [foundation epic](../plans/foundation.md) starts with an application that needs no store.
 
 ## Save a Todo
 
@@ -189,6 +189,20 @@ Suppose supervisors lower the threshold in `Ticket::needs_attention` from `8` to
 
 ## Live queues and durable reactions
 
+### Follow only the tickets that matter
+
+```rust
+let urgent = Ticket::watch(|t| t.needs_attention());
+let unassigned = urgent.watch(|t| t.assignee.is_none());
+
+unassigned.when(page_on_call);
+urgent.when(show_card).otherwise(clear_card);
+```
+
+The first handler creates demand for the unassigned subset. Refining the watch leaves the parent available to the second handler. Run these lines in the support desk's scope. Both reactions end with that scope. The [watch contract](../architecture/capability-graph.md#from-a-declaration-to-a-live-answer) pairs the starting answer with its continuation, so a save racing the initial read cannot fall between them. A ticket already in the queue at startup needs no new page.
+
+Giving an urgent ticket an assignee while it remains in triage removes it from the unassigned subset alone. Resolving it removes it from the urgent queue. Each listener sees changes to its own authorized answer. A live handler ends with its owner. The team can also require a job to survive a process restart.
+
 ### React to net committed transitions
 
 ```rust
@@ -205,11 +219,11 @@ KoR compares the original committed row with the final proposal. Each consumer u
 
 - If ticket `#42` goes from priority `7` to `10` and back to `7` in one transaction, the queue sees no change and the worker gets no job.
 - When a ticket enters the queue, KoR records the job in the same transaction. A worker reads the eligible ticket at revision `R` and runs inference outside database locks. Before saving the draft, KoR rechecks authority, eligibility, invariants and revision `R`.
-- A watch such as `Ticket::query(|t| t.needs_attention()).watch().await?` follows membership after commit. Each subscriber sees changes to its own authorized projection. KoR checks access before each refresh and again before delivery. If access is revoked while a read is pending, KoR discards the result and ends the watch without reporting that tickets left the queue.
+- With no listeners, the required job still commits. For a live watch, KoR checks access before each refresh and again before delivery. If access is revoked while a read is pending, KoR discards the result and ends the watch without reporting that tickets left the queue.
 
 ### Share a view across HTTP, MCP and a live stream
 
-Supervisors need the ticket ID, subject and priority. Publishing those three fields is an explicit decision. Bind this domain module once with `app.with(support)`.
+Supervisors need the ticket ID, subject and priority. Publishing those three fields is an explicit decision. Install the definition with `app.with(support)`. The [host](../architecture/capability-graph.md#app-establishes-the-root-scope) supplies the starting scope. The same definition can participate in another app with different bindings.
 
 ```rust
 #[view(Ticket)]
@@ -219,8 +233,8 @@ pub struct AttentionItem {
     pub priority: u8,
 }
 
-pub fn support(app: &mut DomainModule) {
-    app.entities::<(Agent, Ticket)>()
+pub fn support(module: &mut DomainModule) {
+    module.entities::<(Agent, Ticket)>()
         .read(Ticket::rule(|t| t.needs_attention()))
         .allow_role(Role::Supervisor)
         .select::<AttentionItem>()
@@ -279,7 +293,7 @@ The tools use the same LinqR plans and domain bindings that the application uses
 
 ```text
 $ kor explain Ticket::needs_attention
-Source       tickets (managed linqr-sqlite)
+Source       tickets (KoR Data / Relational / SQLite, managed)
 Scopes       Tenancy, SoftDelete (active records only)
 Predicate    stage == Stage::Triage && priority >= 8
 View         AttentionItem (id, subject, priority)

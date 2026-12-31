@@ -1,0 +1,15 @@
+[package]
+name = "accounting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+watch = ["kor/watch"]
+
+[dependencies]
+kor.workspace = true
+
+[lints]
+workspace = true

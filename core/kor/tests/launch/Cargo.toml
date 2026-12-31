@@ -1,0 +1,27 @@
+[workspace]
+members = ["console"]
+resolver = "3"
+
+[workspace.dependencies]
+kor = { path = "../..", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[package]
+name = "dispatch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[features]
+custom = ["dep:studio-kor-console"]
+
+[dependencies]
+kor = { workspace = true, features = ["launcher"] }
+futures-channel = "0.3"
+studio-kor-console = { path = "console", optional = true }
+
+[lints]
+workspace = true

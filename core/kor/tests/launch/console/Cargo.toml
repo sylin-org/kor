@@ -1,0 +1,12 @@
+[package]
+name = "studio-kor-console"
+version = "1.2.3"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+kor = { workspace = true, features = ["report"] }
+
+[lints]
+workspace = true

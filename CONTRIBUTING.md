@@ -1,12 +1,16 @@
 # Contributing to KoR
 
-KoR is in [Prelude](VISION.md#prelude). A useful contribution today can be a few lines of Rust showing where an application author has to repeat a decision, or an example of something an outside crate can't do through the public API.
+**The deliverable is the meta-framework.** Show what an independent author can do with your change after the example is gone. During [Prelude](VISION.md#prelude) a useful contribution can be a few lines of Rust showing where an author has to repeat a decision or where a public API keeps a contributor from reusing a capability.
 
 ## Propose a change
 
 Start with the call you'd like to write and the result you expect. Show where the [current design](docs/architecture/decisions.md) falls short. For instance, if an image can only be resized after it's been saved, show the caller who already has the bytes. Could the existing operation accept them?
 
 For a new convention, show what happens by default and how the author makes a different choice. For a new mechanism, explain what fails when you remove it. Link a small example, compiler result or test when you have one. Be explicit about what remains untested.
+
+Start with the [foundation epic](docs/plans/foundation.md). For a new source, identify the first consumer and the owner that keeps the work alive. Check [law seven](VISION.md#demand-driven-activation-in-practice) with no listener, two compatible listeners and the last one leaving. Include a change that races the initial read. The [LinqR probe notes](docs/study/linqr-watch.md) explain how an apparently working watch can miss it.
+
+If you're adding an adapter, start with the [family's existing behavior](docs/architecture/capability-families.md). What does this provider do differently? Show the inherited tests on the real provider and one case that exercises its particular behavior. If two adapters repeat a decision, try moving it to the family and run both again.
 
 The [documentation index](docs/README.md) explains where to start. Put application stories in `docs/guides/`, proposed designs in `docs/study/` and planned experiments or milestones in `docs/plans/`. Keep related reviews and evidence together in a dated study folder. Update `docs/architecture/` when a decision is adopted. Preserve earlier findings and link to the decision that supersedes them.
 
@@ -24,26 +28,69 @@ Use relative links inside KoR. For evidence in another repository, link to the r
 
 ## Build artifacts and scratch files
 
-There is no Rust workspace yet. Once `Cargo.toml` lands in [Milestone 0](docs/plans/delivery.md#m0-acceptance-cases), run Cargo from the root and share the root `target/` directory across crates and examples.
+The [workspace](Cargo.toml) contains the unpublished [`kor` library](core/kor/Cargo.toml) and its optional [discovery macro](core/kor-macros/Cargo.toml). Keep `Cargo.lock` under version control. The [workspace plan](docs/plans/delivery.md#2-cargo-workspace-topology) explains when to introduce another crate.
 
 Put one-off compiler probes, logs, benchmarks, and temporary SQLite files in a fresh subdirectory of `target/` or `.tmp/`, and clean up that run's directory on both success and failure. Run Python helper scripts with `python -B` so bytecode caches never pollute the tree.
 
-## Checks for future Rust changes
+## Rust checks
 
-Keep examples, compiler diagnostics and conformance tests in the same change as the behavior they describe. The [engineering rules](AGENTS.md) apply to every crate. The planned workspace checks use the following commands from the repository root.
+Use Rust 1.89 or later. For the portable build, install the WebAssembly target with `rustup target add wasm32-unknown-unknown`. Run these commands at the repository root. The [Rust workflow](.github/workflows/rust.yml) tests the minimum compiler on native Rust and builds for WebAssembly on stable. The portable tree outside host-side procedural macros contains only `kor` and `linqr` with default features off.
 
 ```sh
-cargo tree -p kor -e normal --no-default-features
-cargo check --locked --workspace --no-default-features
-cargo test --locked --workspace
-cargo test --locked --doc --workspace
+cargo tree --locked -p kor --no-default-features --target all --edges normal,build
+cargo build --locked -p kor --no-default-features
+cargo build --locked -p kor --no-default-features --target wasm32-unknown-unknown
+cargo build --locked -p kor --features watch --target wasm32-unknown-unknown
+cargo +1.89.0 test --locked -p kor --features report
+cargo +1.89.0 test --locked -p kor --features watch
+cargo fmt --all -- --check
+cargo test --locked --workspace --no-default-features
+cargo test --locked --workspace --all-features
 RUSTFLAGS=-Dwarnings cargo build --locked --workspace --all-targets
-cargo clippy --locked --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --no-deps
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --all-features --no-deps
 cargo audit
 ```
 
-For domain, pillar and adapter changes, exercise the cases that apply.
+The [independent host](core/kor/tests/regions/Cargo.toml) checks what separate contributors can build through the public API. It has its own workspace and lockfile. Run its checks separately.
+
+```sh
+manifest=core/kor/tests/regions/Cargo.toml
+cargo fmt --manifest-path "$manifest" --all -- --check
+cargo +1.89.0 test --locked --manifest-path "$manifest" --workspace
+cargo +1.89.0 test --locked --manifest-path "$manifest" --workspace --all-features
+cargo test --locked --manifest-path "$manifest" --workspace
+cargo test --locked --manifest-path "$manifest" --workspace --all-features
+cargo clippy --locked --manifest-path "$manifest" --workspace --all-targets --all-features -- -D warnings
+cargo build --locked --manifest-path "$manifest" --workspace --target wasm32-unknown-unknown
+cargo build --locked --manifest-path "$manifest" --workspace --all-features --target wasm32-unknown-unknown
+```
+
+For [application startup](docs/plans/foundation.md#f71-verification), run the [manifest changes](scripts/check_bootstrap.py) after the all-features build has populated Cargo's cache. The script creates its own disposable workspace under `target/` and runs Cargo offline. The [launcher workspace](core/kor/tests/launch/Cargo.toml) exercises real binaries, including a service waiting on stdin. Test it with and without the independently authored console contributor.
+
+```sh
+cargo +1.89.0 test --locked --workspace --all-features
+cargo build --locked -p kor --features discovery --target wasm32-unknown-unknown
+rustup run 1.89.0 python -B scripts/check_bootstrap.py
+python -B scripts/check_bootstrap.py
+manifest=core/kor/tests/launch/Cargo.toml
+cargo fmt --manifest-path "$manifest" --all -- --check
+cargo +1.89.0 test --locked --manifest-path "$manifest" --workspace
+cargo +1.89.0 test --locked --manifest-path "$manifest" --workspace --all-features
+cargo test --locked --manifest-path "$manifest" --workspace
+cargo test --locked --manifest-path "$manifest" --workspace --all-features
+cargo clippy --locked --manifest-path "$manifest" --workspace --all-targets --all-features -- -D warnings
+```
+
+For [F11](docs/plans/foundation.md#f11-verification), [run the same program](scripts/subtraction/retained.rs) against a disposable copy of the library with the examples omitted. [The check](scripts/check_subtraction.py) tests the renderer as an independent Cargo package and removes optional sources only inside that copy. It verifies the target dependency tree at each step. Run after the all-features build.
+
+```sh
+rustfmt --edition 2024 --check scripts/subtraction/retained.rs
+rustup run 1.89.0 python -B scripts/check_subtraction.py
+python -B scripts/check_subtraction.py
+```
+
+`cargo audit` requires `cargo-audit`. Test [setting resolution](core/kor/tests/settings.rs) without a reader and the [real file cases](core/kor/tests/settings_file.rs) with `toml` enabled. Keep examples, compiler diagnostics and conformance tests in the same change as the behavior they describe. The [engineering rules](AGENTS.md) apply to every crate. As domain, pillar and adapter capabilities arrive, exercise the cases that apply.
 
 - Pure domain builds (`kor` with `--no-default-features`) must check cleanly for `wasm32-unknown-unknown` without pulling in async runtimes, web servers, or database drivers.
 - Every pillar and storage adapter must pass `kor-conformance` mutant certification. Include cases that detect dropped scope dimensions, skipped parent serialization, escaped provisional stamps and reused revisions after hard deletion and recreation.

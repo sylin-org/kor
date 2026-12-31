@@ -18,7 +18,7 @@ Those three questions test reuse, understanding and authority together. The firs
 
 An association keeps track of subscriptions. A volunteer needs to enter one, correct a renewal date and see which subscriptions are due. The first author needs a short route from an empty project to a working local application, including choosing a store, starting it, finding its data and reopening it tomorrow.
 
-We have a design for the [first save](support.md#save-a-todo). The first-run experience still needs design. An example that starts with a configured application owes the reader an account of how it got there.
+The [first foundation exercise](../plans/f0-root-scope.md) installs one definition directly in one app and inside a larger composition in another. Each `App` establishes its own root scope. The [first save](support.md#save-a-todo) assumes a configured store. The exact first-run experience for choosing and opening that store is still open.
 
 ### The first business decision
 

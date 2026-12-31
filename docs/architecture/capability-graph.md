@@ -1,0 +1,332 @@
+# KoR's capability graph
+
+[Seventh law](../../VISION.md#demand-driven-activation-in-practice) · [Foundation epic](../plans/foundation.md) · [Decision ledger](decisions.md#6-revision-8-decision-ledger)
+
+A bot can watch for a peer becoming reachable. A command-line tool can ask which peers are reachable now and exit. An embedded library can offer both operations to another application. All three can use the same definition of reachable. Only the bot needs an ongoing observation.
+
+KoR adopts **demand-driven activation** as its seventh law. The graph below describes the responsibilities that follow from it. [Composition and lookup](../../core/kor/README.md), [typed settings](../../core/kor/README.md#resolve-a-setting), [binding a consumer](../../core/kor/README.md#bind-a-consumer), [application validation](../../core/kor/README.md#check-the-application-before-startup), [synchronous ownership](../../core/kor/README.md#own-work-for-a-call-or-at-startup) and [shared acquisition](../../core/kor/README.md#share-a-resource) are available in Prelude. [Execution scope and managed cleanup](#what-travels-with-the-work) are available in F7. F8 provides [live observation](../../core/kor/README.md#watch-a-changing-answer) with the optional `watch` feature. F9 adds [loss, time and recovery](#loss-time-and-recovery). F10 lets the host [explain a running app](#explain-a-running-app). F11 separates [what a module needs](#what-a-module-author-needs) from the choices its host makes.
+
+## From a Cargo choice to a running app
+
+**[F7.1](../plans/foundation.md#f71-verification).** Adding a contributor can change the application's manifest and leave `main.rs` alone. A command can opt into conventional composition with `kor::main!();`. A host that owns its runtime can choose `kor::app!()` or supply ordinary modules explicitly. All three paths lead to the same resolver, installation scopes and cleanup. See the [launch and embedding guide](../../core/kor/README.md#start-an-application) and the [original design study](../study/2026-12-31-bootstrap/README.md).
+
+| Question | Who answers it? |
+| --- | --- |
+| What can this binary use? | Cargo determines the available dependencies for this target and feature set. |
+| Which contributors did the author choose? | The opted-in launcher reads active direct dependency keys such as `kor-web` and `vendor-kor-payments`. The host can narrow or replace its choices. |
+| What can a contributor supply? | Its typed entry point declares offers and public prerequisites. The contributor chooses which helpers stay local. A family can supply inherited behavior. |
+| What actually loaded here? | Successful composition yields one inventory row per participating module installation in this root. A rejected candidate has a diagnostic instead. |
+| Which implementation answers this call? | Typed inputs, visibility and explicit choices determine the answer. A provider can be installed without being selected. |
+| What is running and can it serve? | Demand, current owners and separate readiness observations supply the evidence. Publication and caller permission are independent decisions. |
+
+This gives a direct dependency and a transitive dependency different meanings. The author can request SQLite alone. Its contributor can deliberately compose the Data and Relational capabilities it needs. A library used privately by SQLite gains no application-wide role merely by being linked. An integration can recognize complementary offers within the same host. Explicit developer choices still prevail.
+
+## What a module author needs
+
+A contributor can offer a value with `Module::new().with(value)`. For a calculation, `.with(provide(calculate))` lets the Rust parameters name the inputs. Export `pub fn module() -> kor::Module` to participate in the Cargo convention. An explicit host can call any ordinary factory. No startup method, descriptor or runtime selection is required.
+
+| When the contributor needs to... | What they add | What the host decides |
+| --- | --- | --- |
+| Keep a helper private | `.local(helper)` | Where to install the module and which public offer to choose. |
+| Offer a setting | A typed `Setting` with its convention | Supply deployment values, pin a choice or accept the convention. |
+| Open something fallible | `acquire(open)` | Request it for a call or at startup. |
+| Share a live resource | `Shared` for leases or `managed` for host cleanup | Supply the executor, drive the work and finish shutdown. |
+| Keep a question open | `watch` and a reaction in a running scope | Choose the lifetime, time source and response to an outage. |
+| Add a startup message | A `BootSection` with the `report` feature | Read the report, render it or leave it alone. |
+
+The [host operation](../../core/kor/src/compose/lifecycle.rs) owns the order of startup, the application body and shutdown. Without it an embedder returning early with `?` could skip asynchronous cleanup. [`app.launch(body).await`](../../core/kor/README.md#use-your-own-runtime) leaves polling to the caller. [`kor::main!`](../../core/kor/src/launcher.rs) also chooses conventional modules, prints the optional report and drives the future. If reporting fails before startup, the launcher shuts down installed owners. A caller choosing separate `start` and `shutdown` retains control over retries and deadlines.
+
+### What each feature costs
+
+The [subtraction check](../../scripts/check_subtraction.py) inspects a single consumer at a time. Asking for every workspace member together can hide a dependency introduced by a renderer. The [manifest](../../core/kor/Cargo.toml) and [lockfile](../../Cargo.lock) pin the graph used for these checks.
+
+| Choice | Responsibility and dependencies |
+| --- | --- |
+| Explicit composition | Rust owns function types, borrowing, futures and destruction. KoR resolves offers in their installation scopes, keeps choices and owns work. The sole direct dependency is `linqr` with defaults off for inspectable questions. Its derives run on the build host. |
+| `report` | Static sections and a replaceable renderer over existing inventory. No new dependency. |
+| `discovery` | [`kor-macros`](../../core/kor-macros/Cargo.toml) reads Cargo manifests with `toml_edit` and generates typed calls with `syn`, `quote` and `proc-macro2`. That work stays on the build host. |
+| `toml` | Adds `toml_edit` with parsing enabled to read a deployment document in the application. Its syntax and table support come from `toml_parser`, `toml_datetime`, `winnow` and `indexmap` with `hashbrown` and `equivalent`. In-memory settings work with this source file removed. |
+| `watch` | LinqR's `router` and `policy` features supply event matching and shared rule methods. `linqr-stream` compares keyed answers. Its stream support uses `futures-core`, `futures-util`, `futures-task` and `pin-project-lite`. KoR owns admission, sharing and release. |
+| `launcher` | Combines discovery and reporting with `futures-executor` for the native entry point. Its futures support also uses `slab`. A host supplying its own executor can omit the whole feature. |
+
+An adapter still owns its native operation. Future pillars own persistence, message delivery, transport and media semantics. The [F11 checks](../plans/foundation.md#f11-verification) need none of those packages, Koi or S².
+
+## What a module brings
+
+A module is an independently composable unit of functionality. The author supplies what it contributes. KoR needs to identify that contribution in its composition and should derive the identity wherever it can. Two installations of one definition may have different names, settings and owners.
+
+A module can supply a value or convention, consume an operation, announce occurrences or compose other modules. A calendar needs no startup hook. The application can contribute domain work through the same contracts as a library.
+
+For F7.1, keep three things separate.
+
+- **Description.** A plain optional `ModuleDescriptor` carries data such as name and description. Empty fields stay empty. A reader can use the contributor's Cargo metadata for display without calling the factory. Preserve package identity, dependency alias, installation path and display label separately.
+- **Roles.** A contributor can offer ordinary functions or implement several interfaces on one type. Each role belongs to the crate that understands it. The [role block](../../core/kor/src/roles.rs) publishes only the implementations it encloses. Unrelated traits such as `Display` stay private.
+- **Ownership.** Each installation owns its state. Health and Payments can see the same connection through different typed views. Releasing one view must never shut down the others. A second installation gets a fresh owner. The [existing lifecycle](#what-travels-with-the-work) gives an owner one cleanup responsibility.
+
+## App establishes the root scope
+
+`App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.
+
+The composition starts with `App::builder()`. The builder carries this same root through `build()?` into a validated `App`. The original `Plan` name remains an alias. See [how the public API evolved](../study/2026-12-31-bootstrap/README.md#review-of-f0-through-f7).
+
+Consider an accounting tool that also ships as part of an ERP. Both hosts can use the same definition.
+
+```rust
+let accounting = || Module::new().with(Invoicing).with(Taxation);
+let erp = || Module::new().with(accounting()).with(Inventory);
+
+let standalone = App::builder().with(accounting());
+let suite = App::builder().with(erp());
+```
+
+The closures illustrate ordinary Rust factories. Each call supplies fresh values, so reuse requires neither cloning a module nor transferring a live host. The same `.with(...)` composes children in either role. Constructing an `App` establishes a root. Passing an existing app as a value keeps its contents under that separate root.
+
+| Question | Answer in the example |
+| --- | --- |
+| What can I prepare without a host? | The accounting and ERP definitions, including their nested contributions. They carry no application scope. |
+| Where does Invoicing participate? | Once under Accounting in `standalone` and once under ERP and Accounting in `suite`. Each installation has its own owner and path. |
+| Which scope does Invoicing inherit? | The enclosing scope. In this example every installation in `suite` shares its root, regardless of nesting depth. |
+| Who owns a listener declared by Invoicing? | The installation in the app that registered it. Dropping `standalone` leaves the listener in `suite` alone. |
+
+The module path tells you who contributed a value. The scope tells you which surroundings apply when you use it. Wrapping Accounting in ERP changes the path while preserving the enclosing scope. A deliberate narrower scope, such as a temporary destination for a save, changes the applicable defaults within that boundary. It preserves the root and cannot grant access.
+
+Creating or inspecting an app never selects it as the current application. Execution enters the chosen host's scope for the duration of the call. A nested call into another host returns to its caller's scope, including on error. A root identifies where work belongs. It provides no caller identity or permission on its own.
+
+The [F0 development graph](../plans/f0-root-scope.md) tests these relationships before startup. `app.build()` validates the fixed plan and takes ownership of the host. A consumer or an explicit startup obligation creates demand under [law seven](../../VISION.md#demand-driven-activation-in-practice). An embedding program can supply the executor when work needs one.
+
+## Three views of one application
+
+```mermaid
+flowchart TD
+    subgraph Definition
+        M["Direct local Cargo keys on an opted-in host"] --> A["Typed module entries and static descriptors"]
+        X["Explicit composition and application-owned work"] --> A
+        A --> B["Offers, roles, prerequisites and local helpers"]
+        A -.-> T["Describe available modules without constructing owners"]
+    end
+    subgraph Composition
+        R["App establishes one root"] --> P["Install modules in the inherited scope"]
+        B --> P
+        P --> E["Resolve choices and validate fixed requirements"]
+        C["Explicit choices and settings"] --> D["Effective configuration with origins"]
+        D --> E
+        E --> F["Selected bindings and reasons"]
+        E --> S["Participating modules and provenance per installation"]
+        S -.-> V["Optional banner or other public reader"]
+    end
+    subgraph Runtime
+        N1["Native entry point"] --> N2["App::launch"]
+        N3["Embedding host"] --> N2
+        N2 --> G["Call, reaction or startup obligation"]
+        G --> H["Demand in an execution scope"]
+        R --> H
+        F --> I["Acquire required resources when permitted"]
+        H --> I
+        I --> J["Observe readiness and execute"]
+        I --> R1["Contributor chooses whether to retry a failed open"]
+        R1 -->|Signal and continuing demand| I
+        H --> O["Scope owns work until its lifetime ends"]
+        O --> W["First demand establishes a silent baseline"]
+        O --> U["Contributor hands off a guard"]
+        U --> L
+        J -.-> W
+        W --> D1["Buffer changes while the expression completes"]
+        D1 --> N["Compare membership for each key"]
+        N --> K
+        F --> A1["Which inputs lost every selected route?"]
+        W --> A1
+        A1 --> N
+        N --> T1["Has this key matched continuously?"]
+        T2["Explicit clock in the declaring scope"] --> T1
+        T1 --> K
+        J --> K["Deliver to current owners"]
+        K --> L["Release work after its last owner leaves"]
+        O --> D2["Close admissions and drain work before cleanup"]
+        N2 -->|Body returns or startup fails| D2
+        D2 -->|Done| L
+        D2 -->|Deadline| D3["Report outstanding work and allow resumption"]
+    end
+    S -.-> Q["Explain current choices and resource use"]
+    F -.-> Q
+    J -.-> Q
+    O -.-> Q
+    L -.-> Q
+    Q --> Q1["Who loses their last selected route?"]
+    Q --> Q2["Which rows would a new rule add or remove?"]
+```
+
+Read the graph in both directions. Starting with a declaration, ask which operations could use it. Starting with an open resource, ask which consumers still need it and why this implementation was chosen. F7.1 adds the conventional inputs and inventory. The [retained program](../../scripts/subtraction/retained.rs) also works with the launcher and banner removed.
+
+### Count modules once
+
+`app.modules()` is a detached LinqR snapshot of the modules installed in this host. One package installed twice has two paths. One installation offering five interfaces has one row. Include a participating module even when it has no descriptor, no public roles or no active work. The root app supplies the heading. An application-owned module installed under that root gets its own row. A plain value, a role view and an unused candidate each add zero rows.
+
+The [structural snapshot](../../core/kor/tests/inspection.rs) is available as `structure()`, including groups and values. Borrowed `installations()` still exposes declaration sites. F7's `capabilities()` can call an owner's `status()`. The [inventory](../../core/kor/src/inventory.rs) derives its rows from placements and static descriptions, skipping that call. The [inventory experiment](../study/2026-12-31-bootstrap/evidence.md#a-detached-module-inventory) illustrates how the counts differ.
+
+The [bootstrap report](../../core/kor/README.md#see-what-loaded) is an optional reader of this public snapshot. A CLI, IDE, MCP tool or independent renderer can ask the same question. Pillars may supply their own sections. Rendering the list creates no demand for the listed services. Muting a renderer changes no installations. Removing a separately installed renderer removes its own row and leaves the other modules alone.
+
+| Concern | Decision | Evidence to keep |
+| --- | --- | --- |
+| Composition | Which modules participate here? What do they offer or require? | Definition, installation, relationship and origin. A Cargo feature establishes compiled availability. |
+| Configuration | Which explicit choice or convention applies? | Source, effective value when safe to display, and reason. Keep missing, disabled and malformed inputs distinct. |
+| Lifecycle | Who needs this resource? What may run now? | Actual owner, dependencies, readiness, failure and outstanding work. |
+| Execution | Whose operation is this and which facts travel with it? | Owning app, inherited scope, caller authority, deadline and cancellation boundary. |
+| Introspection | What can a human or agent establish? | The decisions execution used, known consumers and any gaps in the evidence. Inspecting a plan must leave dormant sources closed. |
+
+## How an installation participates
+
+Ask the contributor what a function needs. Ask the host which modules should meet those needs. [F3](../plans/foundation.md#f3--compose-independent-modules) takes dependencies from ordinary Rust parameters. [F4](../plans/foundation.md#f4--publish-an-inspectable-plan) lets the host inspect its choices. [F6.1](../plans/foundation.md#f61--reconcile-wave-1a-composition-seams) lets the same definition live in several places and answer differently in each.
+
+A module can [keep inputs local](../../core/kor/README.md#keep-inputs-local) with `.local(x)` or `.locals([a, b])`. An exported report can use its own private ledger even when another region requests the report. Each provider resolves its inputs where it was installed. `.with_all([a, b])` shares both children wherever the parent is visible. The host can inspect the whole tree. Locality controls discovery and gives no security guarantee.
+
+The plan visits parents before children. Each subtree occupies a contiguous range of installation IDs. An offer inherits the innermost local boundary, so checking visibility takes one range check against the consumer's location. The type index and these boundaries supply the candidates for both binding and inspection. The plan keeps fixed decisions and derives candidate lists when asked.
+
+For a single `&T`, ambiguity needs an explicit choice. A name such as `"accounting/payables"` starts at the declaring module. Each segment must be nonempty and cannot contain `/`. A named group suffices if exactly one visible offer matches inside it. A host can replace a nested default. Two choices at the same scope must agree on the installation. `Vec<&T>` still gets every visible offer. A [setting](../../core/kor/README.md#resolve-a-setting) also enters through an ordinary typed parameter. A host pin takes precedence over nested defaults. Inspection can show the source without exposing the value.
+
+`defer::<T>()` leaves the choice to each caller. At least one visible named offer must have a route through all its prerequisites at build time. Other offers can stay dormant. Each call must name its choice, even if only one works. Its binding owns that answer. Two calls can use different ledgers without rewriting the plan.
+
+To [ask about a change](../../core/kor/README.md#ask-about-a-change), start with `app.of::<Ledger>().consumers()` or `app.if_removed("storage")?`. A declared input can have several candidates, a fixed answer, an absent optional answer or a choice still to make. `app.edges()` exposes the same facts as LinqR rows, one per declared input or explicit requirement. A removal preview traces the affected fixed consumers and checks surviving commitments with that branch excluded. It runs no providers and leaves the running host alone. Future calls and live availability require their own evidence.
+
+An integration can become available once both its inputs are present. Its availability still leaves the application free to decide whether to use it. Demand travels upstream through the chosen dependencies. Release travels back through the work they own. A pair of dormant watches cannot keep each other alive.
+
+## Who holds the work
+
+[F5](../plans/foundation.md#f5--establish-demand-and-ownership) gives a provider two ways to offer a function that returns `Result<T, E>`. With `provide`, the consumer handles the result. With `acquire`, the consumer asks for `&T`. A failure reaches the owner of the attempt before the consumer runs.
+
+`app.run(f)` owns a finite call. `on_start::<T>()` commits the host to obtaining `T` when the application explicitly calls `app.start()`. Build validates both the selection and its prerequisites without invoking providers. Startup acquires its requested roots together. Only a successful attempt passes ownership to the host. This gives the application a retry point without exposing a partly started host.
+
+After startup, an operation can borrow a retained result and acquire another input for this call alone. Failure releases only the values this attempt acquired. Dependents drop before their prerequisites. A binding's dependency list stops at a value already held by the host. The plan's `startup` and `retained` facts show which installations the host requested and which provider results it owns. Neither implies readiness or authority.
+
+[F6](../plans/foundation.md#f6--share-a-resource-safely) lets an author install a `Shared<T, E>` like any other value. Selecting an installation selects the owner. The author decides which requests are compatible by giving them the same owner. Type equality alone says nothing about whether two callers may share credentials, data or a connection.
+
+The first caller to poll a lease request starts acquisition. The owner keeps the pending operation, so a different caller can finish it. Overlapping users share the result. The last release closes it. A pending asynchronous close has to finish before the next open. The host supplies the executor.
+
+## What travels with the work
+
+**The active scope owns work by default.** A function can declare a reaction and return. Its caller's execution scope keeps listening. A different contributor can supply the question. A capability question bound to one host cannot silently move to another.
+
+A request chooses a destination. A shared listener belongs to an office. Either may use the same application clock. Canceling a request should leave the listener in its office and the next request free to choose another destination.
+
+| Owner | Author's choice | Lifetime |
+| --- | --- | --- |
+| Host | `App::builder().context(clock)` | The root supplies defaults to its operations and installations. Another app has its own root. |
+| Installation | `Module::new().context(office).with(managed(listener))` | The listener sees its installation path and enclosing context during open, observation and cleanup, whoever drives the poll. |
+| Operation | `app.scope(work).with(destination)` | The choice follows that future. Nested work in the same host can narrow it again. Returning, unwinding and cancellation restore the previous scope. |
+| Call | `app.run(f)` or `binding.run()` | Each call has its own lifetime. An ordinary Rust helper invoked by `f` shares that lifetime. |
+
+The [scope implementation](../../core/kor/src/scope.rs) keeps facts in a shared immutable snapshot. A thread sees the snapshot only while running a callback, polling the future or dropping its work. `Scope::current()?.carry(work)` hands a snapshot to a separate task. Clocks and ID sources are ordinary typed contributors. The host can supply the same replay inputs through either a native executor or a test.
+
+F7 separates **facts that can travel** from **ownership with an end**. The host or operation retains its work. Captured scopes hold a weak reference to that owner. A contributor can use `Scope::keep(guard)?` to hand off an ordinary synchronous guard. KoR releases guards in reverse order under the facts of the scope that accepted each guard. A saved scope cannot add guards after its owner ends. F8 uses this same handoff for a subscription and its producer. An explicit handle still has the lifetime chosen by the caller.
+
+[Host ownership](../../core/kor/README.md#let-the-host-finish-cleanup) is a separate decision from sharing. A plain `Shared` can outlive an app. `managed(value)` hands the host observation and shutdown through the public [Lifecycle contract](../../core/kor/src/lifecycle.rs). `managed_by(f)` takes its dependencies from the function signature. The host checks them during composition and constructs the owner during explicit startup. A plain Rust parameter still receives the concrete type. This lets an independent crate keep its resource and error private.
+
+`app.capabilities()` and `app.of::<T>().providers()` can read a current snapshot. Phase and lease count describe ownership. Readiness needs evidence from the contributor. A listener with a live lease can stop accepting traffic. `app.if_removed(...)` remains a static question and skips the observation entirely.
+
+When the application awaits `app.shutdown()` it stops new admissions and wakes scoped tasks. As they retire, the host can release retained results in reverse activation order. Each dependent gets to finish and drop its leases before its prerequisites close. The [F7 checks](../plans/foundation.md#f7-verification) exercise these boundaries across independent crates.
+
+## From a declaration to a live answer
+
+```rust
+let open = tickets.watch(|t| t.stage != Stage::Resolved);
+let urgent = open.watch(|t| t.priority >= 8);
+let unassigned = urgent.watch(|t| t.assignee.is_none());
+
+unassigned.when(escalate).otherwise(stand_down);
+urgent.when(show_card).otherwise(clear_card);
+```
+
+1. **Declare.** The three watches describe questions. Refinement preserves the parent so another branch can still use it. KoR can validate a predicate and explain it with no connection, query execution, poller or listener.
+2. **React.** `when` creates demand in the active scope. An optional `otherwise` completes the same reaction. Before a host exists, a module or root can collect a group with `.react(monitor)` and defer activation to `app.start()?`.
+3. **Acquire.** Resolve the actual binding and scope. Start only what the active consumers need. A refined predicate can run directly against the source. Maintaining three intermediate lists would waste work. Two simultaneous first listeners on a shareable source should join one acquisition. Canceling one waiter must leave the other intact.
+4. **Establish a baseline.** For a live answer, subscribe to buffered changes before the first read, or use a source that supplies a consistent snapshot and continuation. Reconcile changes that arrive during the read. Existing matches form the baseline. An `Entered` handler sees subsequent entries. A late listener gets its own starting boundary. Report gaps or resynchronize explicitly when continuity is lost.
+5. **Deliver.** Route potential matches, then compare the answers each listener may actually see. Share acquisition only across compatible source, scope, authority and consistency requirements. Keep per-listener projections, cursors and cancellation independent. Recheck authority before refresh and delivery. Stop a revoked subscription without inventing exits.
+6. **Release.** Removing a listener stops new admissions to it. Its owner accounts for callbacks already in flight. When the last consumer of a branch leaves, release its exclusive work. Other branches and independently owned resources continue. A shutdown deadline can expire with work outstanding.
+
+The [source](../../core/kor/src/watch/source.rs) is the unit of sharing. Its clones use the same acquisition. Construct different sources for incompatible read authority, binding or continuity. The [host](../../core/kor/src/watch/host.rs) uses this same mechanism for installed capability rows, keyed by the installation number in one application. A contributor can report status changes through its existing installation scope. Its reader runs there even when another module triggers the change. Callbacks see the subscriber's facts.
+
+### Who owns a reaction?
+
+The question can be shared across modules. Ownership follows the [site of the reaction](../../core/kor/README.md#who-owns-the-reaction). A module keeps the declaration with its own definition, outside the list of provided values. Its installation supplies the handler's path and context. A root declaration belongs to the application. Inside `app.run` or `app.scope`, a runtime declaration belongs to that operation. A copied `Scope` can carry facts across threads without extending the operation's lifetime.
+
+The [reaction](../../core/kor/src/watch/reaction.rs) solves a Rust ordering problem. `when` cannot know which method follows it. It establishes a silent baseline immediately and gives the registration to the scope. The source's [bounded queue](../../core/kor/src/watch/hub.rs) holds subsequent answers while the branch is being assembled. `otherwise` installs its handler before releasing the queue. A single-arm temporary releases its hold at the semicolon. The next publication can deliver immediately. If the source goes quiet after a racing change, the call or poll boundary drains the queue. Every nested call, installation callback and poll has its own boundary, even during group declaration. No destructor opens a source or runs a handler.
+
+An operation can observe capabilities without borrowing `App`. At build and after successful startup KoR [records the selected installations](../../core/kor/src/compose/questions.rs) and weak references to their status providers. The first listener samples real status under the provider's own installation facts. Preparing those references performs no health checks. The reader retains no resource lease.
+
+Registration failures reach `app.run` or `app.scope` at the call or poll boundary. A later refusal wakes the affected operation. A bound function preserves its return type and forwards the failure to its parent. Explicit groups and handles offer immediate registration results when the next decision depends on them.
+
+| Prior membership of one key | Current membership | Reaction |
+| --- | --- | --- |
+| Absent | Present | `when` sees the new match. |
+| Present | Absent | `otherwise` sees the last visible match. |
+| Present | Present | Both branches stay quiet. `.on(Modified, ...)` can separately follow edits. |
+| Absent | Absent | Both branches stay quiet. |
+
+A baseline is quiet. Withdrawal says the key left this answer. For example, a closed inbox can leave the outage list because the evidence is gone. A separate `available()` rule requires positive readiness. Losing access, a gap or cancellation interrupts observation without fabricating a withdrawal. For repeated occurrences, `when` runs on every match. There is no membership to withdraw.
+
+An author who needs an initial answer or a shorter lifetime can use `.on(change, handler)?` for keyed answers and `.subscribe(handler)?` for occurrences. These return an owned handle. Scope-owned reactions and explicit handles use the same source and delivery paths.
+
+### What counts as news?
+
+| Consumer's question | What reaches it |
+| --- | --- |
+| Did this event happen? | Each matching occurrence. Two equal readings can be two events. Preserve occurrence boundaries even when payloads compare equal. |
+| Who matches now? | Entries, exits and changes to the visible answer. A private edit or two edits that cancel in one commit can leave it unchanged. |
+| Can any eligible route still serve? | A change in the aggregate answer. Losing one of two ready routes leaves the answer true. Missing evidence may leave it unknown. |
+| Has this condition lasted ten seconds? | A qualifying episode, driven by observations and explicit time. The source or host must supply the clock input even when there are no writes. |
+
+A refresh signal means the answer might have changed. Several signals can lead to one read. An item that enters and exits between reads can go unseen. A promise to report every transition needs ordered changes from a defined starting point. An incomplete snapshot cannot establish that a missing item exited.
+
+An entity can supply its own committed changes. The writer calls `save()` once. Data reconciles original and final state, and only a commit can feed the watch. A module can also consume transient events with no entity or store. The publisher states what happened. Each listener chooses what matters.
+
+A configured durable reaction creates demand even when no worker is connected. Data still writes the outbox entry in the transaction. An explicit startup requirement likewise counts as demand. Neither depends on keeping a live observer attached. See [the support queue](../guides/support.md#live-queues-and-durable-reactions) and [transition reconciliation](decisions.md#commands-and-consequences).
+
+## Loss, time and recovery
+
+**Which consumers are affected?** Each resolved input in `app.edges()` has a set of selected provider IDs. The two [live questions](../../core/kor/src/watch/host.rs) join those IDs to one complete observation. `app.of::<Relay>().any_available()` finds the inputs with at least one ready provider. `all_unavailable()` requires a nonempty selection and explicit failure of every member. Unknown readiness can leave an input in neither answer. An absent optional input has no outage. A bound optional input retains its optional flag for the application to interpret.
+
+The key is the consumer's installation path and input position. A sibling can choose a different relay. A collection can require every member for one purpose and tolerate partial loss for another. Asking a question leaves all bindings intact. Individual changes still flow through `app.watch(...)`.
+
+**How long has that been true?** A [timed watch](../../core/kor/src/watch/time.rs) adds one eligibility condition to the projected answer. `WatchClock` arrives through F7 like any other typed fact. The host advances it explicitly. A source observation takes the latest supplied time when queued. A clock signal enters the same bounded queue and can mature a match without reading a source or advancing its revision. Losing the key resets its start. A grant ending or a gap ends the observation.
+
+LinqR's `KeyedView` compares the final eligible rows. Its separate `SustainedTracker` emits once per episode and closes a timestamp on each tick. Here a key can leave and reenter at the same supplied time, and the handler can withdraw a previously delivered value. KoR keeps each matching key's start and latest projection for this purpose. Ordinary watches allocate no episode map.
+
+**Should the owner try again?** [Shared acquisition](../../core/kor/src/shared.rs) asks the contributor only when opening fails. Returning a future from `retry_when` keeps the current waiters together for another attempt under the installation's facts. Returning `None` shares the error. A new caller can still make a new request. The last waiter releases the signal. A deadline on one caller leaves the others alone. A failed stream history still needs a new baseline.
+
+**Can the host finish?** Shutdown closes admissions, wakes scoped tasks and waits for admitted callbacks before releasing installation guards. It then finishes dependents before prerequisites. [A deadline](../../core/kor/README.md#give-shutdown-a-deadline) limits the caller's wait. On timeout, the remaining operations and cleanup steps stay visible as counts. The host can resume cleanup with admission still closed.
+
+## Explain a running app
+
+A contributor can install a relay that nobody has used yet. The app can even select it at startup and leave it idle until the first message. [`app.explain()`](../../core/kor/README.md#explain-what-is-running) lets an operator ask why it was chosen, whether anyone is using it and who depends on it. The same answer is available to an agent through LinqR.
+
+**Where did it come from?** [The capture](../../core/kor/src/compose/explain.rs) joins the module inventory to installation paths and validated inputs. From a named address, `why` leads to the enclosing module, the nearest Cargo key if present, and the effective choice. Each projected role points to the private owner in its own installation. Two copies of the same module can tell different stories. Use IDs within one capture and stable application names when comparing apps.
+
+**Why is it still open?** A bound function can sit unused. `active_inputs` counts the input positions in calls currently executing, including choices deferred until dispatch. A lease can outlive the call. [Shared](../../core/kor/src/shared.rs) already knows its phase, outstanding leases, waiters, retry state and latest change. A custom owner can report what it knows through [`Lifecycle::evidence`](../../core/kor/src/lifecycle.rs). The host records completion of cleanup. Nothing here identifies the person holding a lease.
+
+Inspection reads each distinct owner once and retains no handle to it. The evidence reader runs without an active scope. The caller resumes in its original scope. Independent owners can change between reads. The capture uses readiness from a live observation when compatible with the reported phase and lease count. Otherwise readiness stays unknown. It starts no observer, invokes no health check and retains no history of previous captures.
+
+**Who loses a route?** `facts.without(address)?` follows the selected inputs and role owners in that capture. Affected inputs include optional dependencies and collections that lose one member. A required input is blocked only if every selected route disappears. This loss propagates through the outputs that required it. Deferred choices stay visible separately. [`app.if_removed(address)?`](../../core/kor/README.md#ask-about-a-change) rechecks composition with the installation excluded. [Live availability](#loss-time-and-recovery) answers a different question about the health of the selected routes.
+
+**Would a change help?** [Compare the two LinqR rules](../../core/kor/README.md#compare-two-rules-on-one-capture) over the same rows. The [selection test](../../core/kor/tests/explain.rs) then applies the proposed choice in a second app, checks the actual binding and runs the caller. Opaque Rust bodies stay opaque. A rule comparison can predict membership, while executing the changed app establishes what its code does.
+
+## Where LinqR fits
+
+`app.capabilities()` is a detached LinqR source. A tool can ask which bindings the app requires, which it chose explicitly and which have no readiness evidence. `app.capabilities_with(...)` lets the owner supply observations for each installation. An unavailable source stays selected. [F8](../plans/foundation.md#f8-verification) keeps that question open with `app.watch(...)` for installed capabilities.
+
+The same rule can answer a third question. If we required verified peers tomorrow, which current candidates would we lose? S² [compares eligibility rules over captured facts](https://github.com/sylin-org/s2/blob/76f8e547c897e6dbba1a958b5b19e90e99453b1e/crates/s2-engine/src/workload_exec.rs#L37-L58) and [checks their implications](https://github.com/sylin-org/s2/blob/76f8e547c897e6dbba1a958b5b19e90e99453b1e/crates/s2-engine/tests/verify_rules.rs#L28-L58). KoR can use that approach when the snapshot contains the facts both rules need. The owner still chooses among eligible candidates.
+
+| Owner | Work it can already do or must supply |
+| --- | --- |
+| Rust | Represent typed operations and ownership, borrow values, consume a builder to publish a completed plan and release synchronous resources. |
+| LinqR | Compose inspectable rules, match events and before/after pairs, compare permitted projections and track keyed answers. Its stream adapter accepts inputs and explicit time. |
+| KoR | Bind a question to the application's selected source, own registrations and tasks, coordinate demand, and expose failures and decisions. |
+| Source and delivery boundary | Supply observations, ordering and completeness, enforce the chosen access and delivery contract, and account for loss or recovery. |
+
+Sharing a predicate doesn't imply sharing an authorized answer. A routing hit identifies a candidate listener. Ordinary Rust can handle an opaque callback, but inspection must say where the known relationships end.
+
+## Source evidence
+
+The [LinqR watch probes](../study/linqr-watch.md) reproduced the initial subscription race and checked ownership, baseline and change semantics on two versions. The [F8 tests](../plans/foundation.md#f8-verification) exercise the host's side of those contracts.
+
+- Koan.Core separates [activation](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Core/Semantics/SemanticActivationCompiler.cs#L90-L145), [lifecycle ordering](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Core/Semantics/SemanticModuleRuntime.cs#L126-L152) and [runtime dependencies](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Core/Nodes/AdapterGraph.cs#L600-L618). Its [route probe](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Core/Nodes/AdapterGraph.cs#L692-L716) can succeed when any route answers.
+- S² makes [capabilities queryable](https://github.com/sylin-org/s2/blob/76f8e547c897e6dbba1a958b5b19e90e99453b1e/crates/s2-spec/src/context/meta/capabilities.rs#L233-L273). It [routes changes and compares visible answers](https://github.com/sylin-org/s2/blob/76f8e547c897e6dbba1a958b5b19e90e99453b1e/crates/s2-engine/src/watch/inventory.rs#L536-L569), [classifies meaningful transitions](https://github.com/sylin-org/s2/blob/76f8e547c897e6dbba1a958b5b19e90e99453b1e/crates/s2-engine/src/transitions.rs#L408-L444) and uses LinqR for [sustained audio levels](https://github.com/sylin-org/s2/blob/76f8e547c897e6dbba1a958b5b19e90e99453b1e/crates/s2-media/src/graph/passes/duck.rs#L12-L45).
+- LinqR's [router](https://github.com/sylin-org/LinqR/blob/2f93f7b0bbbe509c491b3c59e177bca6d7afea76/core/linqr/src/router.rs#L325-L399) identifies matching subscriptions. The [authorized selection](https://github.com/sylin-org/LinqR/blob/2f93f7b0bbbe509c491b3c59e177bca6d7afea76/adapters/linqr-wire/src/exec.rs#L784-L837) determines what changed for a listener. [KeyedView](https://github.com/sylin-org/LinqR/blob/2f93f7b0bbbe509c491b3c59e177bca6d7afea76/adapters/linqr-stream/src/keyed.rs#L629-L642) expects the subscription to be in place before the initial read.
