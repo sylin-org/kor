@@ -61,6 +61,8 @@ The foundation closed its four waves. [PoC 0](plans/prototype.md#p7-observations
 
 ## Check the evidence
 
+[Independent review through M0.3c](study/m03c-specialist-review-prompt.md) walks the local checkpoints from the foundation through the branch recycle bin and asks what to keep, repair or reorder before M0.4.
+
 - [Rust checks](../CONTRIBUTING.md#rust-checks) and [functional milestones](plans/foundation.md#functional-milestones)
 - [Host results](plans/f0-root-scope.md#what-the-implementation-proved), [Wave 1A](plans/foundation.md#f61-verification), [Wave 1B](plans/foundation.md#f7-verification), [Wave 1C](plans/foundation.md#f11-verification) and [Wave 1D](plans/foundation.md#f123-verification)
 - [F0 through F11 checkpoint and contributor review](study/f11-contributor-review.md) and [F11.1 import changes](../core/kor/README.md#imports-in-f111)
