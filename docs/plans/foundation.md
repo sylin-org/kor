@@ -1,12 +1,12 @@
 # Prelude · Application foundation epic
 
-[Capability graph](../architecture/capability-graph.md) · [Seven founding laws](../../VISION.md#seven-founding-laws) · [Architecture review](../study/prelude-architecture-review.md) · [PoC 0](prototype.md) · [Delivery plan](delivery.md)
+[Capability graph](../architecture/capability-graph.md) · [Eight founding laws](../../VISION.md#eight-founding-laws) · [Architecture review](../study/prelude-architecture-review.md) · [PoC 0](prototype.md) · [Delivery plan](delivery.md)
 
 **The deliverable at every stage is the meta-framework.** Remove the example. What can an unrelated author now build? What fails if we remove one more framework part? Keep a part only when those answers explain why it belongs here.
 
 Start with the application the author wants to run. Add an independently published capability and ask what had to change in `main.rs`. One Cargo declaration should usually suffice. An embedded host should be able to choose a smaller set. Both hosts must be able to explain what loaded and keep a question about it open only while someone wants the answer.
 
-[F12.3 closes Wave 1D](#f123-verification). The [command host](../../core/kor/tests/extensions/tests/combined.rs) composes independently written extensions under two hosts. The next comparison is [direct Rust in P0](prototype.md#p0--establish-the-cost-of-doing-it-directly).
+[F12.3 closes Wave 1D](#f123-verification). The [command host](../../core/kor/tests/extensions/tests/combined.rs) composes independently written extensions under two hosts. [PoC 0](prototype.md) took those contracts into real stores and independent contributors. The [eighth-law review](#revisit-the-foundation-from-the-call-site) now brings questions back from those callers.
 
 ## Capability waves
 
@@ -45,10 +45,18 @@ flowchart TD
         D0["F12.0 · Try the existing public contracts"]
         D1["F12.1 · Close only demonstrated gaps"]
         D2["F12.2 · Compose across crates and hosts"]
-        D3["F12.3 · Remove contributors and review the seven laws"]
+        D3["F12.3 · Remove contributors and check what survives"]
         C4 --> D0 --> D1 --> D2 --> D3
     end
     D3 --> PoC0["PoC 0 · Independent families and third-party frameworks"]
+    PoC0 --> Calls["P7.1a · Read each operation back"]
+    PoC0 --> Outside["P7.1b · Compose unrelated futures"]
+    Calls --> Review["P7.1c · Compare with direct calls"]
+    Outside --> Review
+    Review --> Pref["P7.2 · Change one preference"]
+    Review --> Need["P7.3 · Supply the selected operation"]
+    Pref --> Subtract["P8 · Remove the examples"]
+    Need --> Subtract
 ```
 
 **Wave exit rule.** A wave closes only when every capability in that wave composes with every earlier capability across:
@@ -93,6 +101,29 @@ Start with the smallest public Rust expression that conveys the author's choice.
 Use the real filesystem, loopback sockets, real concurrent callers and LinqR. A barrier can pause an operation at a known point. A counter can record an acquisition. Neither substitutes for the operation. For every exit test, break the relevant behavior deliberately and show that the test catches it. Record the revision, commands, observations and open limits.
 
 Keep the pure definition usable without a running host, executor, database or protocol server. Run the [portable build checks](../../CONTRIBUTING.md#rust-checks) after each change. Use the [workspace plan](delivery.md#2-cargo-workspace-topology) to decide when a capability needs a separate crate.
+
+## Revisit the foundation from the call site
+
+The four waves closed under the seven laws in force at the time. The added rows in the F11 and F12.3 reviews record [a later reading of the source](../study/2026-12-31-intent/README.md#what-the-foundation-already-lets-us-say). The original test counts stand. Law eight changes how we judge the next edit. Keep a public operation that already expresses its author's decision. Start with a real consumer when a call is hard to predict.
+
+| Reuse first | Ask an independent author | Evidence to bring back |
+| --- | --- | --- |
+| F0–F4 and F6.1, definition and choice | Supply an address from a function. Then pass a function as a value. Install the same contributor under two branches with different defaults. | The two intentions stay expressible. If the wrong one compiles, the missing-input diagnostic should explain what was offered and where. An override affects only its branch. |
+| F5–F7 and F9, work and lifetime | Change a calculation to borrow its input across an await. Cancel one of two callers. | Compare an ordinary scoped async block with the existing bound call. Preserve the borrow, active scope while polling, last lease and shutdown. Distinguish a scope failure from a recoverable application refusal. |
+| F7.1, F11 and F11.1, starting small | Add one contributor to the conventional host and use the same roles under an embedder. | Show the Cargo and source diff. No application needs to learn `Plan`, instantiate a role to inspect it or drive another runtime. Keep optional features removable. |
+| F8–F10, reactions and explanation | Clear a report on departure. Then change the request to require confirmed recovery. | Demonstrate the difference with unknown readiness, an existing outage and lost authority. Explain what a bare `when` guarantees and when the caller needs immediate registration confirmation. |
+| F12.0–F12.3, independent authors | Add a third route, report which one won, then remove it. | Compare the host's own warning list with a general question about selected inputs. Keep policy in the contributor. Show what can be learned without resolving a deferred input. |
+
+Use [P7.1](prototype.md#p71-write-the-first-attempt) to select the cases that matter to current callers. [P7.2](prototype.md#p72-let-a-preference-stay-a-preference) can challenge inherited defaults independently of [P7.3](prototype.md#p73-let-the-host-satisfy-the-request), which challenges installation. Try ordinary Rust and existing contracts first. Change the smallest owner that can serve the second caller. For a Core change, reproduce the failure outside the workspace, rerun the affected wave and remove both examples. A successful experiment can end with no Core diff.
+
+### What the foundation owes an async caller
+
+[The outside test](../study/2026-12-31-intent/pipeline-probe.md) can add verbs to an opaque future and pass the whole result to `app.scope`. Keep the four completed waves intact. Use these checks when [P7.1c](prototype.md#p71c-check-the-boundaries-before-sharing-syntax) identifies a concrete failure.
+
+1. **F3, F5 and F6.** A binding returning an owned future may release its inputs before the first poll. For a computation borrowing `&Document` across suspension, retain the owner until the borrow ends. Test both completion and cancellation with a second lease still active. An extension on the returned future alone cannot extend the original borrow.
+2. **F7 and F9.** Compare an explicit async body with the entire composition inside one `app.scope(work)`. Check admission before the first effect, facts after suspension, cleanup on cancellation and scope errors separately from operation errors. Run with two hosts and an explicit handoff. A guard retained inside a narrower scope can expire before the next operation.
+3. **F8 and F10.** Keep an observation's first listener and last owner visible. Do not defer `when` as a side effect of a fluent spelling. A reader may inspect declared inputs and live owners. A future supplies no inspectable plan of its internal operations.
+4. **F11 through F12.** Remove the outside traits and compare the ordinary calls. Retain public methods, control of startup, portable builds and independent failure diagnostics. No foundation crate should acquire a Poster, Media or database dependency to support the experiment.
 
 ## F0 · Establish the root scope
 
@@ -486,7 +517,7 @@ let blocked = affected.query(|input| input.blocked).count()?;
 
 Close **Wave 1C** by running a one-shot program, an embedded composition and a long-lived application through the same public interfaces. Compare `main.rs` before and after adding a contributor to the conventional application. Require an empty diff when startup intent stays the same. Remove the example code, the banner and then the launcher. Re-run the retained cases against explicit composition. Account for every remaining dependency and every concept a module author must learn. Revisit anything that forces a pure module to participate in a runtime it never uses.
 
-**Exit (closes Wave 1C).** Show which responsibilities ordinary Rust and LinqR already fulfill, which KoR must retain and which decisions belong to later pillars. Confirm there is no dependency on Data, Web, Media, a storage adapter, Koi or S², and move optional file-format parsing cleanly behind its feature or contributor boundary. Review the result against all seven laws.
+**Exit (closes Wave 1C).** Show which responsibilities ordinary Rust and LinqR already fulfill, which KoR must retain and which decisions belong to later pillars. Confirm there is no dependency on Data, Web, Media, a storage adapter, Koi or S², and move optional file-format parsing cleanly behind its feature or contributor boundary. Review the result against all eight laws.
 
 ### F11 verification
 
@@ -505,7 +536,7 @@ Close **Wave 1C** by running a one-shot program, an embedded composition and a l
 
 The service uses the worker setting as its threshold. Two real leases on one loopback socket pause intake. The host resumes polling and the first release resumes intake. The cycle repeats. The last release frees the port. Ending the operation disconnects the reactions and the app reports closed.
 
-**Review against the [seven laws](../../VISION.md#seven-founding-laws)**
+**Review against the [eight laws](../../VISION.md#eight-founding-laws)**
 
 | Law | Check |
 | --- | --- |
@@ -516,6 +547,7 @@ The service uses the worker setting as its threshold. Two real leases on one loo
 | Architectural sufficiency | Rust supplies polling and destruction. LinqR supplies matching and keyed comparisons. KoR retains scoped ownership, composition and the order of cleanup. |
 | Developer sovereignty | The host pins a worker count, chooses its own executor and can skip rendering even when two banners conflict. |
 | Demand-driven activation | Declaring the reaction leaves the socket idle. A lease opens it and the final release frees it. |
+| Make intent executable · retrospective | The finite and live callers use the worker directly. Asking for confirmed recovery still requires a positive readiness condition. |
 
 **Regression checks.** Six changes in disposable copies failed as intended. The [host tests](../../core/kor/tests/shutdown.rs) caught an early return on failed startup, a body outside its scope and missing shutdown. The [launcher tests](../../core/kor/tests/launch/tests/launch.rs) caught missing cleanup after a banner error and a quiet launch trying to render. The dependency check caught a renderer pulling in discovery.
 
@@ -606,7 +638,7 @@ This proves selection and command execution. The sample computes the selected de
 
 ### F12.3 · Remove the contributors
 
-Run on native Rust 1.89 and stable. Compile for `wasm32-unknown-unknown`. Deliberately permit a development-only choice in production, lose one fact, cross-wire two placements, erase an origin and allow late mutation. Each failure must be observable. Remove the examples and every optional dependency. Recheck the portable graph, the seven founding laws and the smallest surviving public surface. This closes Wave 1D.
+Run on native Rust 1.89 and stable. Compile for `wasm32-unknown-unknown`. Deliberately permit a development-only choice in production, lose one fact, cross-wire two placements, erase an origin and allow late mutation. Each failure must be observable. Remove the examples and every optional dependency. Recheck the portable graph, the eight founding laws and the smallest surviving public surface. This closes Wave 1D.
 
 ### F12.3 verification
 
@@ -623,8 +655,17 @@ In a disposable copy of the [command workspace](../../core/kor/tests/extensions/
 | Architectural sufficiency | The existing catalog supplies placements and visibility. The existing explanation supplies the static review. |
 | Developer sovereignty | The target author decides what a conflict means. The host chooses the route and whether to display an advisory. |
 | Demand-driven activation | Checking declarations acquires no runtime input. The selected command runs only on a call. |
+| Make intent executable · retrospective | The caller asks for a command table. The target handles collection. Asking which route won still makes the example host enumerate route names. |
 
 No pillar, driver, runtime or command vocabulary entered the portable library. The foundation leaves request-only facts, posture names and advisory wording with their authors. A conventional host can require explicit opt-ins using typed inputs. An arbitrary Rust body remains opaque.
+
+## From a scope fact to an entity operation
+
+[F7](#f7--carry-execution-scope) carries the current branch across an await. [F12](#f121-verification) lets a consumer combine declarations before startup. The [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) put both to work outside Core.
+
+In [M0.3](delivery.md#composition-in-m03), an independent scope contributor declares which operations require a branch (M0.3a). Data binds the source for the current operation (M0.3b) and applies isolation and lifecycle rules throughout its read and write pipeline (M0.3c). In M1 the application chooses what to publish through Web or MCP.
+
+Use separate crates and public APIs. Opening the recycle bin should reveal only the current branch’s archived records. Let a storage consumer map the same attachment name to a different version in each branch. Omit a required branch and verify both consumers refuse before accessing storage. Remove the contributor and repeat the ordinary calls on a fresh, unpartitioned store. Existing scoped data retains its requirements.
 
 ## Watch acceptance cases
 

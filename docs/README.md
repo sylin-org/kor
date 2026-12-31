@@ -2,6 +2,8 @@
 
 KoR is in [Prelude](../VISION.md#prelude). The [current library](../core/kor/README.md) lets you compose modules and run them in a command, an existing application or a service.
 
+[Four stars, one entity operation](architecture/capability-graph.md#four-stars-one-entity-operation) follows a single ticket from an Active Record edit through branch scope, dynamic adapter choice and the Data pipeline to a proposed REST resource. Compare what works today with the [M0.3 trials](plans/delivery.md#composition-in-m03) and [M1 EntityController test](plans/delivery.md#the-entitycontroller-test).
+
 ## Write an application
 
 | What do you want to do? | Start here |
@@ -26,6 +28,10 @@ A contributor can use other frameworks and make the result available to the next
 
 | Question | Start here |
 | --- | --- |
+| Can a newcomer guess the call and its effects? | [Make intent executable](../VISION.md#make-intent-executable-in-practice) and the [review of F0 through P7](study/2026-12-31-intent/README.md) |
+| Can another author extend an async operation? | [Ordinary futures and their limits](study/2026-12-31-intent/async-pipelines.md) and [two runnable experiments](study/2026-12-31-intent/pipeline-probe.md) |
+| Can someone reuse my result after the app stops? | [Poster](../poc/0/poster/README.md), [Marketing](../poc/0/marketing/README.md) and [Press](../poc/0/press/README.md) |
+| Can I add a new kind of field? | [Query the duration of a recording](../poc/0/sound/README.md) |
 | How does an application find my crate? | [Direct dependencies and aliases](../core/kor/README.md#choose-what-participates) |
 | Can one contributor offer several interfaces? | [Shared state and optional descriptions](../core/kor/README.md#publish-a-contributor) |
 | How much do two crates have to agree on? | [Composing independently written capabilities](study/composability.md) |
@@ -35,7 +41,7 @@ A contributor can use other frameworks and make the result available to the next
 
 ## Find a decision
 
-The [seven founding laws](../VISION.md#seven-founding-laws) guide the design. The [architecture and decision ledger](architecture/decisions.md#6-revision-8-decision-ledger) records what we've adopted.
+The [eight founding laws](../VISION.md#eight-founding-laws) guide the design. The [architecture and decision ledger](architecture/decisions.md#6-revision-8-decision-ledger) records what we've adopted.
 
 - [Capability graph](architecture/capability-graph.md). See [how an app hosts modules](architecture/capability-graph.md#app-establishes-the-root-scope) and trace a declaration through selection and first demand to last release.
 - [Capability families](architecture/capability-families.md). Follow a uniqueness requirement from Data through a family to an adapter, then see how one provider can have two adapters.
@@ -43,11 +49,13 @@ The [seven founding laws](../VISION.md#seven-founding-laws) guide the design. Th
 
 ## Development sequence
 
+The foundation closed its four waves. [PoC 0](plans/prototype.md#p7-observations-from-the-working-tree) has reached external contributors. The next planned review starts with [what a caller can predict](architecture/capability-graph.md#what-a-caller-can-predict). [P7.1](plans/prototype.md#p71-write-the-first-attempt) compares direct calls with [composed futures](architecture/capability-graph.md#compose-one-result-at-a-time) and feeds two independent experiments on preferences and host requirements before [subtraction](plans/prototype.md#p8--remove-the-examples-and-account-for-the-machinery). [M0 through M6](plans/delivery.md#what-each-author-should-be-able-to-say) carry the same test into delivery.
+
 [F11.1](plans/foundation.md#f111-verification) lets one constructor declare the inputs shared by several roles. See [how contributors fit together](architecture/capability-graph.md#how-contributors-fit-together) and [what each feature costs](architecture/capability-graph.md#what-each-feature-costs). After the [F12.0 trials](plans/foundation.md#f120-verification) in a [separate command host](../core/kor/tests/extensions/Cargo.toml), [F12.1](plans/foundation.md#f121-verification) lets contributors [combine declarations](../core/kor/README.md#combine-declarations-before-startup) and hosts [review choices before installation](../core/kor/README.md#review-choices-before-installation).
 
 1. [Application foundation, F0 to F12](plans/foundation.md). Progress in [horizontal capability waves](plans/foundation.md#capability-waves). Follow the [F0 dependency graph](plans/f0-root-scope.md#dependency-graph) from an empty host and reusable definitions to independent installations, reconcile nested addressing and scoped async resources, test [demand-driven watches](plans/foundation.md#watch-acceptance-cases), and prove cross-contributor connectors before introducing pillars.
 2. [PoC 0](plans/prototype.md). Start with the [direct Rust comparisons](study/p0-direct-rust.md) and [P0 dependency graph](plans/prototype.md#p0-verification). Challenge the foundation with independent frameworks and [compare SQLite and PostgreSQL](plans/prototype.md#p1b--swap-sqlite-and-postgresql). Run the [first shared application](../poc/0/relational/README.md) with either database or both.
-3. [Delivery plan](plans/delivery.md). Apply the foundation to the [first Data milestone](plans/delivery.md#m0-acceptance-cases) and subsequent releases.
+3. [Delivery plan](plans/delivery.md). Run the [branch and archive trials](plans/delivery.md#composition-in-m03) alongside the [Data acceptance cases](plans/delivery.md#m0-acceptance-cases). Then [publish operations independently](plans/delivery.md#the-entitycontroller-test) through Web and MCP.
 
 ## Check the evidence
 

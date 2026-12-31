@@ -3,11 +3,14 @@
 [Capability families](../architecture/capability-families.md) · [Saving artwork and placing values](../study/value-placement.md) · [Contributor sovereignty](../study/contributor-sovereignty.md) · [Delivery plan](delivery.md)
 
 ```rust
-let poster = campaign.poster().generate().await?;
-let poster = poster.save().await?;
+let poster = Poster::new("Night Market", picture);
+let work = poster.artwork.save().await?;
+let proof = poster.render().await?;
 ```
 
-The application author wants a poster they can find again. Whoever builds Poster needs a way to transform and save an image from another crate. A Marketing author should be able to use Poster without learning how it produces an image.
+The [current caller](../../poc/0/poster/README.md) can keep the original and still render a proof. What should survive a restart? The [eighth law](../../VISION.md#make-intent-executable-in-practice) asks whether a reader can tell from the call itself. [P7.1 through P7.3](#p71-write-the-first-attempt) revisit that question before subtraction.
+
+If the application author wants the poster itself tomorrow, they can save the composition separately. Whoever builds Poster needs a way to transform and save an image from another crate. A Marketing author should be able to use Poster without learning how it produces an image.
 
 Follow that question all the way down. What does the writer of a PostgreSQL adapter have to learn about Poster? Which decisions from the SQLite implementation should they get from the relational family? What would someone building the document family have to ask us to change in Data?
 
@@ -38,7 +41,7 @@ The deliverable is the working framework. For every capability, follow the publi
 
 ## Working discipline
 
-Apply the [seven laws](../../VISION.md#seven-founding-laws), the [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and the [repository rules](../../AGENTS.md). Give an external author the same public operations as a Sylin author. Keep each business decision with the author who can explain it.
+Apply the [eight laws](../../VISION.md#eight-founding-laws), the [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and the [repository rules](../../AGENTS.md). Give an external author the same public operations as a Sylin author. Keep each business decision with the author who can explain it.
 
 Use real databases, files, decoders and worker processes. Bind ordinary database libraries directly in KoR. Keep LinqR's database adapters out of the builds, including the tests and direct Rust comparisons. Use actual LinqR questions and inspect the operations the provider executes. Inspect Cargo dependencies separately for each host so a combined workspace build cannot hide an accidental dependency.
 
@@ -109,6 +112,27 @@ flowchart TD
     Local --> Captions
     PgVector --> Captions
     Asset --> Captions
+    Asset --> Poster["P7 · Render a poster"]
+    Poster --> Marketing["Marketing · prepare a release"]
+    Choice --> Marketing
+    Marketing --> Press["Press · consume the result"]
+    Draw --> Exhibit["Exhibit · use generated artwork"]
+    Local --> Exhibit
+    Press --> Exhibit
+    Placement --> Sound["Sound · query a recording"]
+    Exhibit --> Calls["P7.1a · Predict each stop in a chain"]
+    Sound --> Other["P7.1b · Try the pattern outside Marketing"]
+    Objects --> Other
+    Recipe --> Other
+    Calls --> Intent["P7.1c · Compare scope, failure and author cost"]
+    Other --> Intent
+    Intent --> Fallback["P7.2 · Inherit a preference"]
+    Intent --> Bind["P7.3 · Satisfy requirements"]
+    F --> Bind
+    Fallback --> Remove["P8 · Remove the examples"]
+    Bind --> Remove
+    Remove --> Delivery["M0 · Same entity, independent scope and archive rules"]
+    Delivery --> Channels["M1 · Publish through Web or MCP"]
 ```
 
 ## P1 · Separate the two small beginnings
@@ -456,9 +480,94 @@ Then reverse the test. Have an outsider supply a new field type, such as a sound
 
 Record every upstream edit, duplicated fact and pair-specific conversion. A legitimate new requirement may deserve a small public operation from its owner. Repeat the exercise after that change. Reject a privileged hook, a core switch naming the new contributor or a macro that must know every consumer.
 
+### P7 observations from the working tree
+
+The [first-use review](../study/2026-12-31-intent/README.md#follow-one-application-all-the-way-down) separates what already runs from the following experiments. These are independent downstream crates in the [PoC workspace](../../poc/0/Cargo.toml). They demonstrate public composition. The review of how someone discovers those calls is still open.
+
+| Author | What they wrote | What the next author gets |
+| --- | --- | --- |
+| [Poster](../../poc/0/poster/README.md) | A title, a picture, lettering and page layout. | Render without a writer, keep the picture independently or store the composition. |
+| [Marketing](../../poc/0/marketing/README.md) | A headline, a preferred gallery and a decision to render before saving. | A page, a poster and a tracked original. No poster row or external publication. |
+| [Press](../../poc/0/press/README.md) | An editor's description and an escaped HTML figure. | A self-contained page preview and the source ID after the application scope ends. |
+| [Sound](../../poc/0/sound/README.md) | Duration and encoded WAV bytes in a value. | A queryable field with either placement, using the same contracts as a document. |
+
+The [exhibit](../../poc/0/exhibit/src/main.rs) uses the independent [illustrator](../../poc/0/illustrator/src/lib.rs). Its local model supplies drawing instructions. Rust renders them. Marketing can receive the resulting picture or an existing PNG unchanged. The application still has to know that Media needs an `Artwork` store. The [Marketing code](../../poc/0/marketing/src/lib.rs#L38-L56) still chooses between two save paths by inspecting the scope. These questions are the reason for P7.1–P7.3. Each is a planned experiment. No spelling or new Core feature is preselected.
+
+### P7.1 Write the first attempt
+
+**Start with the author.** Give an application developer and a coding agent separate requests to preview a composition, keep just the original, save a poster for editing tomorrow and prepare a release. Include both supplied and generated artwork. Have another reader predict the result of each working call. Use the [same exercise](../study/2026-12-31-intent/README.md#try-it-without-the-answer) for the person supplying the capability.
+
+**Baseline.** Compare actual inputs, model calls, stored identities, retained values and external effects. Open a fresh host to check the predictions. A preview does no publication or catalog write. A saved composition remains editable. An independent work survives without a poster. No supplied picture needs a generator. If `publish` suggests the wrong effect, challenge the name before adding a new method. Record the manifest, imports and setup alongside the calls. Keep [direct Rust](../study/p0-direct-rust.md) as the comparison.
+
+#### P7.1a Read the proposed chain
+
+> Load the campaign, generate a poster, render it and keep the finished print.
+
+```rust
+let print = Campaign::require(id)
+    .generate_poster()
+    .render()
+    .save()
+    .await?;
+```
+
+This is a [design question](../study/2026-12-31-intent/async-pipelines.md#stop-at-any-verb). The current Campaign has no managed ID and no generation method. Poster returns pixels. An author currently names and encodes a picture before saving it. Test the sentence with a newcomer before showing the implementation. Ask what can be awaited after each verb and which of the campaign, original, composition and print would exist after restart.
+
+Compare three versions of the **same** request. Use explicit locals and `.await?` as the control. Then return the whole computation from an ordinary async function. Finally try methods supplied by the downstream author on compatible futures. Give the same caller an existing picture. Neither the supplied input nor a read-only preview should acquire a model on its own. Record who names the print and who pays for encoding it. Time and count real reads, model calls, encodes, decodes and writes.
+
+#### P7.1b Try existing operations in parallel
+
+[Two outside experiments](../study/2026-12-31-intent/pipeline-probe.md) already compose `Poster::require(id).render().thumbnail(320)`, an independent borrowed PNG decoder using the same thumbnail extension, and `kor_storage_file::open(&root).read(key)`. Local handwritten traits in a disposable crate supplied those methods. Both tests passed on Rust 1.89.0 and 1.100.1. Neither a new framework dependency nor a common error type was necessary. This establishes feasibility for those result types only.
+
+Use the [parallel review](../study/2026-12-31-intent/async-pipelines.md#where-else-does-the-pattern-fit) to select an independent consumer. A document's content or a recording's samples can challenge ownership and allocation. Authorized vector retrieval can challenge permissions and ordering. Compare two sizes from one decode against two independent chains. A direct function or named local is a successful result when it says more with less work.
+
+#### P7.1c Check the boundaries before sharing syntax
+
+Bring both comparisons together. Try one outside producer, one consumer returning an opaque future and a third author extending that result. Run the same operation directly on the materialized value. Compare the entire author cost, including the trait import, bounds, conversion of errors and recovery code. Keep the current methods as the source of behavior.
+
+| Challenge | Acceptance |
+| --- | --- |
+| Cold construction and scope | Drop before polling and count zero stage effects. Separate eager argument evaluation from the future body. Build outside the app, poll in the intended scope and repeat with two hosts. Test cancellation after admission separately. |
+| Early failure and ownership | Fail each stage. Later stages stay idle. The failing author can recover the same proposal, identity and observation as with direct calls. Keep IDs for earlier commits. A failed print save must never become an automatic second model request. |
+| Public Rust vocabulary | Check missing imports, overlapping extension names, incompatible inputs, borrowed arguments and a caller that is local to one thread. Reject silent conversions from optional or tracked records. A returned future must still compose without leaking its concrete type. |
+| Caller control | Stop at each useful result. Reuse it twice without rerunning a producer. Check both supplied and generated artwork. Preserve the explicit paths for choosing a destination and requiring durable work. |
+
+Chaining futures is optional. Data must apply the same rules to every save. Try the [completion rule](../../poc/0/completion/src/lib.rs) with a completed, untitled Todo. Save it directly and through a helper. Recover the refused proposal, give it a title and retry. The [existing test](../../poc/0/relational/tests/records.rs#L222-L242) also checks the stored value after a refused edit. Record which checks would disappear if they lived only in the helper.
+
+**Exit.** Keep only spellings that improve prediction or remove repeated work for a second author. Bring contrary evidence back to the smallest owner. Consider generated forwarding only if the same mechanical handoff survives both trials. The original methods must work with the extensions removed. P7.2 and P7.3 take these findings independently. Both can proceed with ordinary async functions.
+
+### P7.2 Let a preference stay a preference
+
+**Depends on P7.1.** Start with [one catalog and two libraries](../../poc/0/assets/tests/destinations.rs). Choose the campaign gallery once. Construct a save under one preference and poll it under another. Repeat with an explicit `save_to`. Before reopening each picture, predict the library that holds the bytes and the store that holds the `Artwork` row. Check both. Changing the gallery should leave the record in the same catalog.
+
+Compare the [current choice in Marketing](../../poc/0/marketing/src/lib.rs#L48-L51) with the choice an inspector would make for a recording. Can both authors offer a fallback without inspecting ambient state or repeating the precedence rules? Keep direct and composed calls consistent. Reuse [P5](#p5-destination-evidence) before adding to Data or Scope.
+
+**Exit.** Compare an explicit save, a temporary override, a contributor fallback, an application default and an unambiguous binding, in that order. Verify inline storage, two named libraries, nested scopes, failure and restoration on SQLite and PostgreSQL. A missing requested library fails without redirection. A later edit preserves its original location. Fail rendering before any save. On refusal recover the exact proposed artwork and ID. Preserve uncertainty after a lost acknowledgment. Compare how much code two contributors need for the same recovery.
+
+### P7.3 Let the host satisfy the request
+
+**Also depends on P7.1.** Give two hosts the same picture. One renders a page. The other also saves the original. Ask Marketing to declare which operation needs an artwork writer using the [foundation's public operations](foundation.md#revisit-the-foundation-from-the-call-site). Compare that declaration with an ordinary function taking a picture. The host can check declared inputs. It cannot infer them from the body of a future. Record which table and field choices the application still has to repeat. Keep the explicit path for a host that wants to make those choices.
+
+**Exit.** Run the same contributor explicitly and through an opted-in participating module. An existing host can supply its own runtime. A render-only program works with no writer or AI. Two concurrent hosts may choose different stores. A missing or ambiguous fixed input names the consumer and the choice needed before any effect. A deferred choice is checked when known. Discovery grants no authority to provision, migrate, infer or publish. Test explicit schema approval separately from opening a verified store. Remove the contributor and check that its requirements disappear.
+
+#### What P7 hands to the four stars
+
+Use these probes to identify what the [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) still need. Keep a failing example or a missing decision for the milestone that owns it.
+
+| Question | What to try in P7 | Where to take the result |
+| --- | --- | --- |
+| What does a scope contributor need? | Put the same key in [two tenants](../../poc/0/records/src/lib.rs#L63-L88). Omit the tenant and observe [the default](../../pillars/kor-data/src/record.rs#L23-L30). Would that work for a required branch? Separately, [hide the first row before taking one](../../poc/0/relational/tests/permit.rs#L64-L90). | M0.3a asks an outside Branches contributor to require a branch for selected operations. Shared catalogs stay accessible without one. |
+| Which source serves this Entity? | Put different titles under the same Todo ID in two SQLite files. Run the same lookup in two hosts. Check that saving one host's tracked edit in the other fails with [`RouteChanged`](../../poc/0/records/src/lib.rs#L62-L70). The adapter is the same in both hosts. What would it take to select either file in the first host? | M0.3b covers dynamic selection of a source and its adapter within one running host. |
+| What belongs in the Data pipeline? | Follow the refused save from P7.1c. Trace the two [Staffing bindings](../../poc/0/relational/tests/capacity.rs#L28-L35) back to [one rule](../../poc/0/staffing/src/lib.rs). Mark each place the host has to restate it. | M0.3c combines an independent Archive contribution with branch isolation in the same operation. |
+| What may EntityController publish? | Run [Press](../../poc/0/press/tests/publication.rs) after the host closes. List what the caller can already use and what an outside reader would need permission to see. Supplying a writer and preparing HTML expose no HTTP endpoint or MCP tool. | [M1](delivery.md#the-entitycontroller-test) asks the application to publish operations to Web and MCP independently. |
+
+Carry the repeated setup choices into [composition in M0.3](delivery.md#composition-in-m03). Include installing the related pair once and keeping a nonempty writer policy through setup, saves, interrupted relocation and reclamation on a separate model with a binary field. An older writer must still fail. P7 can finish with those requirements recorded.
+
 ## P8 · Remove the examples and account for the machinery
 
-Delete Poster, Marketing and the late extension from the test assembly. Repeat P1 and P2. Remove each proposed shared mechanism in turn and name the independently reproducible failure that returns.
+First remove any P7.1 forwarding traits, imports and optional generation. Run the explicit calls on the same inputs and check their effects again. The direct Todo save must still refuse the same proposal. Remove the campaign preference and check the application's default on a new save. Reopen the earlier work at its recorded location.
+
+After P7.2 and P7.3, remove Exhibit, Press, Marketing, Poster and Sound from a disposable assembly. Leave the actual checkout intact. Repeat P1 and P2. Check the retained Cargo graph and run each provider independently so feature unification cannot supply missing dependencies. Confirm that Media can still resize borrowed pixels, a document can change placement and the same outside rule guards direct saves. Run the [foundation removal checks](foundation.md#f123-verification) if an experiment touched Core. Compare the surviving author's manifest and first call with P7.1. Remove each proposed shared mechanism in turn and name the independently reproducible failure that returns.
 
 | Candidate responsibility | First place to try it | Question before sharing it |
 | --- | --- | --- |
@@ -478,4 +587,4 @@ For each comparison in [the opening table](#what-would-convince-us), record the 
 
 For each new contributor, list what the author had to read, which decisions they supplied, which defaults they inherited or replaced, and every upstream edit or copied rule. Compare with P0 on the same behavior. A tiny adapter that makes its author learn internal registration, patch a macro and write a second schema still fails the first law.
 
-Bring the dependency diagram, runnable counterexamples and the public operations that survived P8. Name the owner of each. Recommend a change to the architecture only where the evidence calls for one.
+Bring the initial guesses, observed effects, dependency diagram, runnable counterexamples and the public operations that survived P8. Name the owner of each. Recommend a change to the architecture only where the evidence calls for one.

@@ -1,0 +1,35 @@
+# Publish a campaign
+
+Give a campaign a headline and a gallery. An application can choose a different gallery for one proof. The next publication returns to the campaign's choice.
+
+```rust
+# async fn launch(draft: p7_poster::Picture, finished: p7_poster::Picture)
+#     -> Result<(), Box<dyn std::error::Error>> {
+use kor_media::library::Gallery;
+use p7_marketing::Campaign;
+
+let campaign = Campaign::new("Night Market").in_gallery(Gallery::named("press"));
+let proofs = Gallery::named("proofs");
+let preview = proofs.scope(campaign.publish(draft)).await??;
+let release = campaign.publish(finished).await?;
+let catalog_id = release.work.id;
+let another_print = release.poster.render().await?;
+# Ok(())
+# }
+```
+
+Use `Campaign::new("Night Market")` to follow the application's ordinary placement, including inline storage. Any producer can supply a [picture](../../../pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it).
+
+The [campaign](src/lib.rs) asks [Poster](../poster/README.md) to render before it saves anything. It catalogs only the original artwork. Another contributor can use the returned page, poster or editable catalog entry independently. A failed render returns the proposed poster. A failed save returns the proposed artwork, including its generated ID. Reconcile an unknown commit by that ID before retrying.
+
+## Check the boundary
+
+The [outside host](tests/publish.rs) supplies pixels, an encoded PNG and a picture reopened from the catalog. It checks the page and original pixels, then inspects the recorded placements in SQLite and PostgreSQL. It also makes a render and a save fail separately.
+
+Marketing chooses the headline, the fallback gallery and the order of operations. It uses ordinary public types without any upstream changes. Database and file bindings live in the tests. An observed picture can open twice, once for rendering and once for independent publication. The caller can avoid a second read by supplying a picture with bytes already in memory.
+
+```sh
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p7-marketing
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p7-marketing --all-features
+cargo tree --locked --manifest-path poc/0/Cargo.toml -p p7-marketing --edges normal,build
+```

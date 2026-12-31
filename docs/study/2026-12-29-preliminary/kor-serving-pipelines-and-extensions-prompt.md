@@ -1,6 +1,6 @@
 # Independent review brief · Extending a published capability with custom methods and representation pipelines
 
-Read our [two-pass review of serving business capabilities](kor-serving-business-capabilities-review.md), particularly [Section 2](kor-serving-business-capabilities-review.md#second-pass-comparing-and-challenging-servingmd) and [Section 3](kor-serving-business-capabilities-review.md#follow-up-notes-one-liner-roi-custom-method-extensions-and-accept-pipelines), alongside [Serving a business capability in KoR](../serving.md), the [founding laws](../../../VISION.md#seven-founding-laws), and the [Revision 8 ledger](../../architecture/decisions.md#6-revision-8-decision-ledger).
+Read our [two-pass review of serving business capabilities](kor-serving-business-capabilities-review.md), particularly [Section 2](kor-serving-business-capabilities-review.md#second-pass-comparing-and-challenging-servingmd) and [Section 3](kor-serving-business-capabilities-review.md#follow-up-notes-one-liner-roi-custom-method-extensions-and-accept-pipelines), alongside [Serving a business capability in KoR](../serving.md), the [founding laws](../../../VISION.md#eight-founding-laws), and the [Revision 8 ledger](../../architecture/decisions.md#6-revision-8-decision-ledger).
 
 We have no obligation to port `.NET Koan`'s `EntityController<T>` 1:1 or inherit its flaws. What we want to harvest is the **return on investment** of starting with a one-line publication and growing it in place without hitting a rewrite cliff:
 

@@ -142,6 +142,10 @@ After the save commits, *Webhook retry delay* enters the queue. The writer has n
 
 ## Let the application grow
 
+A second branch joins the support desk. It already runs PostgreSQL. The first branch wants to keep its SQLite file. Both have a ticket 43. Can they share the same app, open their own recycle bins and give supervisors a REST API without changing the ticket code above?
+
+That's the next [test of four capabilities together](docs/architecture/capability-graph.md#four-stars-one-entity-operation). Today you can run the same model on either database. Choosing a store for each request, adding branch isolation and archival from separate crates, and publishing the result are [planned work](docs/plans/delivery.md#composition-in-m03).
+
 | The team needs | What you decide |
 | --- | --- |
 | A supervisor dashboard and an assistant | Publish the ID, subject and priority to supervisors over the web and through the Model Context Protocol (MCP). Keep private correspondence out of both answers. |
@@ -155,24 +159,32 @@ Adding a capability publishes nothing on its own. You choose what runs and who m
 
 ## Build something another team can use
 
-Suppose you're writing a crate called Poster. You use Media to resize supplied artwork, ask an AI provider for an image when the caller has none, and use Storage to keep the original. To those contributors, you're an application developer.
+“Keep the artwork. Let me try a different headline.”
 
-Now someone writing a Marketing crate wants a poster for a campaign. Here's how little they should need to know about your dependencies.
-
-```rust
-let poster = campaign.poster().generate().await?;
-let poster = poster.save().await?;
-```
-
-If they want just the picture, [Media already lets them choose a gallery](pillars/kor-media/README.md#choose-a-gallery).
+A [Poster](poc/0/poster/README.md) has a title and a picture. With a picture and an artwork catalog in the current app, its caller can write the following.
 
 ```rust
-let artwork = poster.artwork.save_to(&library).await?;
+let mut poster = Poster::new("Night Market", picture);
+let work = poster.artwork.save().await?;
+poster.title = "After Hours".into();
+let proof = poster.render().await?;
 ```
 
-The library might store the bytes in a database on a laptop and in an object store in production. The Marketing code should stay the same. Our [prototype](docs/plans/prototype.md) tests whether a team outside KoR can [build and share a capability like Poster](docs/study/contributor-sovereignty.md) using the same public interfaces we use.
+The original picture now has its own catalog entry. The new headline and the proof stay in memory. To save the composition as well, give the app a store for `Poster` and call `poster.save().await?`.
 
-That promise extends to the person writing the storage adapter. If the library can already copy an object by reading and writing it, a new store gets that behavior for free. A store that can copy the same object on the server can supply a faster implementation. [Capability families](docs/architecture/capability-families.md) describe how we want that reuse to work across KoR.
+[Marketing](poc/0/marketing/README.md) combines those operations. It renders a page first and saves the original picture. [Press](poc/0/press/README.md) can use the result after the host shuts down.
+
+```rust
+let campaign = Campaign::new("Night Market");
+let release = campaign.publish(picture).await?;
+let figure = press_copy(&release, "A yellow sun over the water.")?;
+```
+
+That prepares an HTML figure. The application decides where to send it. See the [complete host](poc/0/exhibit/src/main.rs) for a version with a local model and SQLite. The [Sound contributor](poc/0/sound/README.md) uses the same field and storage capabilities to query the duration of recordings.
+
+Our eighth founding law is [make intent executable](VISION.md#make-intent-executable-in-practice). Could you have guessed the call from the request? Reading it back, could you tell what got saved? [Our first-use review](docs/study/2026-12-31-intent/README.md) asks both questions of the current code.
+
+Apply the same test to the person writing a storage adapter. If the library can already copy an object by reading and writing it, a new store gets that behavior for free. A store that can copy the same object on the server can supply a faster implementation. [Capability families](docs/architecture/capability-families.md) describe how we want that reuse to work across KoR.
 
 ## Six months later, change one decision
 
@@ -192,7 +204,7 @@ The dashboard and report now include older priority-seven tickets. Only tickets 
 
 ## Explore KoR
 
-- [Vision and seven founding laws](VISION.md#seven-founding-laws) explain what belongs to the author, the contributor and the core.
+- [Vision and eight founding laws](VISION.md#eight-founding-laws) explain what belongs to the author, the contributor and the core.
 - [Documentation](docs/README.md) separates the adopted design, proposed experiments and earlier reviews.
 - [Contributing](CONTRIBUTING.md) explains how to challenge a design with a concrete example. See the [agent guide](AGENTS.md), [Claude entry point](CLAUDE.md) and [compact index](llms.txt) for assisted work.
 

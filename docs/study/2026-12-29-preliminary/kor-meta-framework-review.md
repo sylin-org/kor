@@ -1,6 +1,6 @@
 # KoR as a meta-framework, independent review
 
-[Study index](README.md) · [Review brief](kor-meta-framework-review-prompt.md) · [Founding laws](../../../VISION.md#seven-founding-laws)
+[Study index](README.md) · [Review brief](kor-meta-framework-review-prompt.md) · [Founding laws](../../../VISION.md#eight-founding-laws)
 
 ## Pass 1. Independent conclusions
 

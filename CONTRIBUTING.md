@@ -6,6 +6,8 @@
 
 Start with the call you'd like to write and the result you expect. Show where the [current design](docs/architecture/decisions.md) falls short. For instance, if an image can only be resized after it's been saved, show the caller who already has the bytes. Could the existing operation accept them?
 
+Use the [eighth law](VISION.md#make-intent-executable-in-practice) in both directions. Start from a request and write your first guess. Then read the actual call without its implementation and predict the effects. Include any imports, host setup or recovery code you needed to discover. One good counterexample is enough. See the [review of existing APIs](docs/study/2026-12-31-intent/README.md).
+
 For a new convention, show what happens by default and how the author makes a different choice. For a new mechanism, explain what fails when you remove it. Link a small example, compiler result or test when you have one. Be explicit about what remains untested.
 
 Start with the [foundation epic](docs/plans/foundation.md). For a new source, identify the first consumer and the owner that keeps the work alive. Check [law seven](VISION.md#demand-driven-activation-in-practice) with no listener, two compatible listeners and the last one leaving. Include a change that races the initial read. The [LinqR probe notes](docs/study/linqr-watch.md) explain how an apparently working watch can miss it.

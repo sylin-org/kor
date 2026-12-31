@@ -1,6 +1,6 @@
 # Preliminary architecture study · 29 December 2026
 
-This study records how the design evolved. Some reviews recommend approaches that later decisions rejected. For current work, start with [KoR documentation](../../README.md), the [seven laws](../../../VISION.md#seven-founding-laws) and the [decision ledger](../../architecture/decisions.md#6-revision-8-decision-ledger).
+This study records how the design evolved. Some reviews recommend approaches that later decisions rejected. For current work, start with [KoR documentation](../../README.md), the [eight laws](../../../VISION.md#eight-founding-laws) and the [decision ledger](../../architecture/decisions.md#6-revision-8-decision-ledger).
 
 Review prompts describe tasks at the time of each investigation. Their examples, names and proposed APIs can differ from the current design. Check the source revision before repeating an experiment.
 
@@ -20,7 +20,7 @@ Review prompts describe tasks at the time of each investigation. Their examples,
 
 ### Developer sovereignty · Sixth-law amendment
 
-The [seven founding laws](../../../VISION.md#seven-founding-laws) govern the current design. The [Revision 8 ledger](../../architecture/decisions.md#6-revision-8-decision-ledger) retains 18 IDs. Seventeen are active. [ADR-003 is deprecated](../../architecture/developer-sovereignty.md#adr-003-is-deprecated). Earlier reviews and prompts preserve their original context.
+The [eight founding laws](../../../VISION.md#eight-founding-laws) govern the current design. The [Revision 8 ledger](../../architecture/decisions.md#6-revision-8-decision-ledger) retains 18 IDs. Seventeen are active. [ADR-003 is deprecated](../../architecture/developer-sovereignty.md#adr-003-is-deprecated). Earlier reviews and prompts preserve their original context.
 
 | Document | Scope |
 | --- | --- |

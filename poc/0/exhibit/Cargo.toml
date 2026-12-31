@@ -1,0 +1,21 @@
+[package]
+name = "p7-exhibit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor.workspace = true
+kor-ai-ollama = { path = "../../../adapters/kor-ai-ollama" }
+kor-data = { workspace = true, features = ["blob"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
+kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
+p1-relational = { path = "../relational" }
+p6-illustrator = { path = "../illustrator" }
+p7-marketing = { path = "../marketing", default-features = false }
+p7-press = { path = "../press" }
+futures-executor = "0.3"
+
+[lints]
+workspace = true

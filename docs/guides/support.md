@@ -249,6 +249,8 @@ pub fn support(module: &mut DomainModule) {
 }
 ```
 
+This is a proposed declaration for one named answer. The [EntityController study](../study/serving.md#what-an-application-author-should-experience) also sketches a conventional REST resource. The syntax is open. [M1](../plans/delivery.md#the-entitycontroller-test) tests how little the author needs to say in each case.
+
 The HTTP route, MCP tool and stream share `AttentionItem`. The stream needs the complete authorized set within its 500-row budget. A larger set causes an error so the subscriber never mistakes a truncated page for the whole queue.
 
 ### What if only the protected description changes?
@@ -273,11 +275,14 @@ For a field included in a conventional REST answer, show the value to a caller w
 
 ### Add capabilities without changing the ticket
 
+In the [planned branch example](../plans/delivery.md#composition-in-m03), East and West each have a ticket `#43`. A supervisor in East can assign East's ticket without learning whether West has one. Including archived tickets still shows only East's records. Moving between branches while editing leaves the proposed change in hand and both records untouched.
+
 | Next requirement | How the application changes |
 | --- | --- |
 | Separate tenant or branch data | Add a scope contributor. Reads, writes, jobs and streams must all honor the scope. |
 | Recover deleted tickets | Add soft deletion. A restore still checks tenant boundaries, shift eligibility and capacity when it reactivates an assignment. |
-| Change storage providers | Check known requirements at `app.build()` and dynamic choices before execution. A store that cannot protect the last slot must refuse the operation. |
+| Serve both branches from one app | Give East SQLite and West PostgreSQL. The branch selects the store for the operation. A store that cannot protect the last slot must refuse the assignment. |
+| Offer the queue to an assistant | Choose the permitted view and action for MCP. Removing the HTTP API leaves those choices intact. |
 
 ## Inspect the decisions
 

@@ -6,7 +6,7 @@ Start with ticket 43. A supervisor sees **Login failure after SSO rotation**, pr
 
 ## Read in order
 
-1. Read [AGENTS.md](../../../AGENTS.md), the [application walkthrough](../../../README.md), the [founding laws](../../../VISION.md#seven-founding-laws) and the [study index](README.md).
+1. Read [AGENTS.md](../../../AGENTS.md), the [application walkthrough](../../../README.md), the [founding laws](../../../VISION.md#eight-founding-laws) and the [study index](README.md).
 2. Read [Revision 8 findings](kor-revision-8-findings.md), [semantic concurrency under review](../../architecture/decisions.md#semantic-concurrency-under-review) and the [decision ledger](../../architecture/decisions.md#6-revision-8-decision-ledger). Focus on ADRs 003, 004, 006, 010–016 and 018.
 3. Challenge the previous [`Observed<View>` proposal](kor-revision-7-review.md#emergent-capability-optimistic-concurrency-on-permitted-views) against the [M0 cases](../../plans/delivery.md#m0-acceptance-cases). The demonstrated ability to return a revision leaves open whether a caller should learn it.
 4. Inspect sibling [LinqR](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/README.md) 0.4.0 at `50987378`. Record the actual commit and any relevant drift. Read the implementation before proposing a change. Every layer can evolve. Keep business vocabulary in KoR.

@@ -1,10 +1,145 @@
 # KoR's capability graph
 
-[Seventh law](../../VISION.md#demand-driven-activation-in-practice) · [Foundation epic](../plans/foundation.md) · [Decision ledger](decisions.md#6-revision-8-decision-ledger)
+[Eighth law](../../VISION.md#make-intent-executable-in-practice) · [Seventh law](../../VISION.md#demand-driven-activation-in-practice) · [Foundation epic](../plans/foundation.md) · [Decision ledger](decisions.md#6-revision-8-decision-ledger)
 
 A bot can watch for a peer becoming reachable. A command-line tool can ask which peers are reachable now and exit. An embedded library can offer both operations to another application. All three can use the same definition of reachable. Only the bot needs an ongoing observation.
 
-KoR adopts **demand-driven activation** as its seventh law. The graph below describes the responsibilities that follow from it. [Composition and lookup](../../core/kor/README.md), [typed settings](../../core/kor/README.md#resolve-a-setting), [binding a consumer](../../core/kor/README.md#bind-a-consumer), [application validation](../../core/kor/README.md#check-the-application-before-startup), [synchronous ownership](../../core/kor/README.md#own-work-for-a-call-or-at-startup) and [shared acquisition](../../core/kor/README.md#share-a-resource) are available in Prelude. [Execution scope and managed cleanup](#what-travels-with-the-work) are available in F7. F8 provides [live observation](../../core/kor/README.md#watch-a-changing-answer) with the optional `watch` feature. F9 adds [loss, time and recovery](#loss-time-and-recovery). F10 lets the host [explain a running app](#explain-a-running-app). F11 separates [what a module needs](#what-a-module-author-needs) from the choices its host makes. F11.1 lets [one owner consume typed inputs](#how-contributors-fit-together) and publish multiple roles.
+The [eighth law](../../VISION.md#make-intent-executable-in-practice) asks whether the call says what the author means. The [seventh](../../VISION.md#demand-driven-activation-in-practice) asks what should start and when it should stop. See the [review of the current public APIs](../study/2026-12-31-intent/README.md).
+
+[Composition and lookup](../../core/kor/README.md), [typed settings](../../core/kor/README.md#resolve-a-setting), [binding a consumer](../../core/kor/README.md#bind-a-consumer), [application validation](../../core/kor/README.md#check-the-application-before-startup), [synchronous ownership](../../core/kor/README.md#own-work-for-a-call-or-at-startup) and [shared acquisition](../../core/kor/README.md#share-a-resource) are available in Prelude. [Execution scope and managed cleanup](#what-travels-with-the-work) are available in F7. F8 provides [live observation](../../core/kor/README.md#watch-a-changing-answer) with the optional `watch` feature. F9 adds [loss, time and recovery](#loss-time-and-recovery). F10 lets the host [explain a running app](#explain-a-running-app). F11 separates [what a module needs](#what-a-module-author-needs) from the choices its host makes. F11.1 lets [one owner consume typed inputs](#how-contributors-fit-together) and publish multiple roles. [F12](../plans/foundation.md#f123-verification) tests independent contributors with and without their host's optional features.
+
+## Four stars, one entity operation
+
+> A second branch is joining the support desk. It has its own database. Give both branches a triage queue.
+
+Both branches should be able to run the same code to correct a ticket.
+
+```rust
+let mut ticket = Ticket::require(id).await?;
+ticket.subject = corrected_subject;
+ticket.save().await?;
+```
+
+A [managed record](../../pillars/kor-data/README.md) already supports this edit with a configured store. The test for KoR is how far **other authors** can take those three lines, through public APIs, without touching them. The [four stars from Koan](#source-evidence) give us one continuous test of the meta-framework.
+
+| Capability | What works in Prelude | What the next author should be able to add |
+| --- | --- | --- |
+| **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries, tracked edits and [interchangeable relational stores](capability-families.md#what-counts-as-swappable). A host installs a source for the model. | Give two branches different stores in one running app. Data chooses the actual binding for each operation. Keep the simple one-store path. |
+| **Scope contributor** | [F7](#what-travels-with-the-work) carries typed facts. [F12](#which-connections-can-an-author-reuse) assembles declarations. Data knows about [Tenant](../../pillars/kor-data/src/record.rs#L17-L42). | A separate Branches crate declares where a branch is required. Data can isolate rows or choose a database. A storage contributor can use that same branch to locate an attachment. |
+| **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and committed transitions have working examples. | An independent Archive contributor changes which tickets count as live. Lookups, pages, direct writes, restores and watches all honor that choice alongside branch isolation. |
+| **EntityController experience** | The [serving study](../study/serving.md) is a proposal. Managing a model today assembles local rules. | Publish a conventional REST resource in one decision. A team can also offer just the triage queue and its assignment action. Web and MCP can each use that operation on their own. |
+
+The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows apply when the application opts into branch isolation. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
+
+```mermaid
+flowchart TD
+    Facts["F7 · carry a value"] --> Scope["Scope contributor · which work requires a branch?"]
+    Parts["F12 · combine declarations"] --> Scope
+    Scope -.-> Route["Data · bind the actual source"]
+    Stores["Host choices and adapter families"] --> Route
+    Scope --> Storage["Storage · isolate branch attachments"]
+    Scope -.-> Data["Data pipeline · read and write in scope"]
+    Route --> Data
+    Rules["Domain rules and independent Archive contributor"] --> Data
+    Questions["LinqR · questions and predicates"] --> Data
+    Data --> Entity["Entity · require, query, save"]
+    Data --> Changes["Committed changes"]
+    Changes --> Watch["Observe the permitted answer on demand"]
+    Entity --> Watch
+    Entity --> Local["Local application or job"]
+    Entity --> Offer["Application · publish selected operations for an audience"]
+    Offer --> Web["Web · REST and client descriptions"]
+    Offer --> MCP["MCP · tools"]
+    Offer --> Feed["Web · live queue"]
+    Watch --> Feed
+```
+
+### What changes when a branch joins?
+
+1. **The contributor supplies meaning.** Branches declares where a branch is required and how to obtain it. Core carries the fact. Each participating pillar interprets the requirement in its own vocabulary. Tenancy should pass the same outside-author test.
+2. **Data binds the operation.** The host can approve several sources. A call needs the applicable source, the scope it serves and the capabilities it actually offers. A tracked edit belongs to that observation. Choosing a store for a new operation cannot move an existing record. See [three different store choices](capability-families.md#what-counts-as-swappable).
+3. **The rules follow the operation.** Asking to include archived tickets changes visibility within the branch. It leaves other branches outside the answer. An optional [async chain](#compose-one-result-at-a-time) lets a caller sequence work. Removing every convenience method must leave the same checks on a direct save. Data owns the order of work within that save.
+4. **The application chooses what others can do.** A supervisor may assign a ticket without general edit rights. The audience, accepted inputs, permitted answer and action travel together. Web owns HTTP and MCP owns tool delivery. Neither needs to call the other.
+
+[Foundation handoff](../plans/foundation.md#from-a-scope-fact-to-an-entity-operation) · [PoC questions](../plans/prototype.md#what-p7-hands-to-the-four-stars) · [M0.3 composition trials](../plans/delivery.md#composition-in-m03) · [M1 publication trials](../plans/delivery.md#the-entitycontroller-test)
+
+## What a caller can predict
+
+Start with a request. “Show me a proof” and “keep the artwork” can use the same picture. Only the second asks for a write. Under [law eight](../../VISION.md#make-intent-executable-in-practice), a caller should be able to tell which work an expression requests, even when several contributors cooperate.
+
+This graph follows **operations**. An arrow points from a supplied capability or result to a consumer. A working path through ordinary Rust needs no module registration. The dashed edge is the [open composition experiment](../plans/prototype.md#p73-let-the-host-satisfy-the-request).
+
+```mermaid
+flowchart TD
+    Supplied["Use my PNG"] --> Picture["Media · Picture"]
+    Answer["Ask the chosen model"] --> Draw["Illustrator · draw pixels"]
+    Draw --> Picture
+    Picture --> Render["Poster · render a page"]
+    Picture --> Save["Media · save an independent Artwork"]
+    Picture --> Composition["Data · save the Poster with its picture"]
+    Render --> Release["Marketing · render first, then save the artwork"]
+    Save --> Release
+    Release --> Press["Press · prepare an HTML figure"]
+    Choice["Host chooses an authorized store"] --> Catalog["Host binds the Artwork catalog"]
+    Catalog --> Save
+    Choice --> Binding["Separate Poster binding"]
+    Binding --> Composition
+    Requirements["Contributors declare what selected operations need"] -.-> Catalog
+```
+
+[The exhibit](../../poc/0/exhibit/src/main.rs) supplies the catalog explicitly. [Press](../../poc/0/press/src/lib.rs) runs after the host has gone away. Saving a Poster is an independent branch. [Sound](../../poc/0/sound/README.md) reaches Data through a value and a blob without depending on any of these image operations. Keep those paths independent.
+
+### Where to look for the next missing connection
+
+| If the author says… | Who has the facts? | What to prove |
+| --- | --- | --- |
+| “Render this picture.” | Poster owns layout. Media owns opening a picture. | Fresh pixels need no running host, generator or writer. A stored picture uses its recorded reader. |
+| “Use press unless I choose another gallery.” | Marketing owns the preference. The caller owns a temporary choice. Data already resolves destinations and the family checks physical bindings. | Distinguish a fallback from a forced destination. A missing override fails. A restart preserves earlier choices. Two unrelated contributors should be able to inherit that behavior. |
+| “Make this operation available in my app.” | The contributor knows the typed inputs. The host knows approved routes. Only a family understands its physical schema. | Try F3 binding, F6.1 locality and F12.1 assembly with a second host. Validate known requirements without connecting. Make permission to create or change storage explicit. Check dynamic facts at use. |
+| “Explain why my request failed.” | The operation owns its refusal. The scope knows whether work ran. The host knows the chosen input and origin. | Preserve the exact recoverable proposal, identify the author's next decision and keep an unknown commit distinct from a refusal. |
+
+This changes how we [revisit the foundation](../plans/foundation.md#revisit-the-foundation-from-the-call-site). Begin at the public call and walk backwards until an author has to repeat a decision. Try the fix there. A graph of declarations can explain explicit inputs. It cannot infer which functions a Rust body will call. Importing an image type must never authorize inference or schema creation.
+
+## Compose one result at a time
+
+> I have a poster ID. Give me a small proof.
+
+The [outside experiment](../study/2026-12-31-intent/pipeline-probe.md) supplies two local extension traits. The first lets a future yielding a tracked poster render it. The second can resize the output of any compatible image producer, including a decoder that borrows its input. **These are experimental methods.** KoR's crates still expose the direct operations.
+
+```rust
+let preview = Poster::require(id).render().thumbnail(320);
+let image = app.scope(preview).await??;
+```
+
+Follow the **successful value** across each edge. Each operation awaits its predecessor, handles the error at that boundary and calls the existing operation. The caller can stop after any stage or pass the composed future on. The graph describes dependencies for authors. The executable Rust future is opaque.
+
+```mermaid
+flowchart LR
+    Load["Data · require a poster"] --> Observed["Tracked poster"]
+    Observed --> Render["Poster · render"]
+    Render --> Pixels["Image"]
+    Upload["Outside decoder · borrow PNG bytes"] --> Pixels
+    Pixels --> Preview["Media · thumbnail"]
+    Pixels --> Encode["Choose a title and encode PNG"]
+    Encode --> Named["Picture"]
+    Named --> Store["Save this print"]
+    Store --> Art["Tracked artwork"]
+    Open["Storage · open a library"] --> Library["Library"]
+    Library --> Read["Read one version"]
+    Read --> Bytes["Owned bytes"]
+```
+
+Both paths to a thumbnail and the independent file read ran in the experiment. The separate print branch uses the current explicit operations. [P7.1](../plans/prototype.md#p71-write-the-first-attempt) asks whether an author can shorten that branch while keeping the identity, title, cost and refusal of a saved print predictable. No arrow grants permission, makes a write atomic or starts a background worker.
+
+| What the author needs next | Existing place for the decision |
+| --- | --- |
+| Consume one result, possibly in another crate | A value method, an ordinary async block or an imported extension on a compatible future. Preserve the input's lifetime and meaningful failures. |
+| Make two derivatives | Await once and borrow the result twice. Keep the reader or guard alive while the branches need it. |
+| Constrain which rows may leave the store | A LinqR question or typed request before execution. Filtering an already returned value is too late. |
+| Keep a changing answer, or capture every occurrence | An owned observation or a durable source with the required continuity. A future can establish the subscription. It does not define its ongoing delivery contract. |
+| Continue after a restart | A durable record, an owner and a recovery decision at the effect boundary. |
+
+[The parallel review](../study/2026-12-31-intent/async-pipelines.md#where-else-does-the-pattern-fit) also covers audio, document content, AI, authorized search and tracked edits. A shared spelling does not require these capabilities to share a runtime.
 
 ## From a Cargo choice to a running app
 
@@ -87,7 +222,7 @@ flowchart LR
 | --- | --- | --- |
 | Let several operations use a value | Typed binding and local offers | Can an external contributor express its need with an ordinary parameter? |
 | Publish several interfaces on one instance | F11.1 constructor and role projections | Does removing a prerequisite reach every selected use without inventing additional inputs? |
-| Let independent crates extend one target | `Vec<&T>` gathers visible inputs when at least one exists | What would permit zero contributions and one immutable result at build, with origins for conflicts? |
+| Let independent crates extend one target | F12.1 `assemble` accepts an empty slice and gives the target each visible declaration and its origin | Can a second host use the result without repeating the contributor list? |
 | Interpret one fact in several places | `Scope` carries typed values across work | Which requirements need to be visible before a consumer runs? |
 | Explain an application's choices | Detached LinqR rows and an optional reader | Can the host explain a selected fallback and its consequences without rendering a report? |
 | React to a change | Each watch keeps its own filter over a source | Can another author reuse the source without changing the publisher? |
@@ -117,7 +252,7 @@ Assembly works on definitions. `provide`, `acquire` and role constructors remain
 | Commit that edit | A validated proposal, compatible writer rules and a conditional change in one transaction | Database details in the domain or Core |
 | Change engines for a fresh store | The [family](../../families/kor-data-relational/README.md) and one native session implementation | Either driver, independently |
 
-The [same program](../../poc/0/relational/README.md) now performs each step on both databases. A [fresh process](../../poc/0/relational/tests/process.rs) verifies which of two editors committed. The source and revision protect one observed record. Two distinct records can compete for the same slot without sharing a revision.
+The [same program](../../poc/0/relational/README.md) now performs each step on both databases. [Selecting between them inside one host](#four-stars-one-entity-operation) is a separate delivery test. A [fresh process](../../poc/0/relational/tests/process.rs) verifies which of two editors committed. The source and revision protect one observed record. Two distinct records can compete for the same slot without sharing a revision.
 
 [Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) depends on both the installed writer requirement and the actual constraint. The [catalog check](../../poc/0/relational/tests/unique.rs) removes the constraint. A current writer sees an incompatible catalog. An old writer whose model matches that weakened catalog still fails the stored requirement. The application supplies only `#[unique]`.
 
@@ -423,6 +558,13 @@ The same rule can answer a third question. If we required verified peers tomorro
 Sharing a predicate doesn't imply sharing an authorized answer. A routing hit identifies a candidate listener. Ordinary Rust can handle an opaque callback, but inspection must say where the known relationships end.
 
 ## Source evidence
+
+Follow the [four stars](#four-stars-one-entity-operation) through Koan at `c7dd101a8e28`.
+
+- [An entity save](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/EntityModelExtensions.cs#L599) reaches [source resolution](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/Routing/RoutedSource.cs#L47) and [adapter selection](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/AdapterResolver.cs#L37). KoR keeps its own distinction between [creation, editing and replacement](decisions.md#saving-a-value).
+- [Tenancy](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Tenancy/Initialization/TenancyModule.cs#L47) contributes a requirement. [Data](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/Scope/DataScopePlan.cs#L50) interprets it. The [region and archive test](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/tests/Suites/Data/Axes/Koan.Data.Axes.Integration.Tests/MultiAxisCompositionSpec.cs#L26) shows why each contribution must be independently adjustable.
+- [DataService](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/DataService.cs#L115) assembles the managed repository. Trace [read predicates](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/Pipeline/ReadScopeFold.cs#L10) and [mutations](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Data.Core/Pipeline/Interceptors/EntityInterceptorPipeline.Mutations.cs#L393) to see what the entity author inherits.
+- [ApprovalsController](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/samples/FirstUse/Web/ApprovalsController.cs#L7) supplies an address and an entity type. [Endpoint execution](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Web/Endpoints/EntityEndpointService.cs#L458) also serves [MCP calls](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Mcp/Execution/EndpointToolExecutor.cs#L112). KoR should let either channel run without the other.
 
 The [LinqR watch probes](../study/linqr-watch.md) reproduced the initial subscription race and checked ownership, baseline and change semantics on two versions. The [F8 tests](../plans/foundation.md#f8-verification) exercise the host's side of those contracts.
 

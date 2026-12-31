@@ -8,7 +8,7 @@ Please challenge the framing itself. All layers, including LinqR, are ours to im
 
 ## Start with one edit
 
-Before reading our implementation candidates, read the [application walkthrough](../../../README.md), [founding laws](../../../VISION.md#seven-founding-laws) and [contributor guidance](../../../AGENTS.md). Sketch your smallest design for this sequence.
+Before reading our implementation candidates, read the [application walkthrough](../../../README.md), [founding laws](../../../VISION.md#eight-founding-laws) and [contributor guidance](../../../AGENTS.md). Sketch your smallest design for this sequence.
 
 1. A worker reads urgent ticket 43 at revision R and starts preparing a draft from its protected description. A supervisor watches the permitted ID, subject and priority.
 2. An authorized editor corrects only the private description. The ticket stays urgent.

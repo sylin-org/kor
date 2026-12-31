@@ -1,8 +1,8 @@
 # KoR · Architectural constitution and decision ledger
 
-**Revision 8 with amendments.** [Irreducible declaration](capability-families.md) applies at every layer. [Developer sovereignty](developer-sovereignty.md) governs defaults and explicit choices. [Demand-driven activation](capability-graph.md) governs when work starts and who keeps it alive. [KOR-ADR-003 is deprecated](developer-sovereignty.md#adr-003-is-deprecated). The Rust examples are proposals. The [Revision 8 findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) and [Revision 7 record](../study/2026-12-29-preliminary/kor-revision-7-record.md) preserve earlier evidence and decisions.
+**Revision 8 with amendments.** [Irreducible declaration](capability-families.md) applies at every layer. [Developer sovereignty](developer-sovereignty.md) governs defaults and explicit choices. [Demand-driven activation](capability-graph.md) governs when work starts and who keeps it alive. [Make intent executable](../../VISION.md#make-intent-executable-in-practice) governs the words an author has to write. [KOR-ADR-003 is deprecated](developer-sovereignty.md#adr-003-is-deprecated). The Rust examples are proposals. The [Revision 8 findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) and [Revision 7 record](../study/2026-12-29-preliminary/kor-revision-7-record.md) preserve earlier evidence and decisions.
 
-[Seven laws](#2-seven-founding-laws) · [Three responsibilities](#persisted-queryable-and-permitted-state) · [Read results](#reading-an-entity) · [Saving a value](#saving-a-value) · [Semantic concurrency](#semantic-concurrency-under-review) · [Decisions](#6-revision-8-decision-ledger) · [Acceptance cases](../plans/delivery.md#m0-acceptance-cases)
+[Eight laws](#2-eight-founding-laws) · [Three responsibilities](#persisted-queryable-and-permitted-state) · [Read results](#reading-an-entity) · [Saving a value](#saving-a-value) · [Semantic concurrency](#semantic-concurrency-under-review) · [Decisions](#6-revision-8-decision-ledger) · [Acceptance cases](../plans/delivery.md#m0-acceptance-cases)
 
 ## 1. What an application author should experience
 
@@ -19,7 +19,7 @@ A developer can read that change in one place. The person maintaining the applic
 
 Keeping the rule with the model should make it easier to change. Test this with a maintainer or coding agent. Can they find the predicate, its registered consumers and the place that enforces it without reconstructing the rule from handlers?
 
-## 2. Seven founding laws
+## 2. Eight founding laws
 
 1. **Irreducible declaration.** Application authors and contributors need only state the decisions that Rust types, signatures, active scope and existing capabilities leave open. This applies recursively. Each layer supplies the defaults it can derive so the next author only has to implement what their contribution adds.
 2. **Guarantee-driven composition.** Developers declare the guarantees their operations need. Contributors and adapters supply mechanisms. Check fixed requirements at `app.build()` and dynamic facts at the operation boundary. Refuse unsupported requests before effects.
@@ -28,8 +28,15 @@ Keeping the rule with the model should make it easier to change. Test this with 
 5. **Architectural sufficiency.** Every responsibility belongs to the smallest layer capable of fulfilling it. Guarantees arise from types, structure, ownership and composition wherever possible. Every additional mechanism must justify the responsibility it introduces.
 6. **Developer sovereignty.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
 7. **Demand-driven activation.** Declaration is inexpensive. Consumption creates demand. Demand determines activation. Ownership determines lifetime.
+8. **Make intent executable.** Start with the Rust a person or coding agent would write from the purpose alone. Use their vocabulary. Inherit choices they leave open. Each extra word should express a decision, clarify an effect or carry meaning that Rust requires. Apply this test to applications, contributors, families and adapters.
 
-Apply the [first law](../../VISION.md#irreducible-declaration-in-practice) at each handoff. What can the next author omit? What machinery can KoR omit under the fifth law? Whose decision is this under the sixth? Under the [seventh](capability-graph.md), which consumer needs the work and who releases it? See the [foundations](../study/2026-12-29-preliminary/Koan-for-Rust-foundations.md?plain=1#L5), [original audit](../study/2026-12-29-preliminary/kor-architectural-sufficiency.md) and [sixth-law audit](developer-sovereignty.md).
+Apply the [first law](../../VISION.md#irreducible-declaration-in-practice) at each handoff. What can the next author omit? What machinery can KoR omit under the fifth law? Whose decision is this under the sixth? Under the [seventh](capability-graph.md), which consumer needs the work and who releases it? Under the [eighth](../../VISION.md#make-intent-executable-in-practice), could a newcomer write the call and predict its effects? See the [foundations](../study/2026-12-29-preliminary/Koan-for-Rust-foundations.md?plain=1#L5), [original audit](../study/2026-12-29-preliminary/kor-architectural-sufficiency.md) and [sixth-law audit](developer-sovereignty.md).
+
+### How the eighth law applies to a decision
+
+Write both sides of the contract. The author says “save this edit” with `ticket.save().await?`. The receiver tells us whether the author created a value or loaded one. A detached save creates. A tracked save checks the observation the edit came from. A replacement needs the deliberate verb `upsert`. The same spelling for the first two cases earns its place only if the type, examples and conflict diagnostics let the author anticipate that difference.
+
+Carry the distinction through [every entry point](../plans/delivery.md#what-each-author-should-be-able-to-say). A shorter spelling must preserve authority, recovery, ordering and the scope that owns work. Use the [first-use review](../study/2026-12-31-intent/README.md) to challenge the public language of an existing decision. Its proposed calls remain experiments. The [Revision 8 ledger](#6-revision-8-decision-ledger) still defines the guarantees.
 
 ### Persisted, queryable and permitted state
 
@@ -195,6 +202,8 @@ pub fn support(module: &mut DomainModule) {
 }
 ```
 
+The publication calls above sketch one possible API. The [EntityController test](../plans/delivery.md#the-entitycontroller-test) specifies the author experience and keeps exposure independent of local management.
+
 The same predicate is available on the instance and the query proxy. No generated extension trait is needed to call the predicate from a consuming crate.
 
 ```rust
@@ -272,7 +281,7 @@ flowchart TD
 
 | Call | Atomic condition | Result |
 | --- | --- | --- |
-| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and allow recovery of the proposed value through `SaveError::recover()`. |
+| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L284-L288). |
 | `tracked.save().await?` on `Tracked<T>` | Same identity, route and scope, live record, matching observed revision | Commit the edit and advance the caller's stamp. Refuse stale, moved, missing or deleted records. |
 | `value.upsert().await?` on plain `T` | Caller explicitly requests creation or replacement without an observation and has authority for the actual operation | Create or replace an active row. Check the stored pre-image and final proposal under the same guards. Return a tracked result. |
 

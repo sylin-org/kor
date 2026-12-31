@@ -4,7 +4,7 @@
 
 Begin with the [foundation epic](foundation.md) and its [four capability waves](foundation.md#capability-waves). [F0](f0-root-scope.md) establishes `App` as the host of one root scope. Use the same module definition in two hosts before adding configuration or runtime work. Through F12, exercise the [capability graph](../architecture/capability-graph.md) and cross-contributor connectors with KoR's own resources and observations.
 
-[PoC 0](prototype.md) then challenges those choices with real operations from later milestones. The first delivery milestone, M0, asks whether a supervisor and a worker can compete safely for the last assignment slot. Check what actually commits, what the losing writer gets back and what a subscriber sees.
+[PoC 0](prototype.md) then challenges those choices with real operations from later milestones. The first two milestones exercise [four capabilities together](../architecture/capability-graph.md#four-stars-one-entity-operation). Keep the same Entity as an outside contributor adds branch scope, Data chooses a store for each operation and the pipeline applies an independent archive rule. Then give the application the [EntityController experience](#the-entitycontroller-test). A supervisor and a worker still compete for the last assignment slot. Check what commits, what the losing writer gets back and what a subscriber sees.
 
 ## 1. Engineering invariants and repository boundaries
 
@@ -13,10 +13,11 @@ Begin with the [foundation epic](foundation.md) and its [four capability waves](
 3. **Prove enforcement.** Include a remedy in each public trait's `#[diagnostic::on_unimplemented]`. Lints can recommend `kor::spawn` and frame-owned time and IDs. Enforcement must survive a skipped lint. For every new operator, scope rule or adapter, disable its essential check in a test and show that the relevant case fails.
 4. **Respect [developer sovereignty](../../VISION.md#developer-sovereignty-in-practice).** Conventions fill the gaps left by developer intent. They never supersede it. Test each default alongside an explicit application choice. Caller input cannot grant access. Honor the scope, invariants and guarantees the developer chose. See the [sixth-law audit of all 18 decisions](../architecture/developer-sovereignty.md).
 5. **[Activate on demand](../../VISION.md#demand-driven-activation-in-practice).** Measure source work with zero, one and two consumers, then after each one leaves. Keep explicit startup and durable commitments in the test even when no live observer remains.
+6. **[Make intent executable](../../VISION.md#make-intent-executable-in-practice).** Write the caller's first attempt before choosing a mechanism. Ask a second reader to predict the effects of the actual code. Resolve differences in the contributor that owns the decision. Include the work to start the app, change a default and recover from a failure.
 
 ## 2. Cargo workspace topology
 
-The [workspace](../../Cargo.toml) contains the [`kor` library](../../core/kor/Cargo.toml), [`kor-macros`](../../core/kor-macros/Cargo.toml), [`kor-media`](../../pillars/kor-media/README.md) and [`kor-data`](../../pillars/kor-data/README.md). The [relational family](../../families/kor-data-relational/README.md) depends on Data and the LinqR SQL compiler. [SQLite](../../adapters/kor-data-sqlite/README.md) and [PostgreSQL](../../adapters/kor-data-postgres/README.md) each supply one driver. The [separate PoC 0 workspace](../../poc/0/Cargo.toml) can remove either one. The [`entity` feature](../../core/kor/README.md#give-a-model-an-identity) compiles independently of discovery. Media needs no host. The optional `discovery` feature compiles manifest choices on the build host. The `report` feature provides startup rendering independently. `launcher` combines both with an executor for applications that want KoR to drive their entry point. [Embedded hosts](../../core/kor/README.md#use-your-own-runtime) can drive the same application lifetime with no optional features. An author can depend on `kor` from the first day. Keep that import stable as the internals change. Give a responsibility a Rust module first. Split it into a crate when another consumer needs it independently, a compiler boundary requires it or keeping it together would force an unrelated dependency on an author.
+The [workspace](../../Cargo.toml) contains the [`kor` library](../../core/kor/Cargo.toml), [`kor-macros`](../../core/kor-macros/Cargo.toml), [`kor-media`](../../pillars/kor-media/README.md), [`kor-data`](../../pillars/kor-data/README.md), [Storage](../../pillars/kor-storage/README.md) and [AI](../../pillars/kor-ai/README.md), along with their current families and adapters. The [relational family](../../families/kor-data-relational/README.md) depends on Data and the LinqR SQL compiler. [SQLite](../../adapters/kor-data-sqlite/README.md) and [PostgreSQL](../../adapters/kor-data-postgres/README.md) each supply one driver. The [separate PoC 0 workspace](../../poc/0/Cargo.toml) can remove either one. The [`entity` feature](../../core/kor/README.md#give-a-model-an-identity) compiles independently of discovery. Media needs no host. The optional `discovery` feature compiles manifest choices on the build host. The `report` feature provides startup rendering independently. `launcher` combines both with an executor for applications that want KoR to drive their entry point. [Embedded hosts](../../core/kor/README.md#use-your-own-runtime) can drive the same application lifetime with no optional features. An author can depend on `kor` from the first day. Keep that import stable as the internals change. Give a responsibility a Rust module first. Split it into a crate when another consumer needs it independently, a compiler boundary requires it or keeping it together would force an unrelated dependency on an author.
 
 The root sets the Rust edition, compiler floor, licensing, publication defaults and safety lint. Each package declares its own version and the dependencies it actually uses. Share versions in `[workspace.dependencies]` as packages begin to share dependencies. Keep feature choices with the consuming package. Check the portable package by itself so a larger workspace build cannot hide an accidental feature dependency.
 
@@ -25,7 +26,7 @@ The [functional milestones](foundation.md#functional-milestones) determine when 
 ### Possible later boundaries
 
 The arrows describe possible build dependencies across the roadmap. The [capability graph](../architecture/capability-graph.md) describes what a particular application selects and runs.
-Each adapter depends on its family and the provider library it needs. The family depends on its parent capability. No parent lists all possible children. These package names are working examples. A family can begin as a module when it has no separate dependency or reuse boundary.
+The shared operations shown under Web and MCP can begin as public Data APIs. Neither entry point requires the other. Each adapter depends on its family and the provider library it needs. The family depends on its parent capability. No parent lists all possible children. These package names are working examples. A family can begin as a module when it has no separate dependency or reuse boundary.
 
 ```mermaid
 flowchart TD
@@ -52,7 +53,13 @@ flowchart TD
     Objects --> Storage["Storage"]
     Storage --> Core
     AI["Inference adapter"] --> Protocol["Compatible protocol family"] --> AIParent["AI"]
-    Contribs["Contributors such as kor-tenancy and kor-classification"] --> Core
+    Contribs["Scope contributors such as Branches"] --> Core
+    Archive["Archive contributor"] --> Data
+    App -.-> Web["Web"]
+    App -.-> MCP["MCP"]
+    Web --> Operations["Published entity operations"]
+    MCP --> Operations
+    Operations --> Data
     AIParent --> Core
 ```
 
@@ -75,7 +82,7 @@ The initial assessment used LinqR 0.4.0. Start PoC 0 from [0.4.1](https://github
 
 Keep LinqR's native rules, plans and questions. A [Rust 1.89 probe on `50987378`](../study/2026-12-29-preliminary/kor-revision-8-findings.md) exercised synthetic rows with two KoR [`Answer` implementations](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/exec.rs#L206) for `()` and `Reporting<M>`. Both use [`Dispatch`](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/exec/futures.rs#L19) and mode-specific [`QuestionAsync`](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/exec.rs#L157). Test these doc-hidden interfaces against each supported terminal and real storage. The [stock async adapter](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/exec/adapter.rs#L277) fixes the output row type. An open `AsyncFamily` blanket implementation overlaps the [`Ready` implementation](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/exec.rs#L242) and fails with `E0119`.
 
-**M0.3 establishes writer compatibility.** Identify the active version of each enforced contract on the affected tables. Check cooperating writers against it in the write transaction or behind a deployment barrier that excludes incompatible sessions. A successful startup check can go stale.
+**[M0.3](#composition-in-m03) establishes writer compatibility on each eligible source.** Identify the active version of each enforced contract on the affected tables. Check cooperating writers against it in the write transaction or behind a deployment barrier that excludes incompatible sessions. A successful startup check can go stale.
 
 At M0.4, the family submits one complete operation to the selected adapter. The SQLite adapter uses a native library and starts `BEGIN IMMEDIATE` before decision reads. The PostgreSQL adapter uses a transaction on one session with protection for all decision reads. Roll back on refusal or preview. Retire an unusable session if cleanup fails. Test cancellation before admission and after it, including a lost commit reply.
 
@@ -91,6 +98,33 @@ Start `kor-data-sqlite` and `kor-data-postgres` together. Their [shared suite](p
 
 ## 4. Delivery milestones
 
+### What each author should be able to say
+
+Start with the [P7 observations](prototype.md#p7-observations-from-the-working-tree). Follow [P7.1 through P7.3](prototype.md#p71-write-the-first-attempt) and [P8](prototype.md#p8--remove-the-examples-and-account-for-the-machinery) before treating a PoC convenience as a delivery contract. Reuse the same exercise for each milestone below. The requests are design and acceptance criteria. The implementation evidence stays with its milestone.
+
+| Stage | Give the author this request | Check the prediction against the running system |
+| --- | --- | --- |
+| M0.1–M0.2 | “Assign this ticket. Show the queue only what staff may see.” | Keep a plain method callable. Apply the same rule on a value and in a query. Check the restricted result at the store. A local projection of an unauthorized whole record fails the test. |
+| M0.3–M0.4 | “Use this staffing rule with our store. Save my edit.” | Install the requirement once. Exercise one store, then both branches in the same host. Distinguish detached creation, tracked editing and deliberate replacement. Recover the proposal on conflict. |
+| M0.5–M0.7 | “Either complete the assignment or leave it alone. Tell me why.” | Race for the last slot. Explain the refusal under current authority. Compare a transient observer with work owed after a restart. The author chooses the promise without picking an isolation level. |
+| M1 | “Let staff read this queue on the web. Let this tool submit a reply.” | Select the operation and audience independently. Check the default mask and the author's explicit output. Enabling one entry point must leave the other unpublished. |
+| M2 | “Move this catalog and tell me which clients must change.” | Keep application calls stable. Show ownership transfer, the stale writer's refusal and a failed transfer. Index advice must require a separate decision to apply it. |
+| M3 | “Prepare a draft locally. Find the original I can read.” | Make the request, destination and chosen evidence legible. Disconnect the permitted route, revoke a hit and interrupt a call. Preserve permissions and uncertainty about external effects. |
+| M4 | “Who starts receiving reminders if I lower the threshold?” | Show changed examples, registered consumers, and unknowns for opaque code. Keep possible differences separate from observed ones. Reviewing a rule starts no jobs. |
+| M5 | “Use this identity provider and keep these files in the branch library.” | Change one integration without teaching the domain its protocol. Reopen old content under the new default. Remove the optional integration and check which operation actually needs it. |
+| M6 | “Change automatic renewal and leave manual renewal alone.” | Compare first guesses, repairs and the files required to find the right owner. Confirm the unchanged path as well as the new one. |
+
+At each stage give an outside contributor the same request from the other side. What would they have to implement, and what can their caller now reuse? Record an application shortcut that merely shifts setup to every contributor as a cost.
+
+### When a chain can replace several statements
+
+Use the [P7.1 comparisons](prototype.md#p71-write-the-first-attempt) whenever a delivery example composes work. Keep the [explicit call](../study/2026-12-31-intent/async-pipelines.md#use-todays-types-as-the-control) alongside a proposed shortcut until the same resource use, visible results and recovery have been demonstrated.
+
+- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L385-L393) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
+- **M1 and M2 · Reads and transfer.** Preserve the source's ability to apply permits, filtering, ordering, projection and limits before fetching records. Never replace native or streamed transfers with whole-object materialization just to use a common verb.
+- **M3 · Generation and search.** Let a caller use a supplied image without model access. For generated content, expose who selects the model, approves disclosure, names a result and chooses indexed fields. Interrupt between independent effects. A Rust future cannot supply a durable receipt or determine whether a lost response is safe to retry.
+- **M4 through M6 · Evidence.** Explain declared and observed work separately. Remove optional contributors, repeat the direct path and measure the cost of a second author implementing the same vocabulary. Include diagnostic quality, imports, allocation and extra I/O in the comparison.
+
 ### Milestone 0 · Save a ticket and protect the last slot (`M0.1` to `M0.7`)
 
 [PoC 0 evidence](prototype.md#p1-related-write-evidence) now covers direct saves competing for the last slot, an assignment racing a capacity reduction and an audit before adoption. The current `Agent::limit` declaration supplies the queryable rule. Commands, deletion and restore remain open.
@@ -103,15 +137,51 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 |---|---|
 | **M0.1 · Domain** | Generate the conventional identity before persistence. Exercise explicit business keys, `#[protected]` hints, ordinary business methods and per-instance `Tracked<T>` provenance. Keep the pure build independent of storage. |
 | **M0.2 · Expression** | Keep inherent LinqR rules on values and proxies. Use `ticket.needs_attention()` and `Ticket::query(\|t\| t.needs_attention()).all().await?` across crates. Bind the concrete single-row policy. Compile a `#[view(Ticket)]` with an optional nested path and refuse unapproved disclosure. |
-| **M0.3 · Data composition** | Use the same typed composition for `app.with(domain)` and a domain selected through the F7.1 convention. Bind module policies and enforced relationships independently of published views. Reject missing or ambiguous owners. Derive each writer's required contracts from these bindings. Data combines `LogicalPlan::needed_fields` with relationship, tenancy and deletion facts. Check fixed requirements at build and actual scope, route and ad hoc queries when bound. |
+| **[M0.3a · Scope contributor](#composition-in-m03)** | An outside crate can require a branch. Data and a storage consumer honor it independently. |
+| **M0.3b · Entity routing** | Given those requirements and the chosen stores, bind the right adapter for each concurrent operation in one host. Preserve the identity of the actual source on a tracked edit. |
+| **M0.3c · Data pipeline** | Combine the bound source, scope, domain rules and an independent Archive contribution. Carry the read and write cases through M0.4–M0.7. |
 | **M0.4 · Persistence** | Exercise both KoR relational adapters through one mapping and save contract. Read complete values and revisions in one snapshot. Expose committed observations only and recover proposals on refusal. Reject indivisible work across different transaction owners, even on the same engine. |
 | **M0.5 · Guarantees** | Execute each attempt in one transaction on the selected adapter. Protect affected parents and decision reads. Check final state in business scope, read stability and active-owner entry. Pin time and IDs for replay. |
 | **M0.6 · Consequences** | Commit required outbox rows with the write, even without listeners. After commit use the foundation's watches to route relevant changes, reauthorize and apply `selection.change`. Run reaction work outside the lock and recheck eligibility and revision before saving the result. |
 | **M0.7 · Explanation** | `kor explain` reads actual bindings and refusals. `kor verify` reports undecidable single-row cases as unknown. `kor diff` distinguishes possible changes from observed changes. Removing the CLI leaves enforcement intact. |
 
+#### Composition in M0.3
+
+**Acceptance plan.** The [P7 probes](prototype.md#what-p7-hands-to-the-four-stars) stop at two hosts and the inputs a contributor can declare. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [today's single binding](../../pillars/kor-data/src/lib.rs#L62-L92) as the control. Use real stores provisioned by the host.
+
+Use the same typed composition with `app.with(domain)` and the F7.1 convention. Bind policies and enforced relationships independently of publication. Install the staffing relationship once. Derive the required contracts for both writers. Reject missing or ambiguous fixed owners at build. Check decisions that depend on a call when the relevant facts are available.
+
+##### M0.3a · Let another crate require a branch
+
+Build Branches outside the entity and framework crates. It declares which subjects require a branch and supplies the current value from an established membership. Keep a shared catalog outside that requirement. Start on one store with both branches.
+
+- Give East and West concurrent requests. Check lookup, counts and a write in each. A nested operation restores the enclosing branch on return or cancellation. A background task with no required branch must refuse before accessing either store. An application that never opted in still works.
+- Let an independent storage consumer apply the same requirement to its own mapping of attachment names to immutable versions. Give both branches `report.pdf`. Verify the contents, then remove Storage and repeat the Data cases.
+- Repeat with tenancy supplied through the same public contribution path. Today's [default tenant](../../pillars/kor-data/src/record.rs#L17-L32) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
+
+##### M0.3b · Choose the source for this operation
+
+Keep the branch declaration. Give East and West separate SQLite files, then give West PostgreSQL. Run both requests through one host without restarting. Verify the persisted contents independently. Repeat with a single default and no branch routing. Keep [field placement](prototype.md#p5-destination-evidence) independent.
+
+- Exercise a host default, a model choice, a branch placement and an explicit application choice within the allowed scope. Give the model a different default from the host. Apply a required branch placement to that model. Verify that a permitted explicit choice wins over a preference and cannot bypass required isolation. Record which choice won and why. An unknown, unauthorized or incompatible explicit destination fails without falling back. Check the actual adapter's capabilities before effects.
+- Load in East and try to save in West. Separately, change East's destination after loading. Use identical keys and matching revision values on two fresh stores to expose a check that compares only the key, revision or outer router. Preserve the edit on refusal. Both originals survive.
+- Bind an indivisible command to one actual transaction owner. Reject a split even when both stores use the same adapter. With M0.6, change the route during a subscription. It must never compare answers from different stores as changes to the same queue.
+
+##### M0.3c · Compose the Data pipeline
+
+Add Archive from a third-party crate with no knowledge of Branches. Test both installation orders. Data owns how contributions combine at each operation. Try typed declarations and existing LinqR questions first. Justify any new connector with a failing outside consumer.
+
+| Operation | Evidence to collect |
+| --- | --- |
+| Read | Combine required scope, live membership and row permissions before sorting, paging or counting. Include `LogicalPlan::needed_fields`, relationship keys and any lifecycle facts the store needs. Hide the first candidate behind each restriction in turn. Check lookup, projection and count against the same allowed keys. Including archived records relaxes only Archive. |
+| Write | Stamp the applicable branch, reject a conflicting one and check the authoritative prior state. Compare direct save, explicit upsert, command, deletion and restore as M0.4–M0.5 land. Exercise an independent rule through each applicable path. Count every active assignment in business scope, including those hidden from the caller. |
+| Observe | In M0.6, compare the committed queue with a fresh authorized query after archive and restore. A rollback sends nothing. Durable obligations survive zero listeners. Remove optional async helpers and repeat the direct operations. |
+
+**Exit across M0.4–M0.7.** Extend [cases 5–8, 13, 19 and 23](#m0-acceptance-cases) with these variations. Include a deliberate break in branch filtering, binding identity and lifecycle composition. Show the contributor origin and effective route in the explanation without revealing private values. Repeat the plain Todo application on a fresh store with Branches and Archive absent. An existing store requiring those contracts still rejects an incompatible writer. Carry the same branches into [M1](#the-entitycontroller-test).
+
 #### M0 contracts
 
-**Identity and construction.** A small declarative `new!(Todo { title, done: false })` supplies only the generated ID. Allocate it before the first save from the same replay-aware source as `TodoId::new()`. Reject an explicit `id` or `..base` in the helper. Use ordinary Rust literals to supply an ID or a business key. Leave missing business fields to Rust's required-field diagnostics.
+**Identity and construction.** A small declarative `new!(Todo { title, done: false })` supplies only the generated ID. Allocate it before the first save from the same replay-aware source as [`TodoId::fresh()`](../../core/kor/README.md#give-a-model-an-identity). Reject an explicit `id` or `..base` in the helper. Use ordinary Rust literals to supply an ID or a business key. Leave missing business fields to Rust's required-field diagnostics.
 
 Generate a concrete nominal key such as `AgentId`, transparent over UUIDv7. `Id<T>` names `<T as HasKey>::Key`. Honor an explicit `#[key]` field's Rust type verbatim. Resolve the target of `Option<Id<Agent>>` from the declaration. Use the target's declared key in inverse queries, including a non-`id` field such as `Country.code`. Require neither a redundant `#[to]` nor a handwritten conventional `id` field.
 
@@ -127,7 +197,7 @@ Keep views plain, even when they contain a key. Exposing a full revision or an e
 
 | Receiver and operation | Observed fact | Required result |
 | --- | --- | --- |
-| `todo.save().await` on `T` | No observed revision | Atomically create only if the scoped key is absent. Return `Tracked<T>` after commit. On a conflict return the unsaved value through `SaveError::recover()`. |
+| `todo.save().await` on `T` | No observed revision | Atomically create only if the scoped key is absent. Return `Tracked<T>` after commit. On a conflict return the unsaved value in [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L284-L288). |
 | `todo.save().await` on `Tracked<T>` | Observed identity, scope, route and revision | Require the same identity, scope and route. Replace only a live row matching that revision. Preserve edits on refusal. Publish the next stamp only after commit. |
 | `todo.upsert().await` on `T` | Explicit intent to create or replace | Insert when absent or replace a live row after reading its authoritative pre-image in the transaction. Reconcile consequences against that pre-image. |
 | Restore | A retained tombstone and authority to restore | Require explicit restoration. Neither save nor upsert revives a tombstone. Apply the same entry and capacity checks as a new active assignment. |
@@ -144,11 +214,11 @@ Compare the original and final active owners for each ticket in scope. A missing
 
 **Storage.** The author declares one domain type. Generate private mappings only where storage needs additional fields. Preserve every stored field on complete reads. [Defaulting a skipped field](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr-macros/src/derive/struct_derive.rs#L221) can silently replace a saved draft with `None`.
 
-**Watches and reactions.** A private edit changes the stored revision even when the public projection is identical. Compare permitted values by stable key for delivery. Recheck the full observed revision for pending work. [`Track`](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/adapters/linqr-stream/src/keyed.rs#L696) calls `ExecAsync` directly. Check authority before each read and again before delivery, including when [a refresh was already pending](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/adapters/linqr-stream/src/changes.rs#L127). End a revoked watch with `AccessDenied`. Treating revocation as an empty snapshot could [send old values in exit events](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/adapters/linqr-stream/src/keyed.rs#L222).
+**Watches and reactions.** A private edit changes the stored revision even when the public projection is identical. Compare permitted values by stable key for delivery. Recheck the full observed revision for pending work. [`Track`](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/adapters/linqr-stream/src/keyed.rs#L696) calls `ExecAsync` directly. Check authority before each read and again before delivery, including when [a refresh was already pending](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/adapters/linqr-stream/src/changes.rs#L127). End a revoked watch with a typed refusal, currently [`WatchError::Revoked`](../../pillars/kor-data/src/watch.rs#L37). Treating revocation as an empty snapshot could [send old values in exit events](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/adapters/linqr-stream/src/keyed.rs#L222).
 
 #### M0 acceptance cases
 
-Use the same 25 cases on both engines wherever a store participates. Run pure compile-time cases once. Record failures or missing prerequisites per engine. Use local permits and revoke them at controlled points without an HTTP server. Cases 12 and 24 need one real inference route for the [drafting example](../guides/support.md). A [thumbnail job](prototype.md#a-real-reaction-and-a-live-answer) can exercise the same recovery mechanism in PoC 0 but cannot close those cases. The wider provider matrix belongs to later milestones. [Case 26](#case-26-index-advice) checks index advice.
+Use the same 25 base cases on both engines wherever a store participates. The [M0.3 variations](#composition-in-m03) also exercise both adapters in a single host. Run pure compile-time cases once. Record failures or missing prerequisites per engine. Use local permits and revoke them at controlled points without an HTTP server. Cases 12 and 24 need one real inference route for the [drafting example](../guides/support.md). A [thumbnail job](prototype.md#a-real-reaction-and-a-live-answer) can exercise the same recovery mechanism in PoC 0 but cannot close those cases. The wider provider matrix belongs to later milestones. [Case 26](#case-26-index-advice) checks index advice.
 
 | Case | Required observation |
 | --- | --- |
@@ -159,7 +229,7 @@ Use the same 25 cases on both engines wherever a store participates. Run pure co
 | 5. Restricted caller | Allow complete reads of permitted rows. Hide one same-tenant ticket that would sort first. Compare complete and projected reads after remapping and limiting to one. Both return the first permitted ticket. The hidden ticket still counts toward capacity. |
 | 6. Tenant-local IDs | Equal IDs in different tenants affect only their own records and counts. A task missing required scope refuses access even if it bypassed `kor::spawn`. |
 | 7. Restore | Restoring a deleted ticket rechecks capacity even when its assignee is unchanged. |
-| 8. Canceled edits and revocation | With no listeners, a real entry commits its required job. Priority `3 → 10 → 3` emits no membership job or stream event. Preserve two equal explicit occurrences. Run the [watch cases](foundation.md#watch-acceptance-cases) with two filters. Revoke access before refresh and verify no query starts. Revoke during a read and discard its result. Both watches end with `AccessDenied` and no synthetic exits. |
+| 8. Canceled edits and revocation | With no listeners, a real entry commits its required job. Priority `3 → 10 → 3` emits no membership job or stream event. Preserve two equal explicit occurrences. Run the [watch cases](foundation.md#watch-acceptance-cases) with two filters. Revoke access before refresh and verify no query starts. Revoke during a read and discard its result. Both watches report revocation with no synthetic exits. |
 | 9. Rollback | No caller can use a provisional revision from a failed transaction. |
 | 10. Cancellation before commit | When the transaction aborts, no rows, effects or success receipt survive. After admission the worker may finish even if the caller stops waiting. |
 | 11. Cancellation after commit | For a command promising recovery, retrieve the receipt by operation identity without repeating effects. An ordinary save without a receipt cannot infer success from a duplicate key. |
@@ -184,6 +254,21 @@ Use the same 25 cases on both engines wherever a store participates. Run pure co
 
 Give a team an HTTP API, live updates over SSE and MCP tools from the operations it chooses to publish. The team should be able to test who can use each operation without writing a controller for every entity.
 
+#### The EntityController test
+
+> Give the team a REST API for its task list. Later, let supervisors assign a ticket from their branch queue.
+
+Reproduce the small authoring cost of [Koan's controller](../architecture/capability-graph.md#source-evidence). Use the [M0.3 app](#composition-in-m03) and a separate Todo resource. Keep the same domain, scope requirements, providers and Data operations. Start with no public routes or tools. Today's [`manage::<T>()`](../../pillars/kor-data/src/lib.rs#L34-L91) assembles policy and is already called by `store` and `read_from`. The [one-line REST sketch](../study/serving.md#what-an-application-author-should-experience) sets an authoring budget. Its spelling is open. Publication must neither register Data twice nor grant a caller access.
+
+| Step | What the author decides | Acceptance |
+| --- | --- | --- |
+| M1.1 · Conventional resource | Publish Todo to a team over REST in one declaration. | Inherit listing, keyed lookup, create, conditional edit and removal where supported and granted. Separate writable inputs from returned fields. A stale edit preserves the proposal. Keep the same rules as local saves without a controller per model. |
+| M1.2 · Named operation | Publish the [triage rule and view](../guides/support.md#share-a-view-across-http-mcp-and-a-live-stream) to supervisors. Offer assignment without general edit rights. | A known ID cannot widen membership. Bind branch, source, row and field grants before filter, count, order, page or relationship expansion. Inspect the actual provider work on a large queue. A bounded page after fetching the entire table fails. Unsupported requests fail explicitly. |
+| M1.3 · Independent delivery | Choose REST, a live answer or an MCP tool for a published operation. | Run Web alone, MCP without Web, then both with matching grants. Assigning ticket 43 removes it from triage. Recheck membership at execution, including after preview. Compare authorized answers, refusals and action effects. The live queue returns the complete permitted set up to 500 rows or reports incompleteness. |
+| M1.4 · Change and removal | Make the resource read-only, then remove Web. | A POST that queries still works. Writes disappear from OpenAPI, generated clients and MCP discovery. Reject stale mutation requests at execution. Removing Web leaves permitted MCP calls working. Removing both leaves direct edits subject to the same Data rules. |
+
+Keep the audience and accepted operation independent of the wire format. Have a third-party crate invoke the same permitted operation through public APIs with Web and MCP absent. It must need no private controller state or duplicated membership check. Check that rendering cannot widen the answer. A [local view of a whole-record watch](../../pillars/kor-data/src/watch.rs#L9-L16) requires full read rights today. Demonstrate projection under restricted grants at the store before claiming the public queue works.
+
 - **`kor-web` (`Axum`) and `kor-auth`.** Derive read, write and transition routes (`GET /tickets/needs-attention`, `POST /tickets/{id}/assign`). Support `KeyedView` SSE, RFC 9457 refusals, `Posture` gates, ES256/EdDSA bearer auth and a `DevelopmentOnly` `/auth/dev` persona switcher. Describe permitted inputs and published answers separately in OpenAPI 3.1 and the zero-build `/_kor/client.mjs` with `.d.ts`.
 - Build `kor-mcp` with `linqr-wire` and `linqr-codec` over stdio and Streamable HTTP. Describe typed IDs with `x-kor-reference`. Expose permitted entity queries and `#[command]` preview and apply tools. Measure a two-tool discovery and execution mode against the full tool list.
 - Test explicit field encryption at rest in `kor-classification` with `#[classified(encrypt_at_rest)]`, authenticated encryption and scope-bound keys. Refuse unsupported substring and range queries on ciphertext at `app.build()`. Use `kor-telemetry` to connect `linqr-tracing` to `tracing` and OpenTelemetry over OTLP.
@@ -196,7 +281,9 @@ Give a team an HTTP API, live updates over SSE and MCP tools from the operations
 
 ### Milestone 2 · Move an existing application between stores
 
-Try moving the same domain model between relational, document, key-value and columnar stores. Record which operations transfer unchanged and where an adapter must refuse a request.
+Extend [M0.3b](#composition-in-m03) to branches on different families. Exercise the common operations on MongoDB and a relational store in one host. Request a guarantee unavailable on one route. Only that operation should refuse. Selecting among provisioned sources leaves existing data in place.
+
+Separately, try moving the same domain model between relational, document, key-value and columnar stores. Record which operations transfer unchanged and where an adapter must refuse a request.
 
 - **Providers.** Extend the SQLite and PostgreSQL suite to existing schemas and partitions. Expand MongoDB coverage. Exercise key-value, document and columnar families with KoR adapters for redb, JSON documents and Parquet. On PostgreSQL, serialize affected parents with a lock or guarded revision advance. A decision about a population, including the absence of a match, needs serializable protection or an equivalent guarantee before its first decision read. Refuse unsupported operations and bound retries to replay-safe work. Only accept `#[unique_per]` when the adapter can enforce the scoped constraint.
 - Use `ParadigmShift` to exercise `Data::partition("2026_12")`. Bind physical relations through `relations: &[String]`, provision partitions separately and retain the partition on shared Outbox entries. Try an existing table with `#[relational]`, two-way `#[stored(...)]` codecs and `StorageLifecycle::External` to prevent schema changes.
@@ -237,6 +324,8 @@ Use the same rule change to test what a reviewer can predict, which failures can
 
 Test a standalone application first. Then enable the integrations it needs and verify what happens when an optional service disappears.
 
+Reuse [Branches](#composition-in-m03) in an outside crate. Carry the same branch through a job, an attachment lookup, a cache key and a vector search. Seed matching IDs and names in both branches. Inspect the returned bytes and search candidates as well as the final answer. Remove each optional consumer independently. Keep the scope declaration and entity unchanged.
+
 - Exercise durable `Identity` and `Membership` records, OIDC and an embedded OAuth 2.1 server with PKCE and device authorization for MCP clients. Test local storage and S3 with SigV4, including safe `BlobRef` cleanup after commit. Keep tenant scope in cache keys across local, SQLite and Redis caches. Check optional worker notifications over Redis, NATS and AMQP.
 - **`kor-koi` and WASM.** An optional `koi-wire` contributor registers post-quantum HTTPS routes, maps verified Koi `ML-DSA-65` member identities into `CallerAuthority`, advertises MCP tools and discovers enrolled S² LAN GPU nodes. Discovery leaves the application’s model routing choices intact. Certify pure `wasm32-unknown-unknown` domain builds against the same single-row policies as native builds.
 
@@ -247,7 +336,7 @@ Test a standalone application first. Then enable the integrations it needs and v
 Publish the methods and results, including regressions and limits. A smaller diff counts only if both applications still meet the same business requirements.
 
 - Compare ten successive product changes in idiomatic `axum` with `sqlx` and in KoR (`V0` to `V10`). Start with a queue and introduce tenancy, branch scope, soft deletion, MCP, SSE and an AI draft reaction. Change a rule over 2,000 rows and archive older partitions in Parquet. Record these measures for both implementations.
-  1. Coding-agent tokens for input context, generated changes and compiler repairs.
+  1. Coding-agent tokens for input context, generated changes and compiler repairs. Preserve the initial attempt from a human and an agent before either sees the example. Record which attempts compiled, which predicted effects matched, the first useful diagnostic and the number of unrelated files needed for repair.
   2. Tokens spent on MCP tool definitions and query responses at runtime.
   3. Incremental `cargo check` time, binary size and resident memory.
   4. First-pass results on six fault tests covering contention, write skew, revocation, crashes and deployment storms.

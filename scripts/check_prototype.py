@@ -1,0 +1,151 @@
+"""Remove later contributors, repeat P1 and P2, and optionally break one owner at a time."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+POC = Path("poc/0")
+
+
+def read(path):
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def copy_inputs(work):
+    for base in (Path("."), POC):
+        source, target = ROOT / base, work / base
+        target.mkdir(parents=True, exist_ok=True)
+        members = read(source / "Cargo.toml")["workspace"]["members"]
+        if base == POC:
+            members = [
+                m for m in members
+                if read(source / m / "Cargo.toml")["package"]["name"].startswith(("p1-", "p2-"))
+            ]
+        manifest = (source / "Cargo.toml").read_text(encoding="utf-8")
+        manifest = re.sub(r"(?m)^members = \[[^\]]*\]", "members = " + json.dumps(members), manifest)
+        (target / "Cargo.toml").write_text(manifest, encoding="utf-8")
+        shutil.copyfile(source / "Cargo.lock", target / "Cargo.lock")
+        for member in members:
+            package, copy = source / member, target / member
+            copy.mkdir(parents=True)
+            if (package / "src").exists():
+                shutil.copytree(package / "src", copy / "src")
+            for name in ("Cargo.toml", "README.md"):
+                if (package / name).exists():
+                    shutil.copyfile(package / name, copy / name)
+            if (base == POC or member == "pillars/kor-media") and (package / "tests").exists():
+                shutil.copytree(package / "tests", copy / "tests")
+
+
+def versions(lock):
+    return {(p["name"], p["version"], p.get("source")) for p in read(lock)["package"]}
+
+
+def prepare(work):
+    copy_inputs(work)
+    # Only the reduced workspace needs a new lock. Limit metadata to the host's cache.
+    info = subprocess.check_output(["rustc", "-vV"], text=True)
+    host = next(line[6:] for line in info.splitlines() if line.startswith("host: "))
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--offline", "--format-version", "1", "--filter-platform", host],
+        cwd=work / POC,
+    ))
+    added = versions(work / POC / "Cargo.lock") - versions(ROOT / POC / "Cargo.lock")
+    if added:
+        raise AssertionError(f"Subtraction introduced dependencies {added}")
+    for package in metadata["packages"]:
+        if package["source"] is None and not Path(package["manifest_path"]).resolve().is_relative_to(work):
+            raise AssertionError(f"Escaped the copy via {package['manifest_path']}")
+    print("Retained", *sorted(p["name"] for p in metadata["packages"]
+                               if p["id"] in metadata["workspace_members"]), flush=True)
+
+
+def test(work, package, *flags, provider=None, failure=None):
+    command = ["cargo", "test", "--frozen", "-p", package, *flags]
+    if provider:
+        command = [sys.executable, "-B", str(ROOT / f"scripts/check_{provider}.py"), *command]
+    print("Running", *command, flush=True)
+    result = subprocess.run(
+        command, cwd=work if package == "kor-media" else work / POC,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+    )
+    if failure is None:
+        if result.returncode:
+            sys.exit(result.stdout)
+    elif (result.returncode != 101 or f"test {flags[-1]} ... FAILED" not in result.stdout
+          or failure not in result.stdout):
+        sys.exit(f"Expected {failure!r} in the named failing test.\n{result.stdout}")
+    else:
+        print("Detected", failure, flush=True)
+
+
+def mutate(work):
+    # Each change must compile and trip the specific public observation.
+    cases = [
+        ("pillars/kor-data/src/record.rs", "old.key != key", "old.key.len() != key.len()",
+         "p1-relational", "records", "sqlite", "Error::KeyChanged"),
+        ("pillars/kor-data/src/provider/managed.rs",
+         "if let Some(visible) = visible {", "if let Some(visible) = visible.filter(|_| false) {",
+         "p1-relational", "permit", "sqlite", "left: 1\n right: 2"),
+        ("families/kor-data-relational/src/mapping.rs",
+         "if actual != self.unique {", "if actual.len() > self.unique.len() {",
+         "p1-relational", "unique", "sqlite", "right: Err(Schema)"),
+        ("pillars/kor-storage/src/lib.rs",
+         "if !Arc::ptr_eq(&self.0, &other.0) {", "if self.identity() != other.identity() {",
+         "p2-storage", "copy", "copy_preserves_bytes_and_respects_the_transfer_boundary",
+         "unwrap_err()` on an `Ok` value"),
+        ("families/kor-data-relational/src/write.rs",
+         "if let Some(content) = &content {", "if let Some(content) = content.as_ref().filter(|_| false) {",
+         "p2-placement", "placement", "restart", "rename exited with"),
+    ]
+    for name, before, after, package, suite, case, failure in cases:
+        file = work / name
+        original = file.read_bytes()
+        if original.count(before.encode()) != 1:
+            raise AssertionError(f"Expected a single {before!r} in {name}")
+        try:
+            file.write_bytes(original.replace(before.encode(), after.encode()))
+            test(work, package, "--test", suite, "--", "--exact", case, failure=failure)
+        finally:
+            file.write_bytes(original)
+
+
+def check(work, args):
+    prepare(work)
+    test(work, "kor-media", "--test", "thumbnail")
+    for package in ("p1-domain", "p1-completion", "p1-staffing", "p1-records", "p1-questions",
+                    "p1-relational", "p2-storage", "p2-placement"):
+        test(work, package)
+    # Separate invocations keep native-copy and file placement from leaking across proofs.
+    test(work, "p1-records", "--no-default-features")
+    test(work, "p2-storage", "--no-default-features")
+    test(work, "p2-placement", "--features", "storage")
+    if args.postgres:
+        test(work, "p1-relational", "--all-features", provider="postgres")
+        test(work, "p2-placement", "--all-features", provider="postgres")
+    if args.mongodb:
+        test(work, "p1-document", provider="mongodb")
+    if args.mutate:
+        mutate(work)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--postgres", action="store_true", help="repeat against disposable PostgreSQL")
+    parser.add_argument("--mongodb", action="store_true", help="repeat against disposable MongoDB")
+    parser.add_argument("--mutate", action="store_true", help="require each deliberate break to fail")
+    args = parser.parse_args()
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix="prototype-", dir=target) as directory:
+        os.environ["CARGO_NET_OFFLINE"] = "true"
+        os.environ["CARGO_TARGET_DIR"] = str(Path(os.environ.get("CARGO_TARGET_DIR", directory + "/target")).resolve())
+        check(Path(directory), args)

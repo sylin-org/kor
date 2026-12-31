@@ -1,6 +1,6 @@
 # Serving a business capability in KoR
 
-[Study index](2026-12-29-preliminary/README.md) · [Independent review brief](2026-12-29-preliminary/kor-serving-business-capabilities-review-prompt.md) · [Founding laws](../../VISION.md#seven-founding-laws)
+[Study index](2026-12-29-preliminary/README.md) · [Independent review brief](2026-12-29-preliminary/kor-serving-business-capabilities-review-prompt.md) · [Founding laws](../../VISION.md#eight-founding-laws)
 
 **Design proposal.** [Revision 8](../architecture/decisions.md#6-revision-8-decision-ledger) remains the engineering baseline. The Rust below sketches the experience under review. The names, defaults and chaining are open questions. KoR has no running implementation of this surface.
 
@@ -23,6 +23,8 @@ app.manage::<Todo>().web().restful();
 ```
 
 The team can list tasks, find one, create it, correct it and remove it within its authority. A stale edit preserves the proposed change and reports a conflict. The author writes no controller, repository, request schema, pagination loop or concurrency handler. Removing this line leaves local saves and their invariants intact.
+
+**Current API check.** [Data already uses `manage::<T>()`](../../pillars/kor-data/src/lib.rs#L34-L92) to assemble the model's rules. Both `store` and `read_from` call it. Treat the chain here as a first attempt at the author's sentence. The [M1 test](../plans/delivery.md#the-entitycontroller-test) asks for one publication decision on an already bound model. Installing a store alone opens no route.
 
 The three words should earn their place independently.
 
@@ -96,17 +98,17 @@ app.for_role(Role::Supervisor)
 
 The proposal adds a named collection and a deliberate connection to a [managed command](../guides/support.md#coordinate-entities-in-one-indivisible-command). Here `.action(assign)` denotes that connection. Rust's ordinary function value alone does not establish a command's schema, its authority or how to bind a target. The concise spelling needs review. A command can also stand alone.
 
-**The collection has its own meaning.** `GET /triage`, `GET /triage/42`, a tool lookup and the live subscription all respect membership and caller scope. Additional filters can narrow the collection. A known ID cannot widen it. The server may evaluate the hidden stage to determine membership without granting callers arbitrary queries over stage. The author must still decide whether membership itself reveals something sensitive.
+**The collection has its own meaning.** `GET /triage`, `GET /triage/43`, a tool lookup and the live subscription all respect membership and caller scope. Additional filters can narrow the collection. The [sample queue](../guides/support.md#enforce-a-rule-across-write-paths) includes ticket 43. Looking up ticket 42 through this collection must fail even when a supervisor knows the ID. The server may evaluate the hidden stage to determine membership without granting callers arbitrary queries over stage. The author must still decide whether membership itself reveals something sensitive.
 
-**The action has a narrower grant than editing.** The web client might offer `POST /triage/42/assign`. An assistant could discover that ticket 42 supplies the target and an agent still needs to be chosen. Discovery promises an action the caller can request. Preview answers a specific proposal within current disclosure limits. Only commit settles the assignment. A separate invocation elsewhere must establish its own authority.
+**The action has a narrower grant than editing.** The web client might offer `POST /triage/43/assign`. An assistant could discover that ticket 43 supplies the target and an agent still needs to be chosen. Discovery promises an action the caller can request. Preview answers a specific proposal within current disclosure limits. Only commit settles the assignment. A separate invocation elsewhere must establish its own authority.
 
 **A live answer needs a definition of completeness.** Here `.live()` stands for the desired experience. The [existing walkthrough](../guides/support.md#share-a-view-across-http-mcp-and-a-live-stream) explicitly promises a complete set up to 500 rows or an error. Keep that choice visible wherever a full queue, ranked window and paged result could be confused. Recheck authority on refresh and delivery. A change confined to protected text leaves this view quiet.
 
-### Ticket 42 disappears on success
+### Ticket 43 disappears on success
 
-1. A supervisor sees ticket 42 in triage. The assistant previews assignment to Sam, who has one slot left. The preview reserves nothing.
+1. A supervisor sees ticket 43 in their branch’s triage queue. The assistant previews assignment to Sam, who has one slot left. The preview reserves nothing.
 2. Another worker takes that slot. Applying the proposal must recheck current authority, queue membership and capacity. The capacity check counts assignments across the full business scope, including rows the supervisor cannot see. Refusal discloses only what the caller may learn.
-3. With capacity available, assignment commits. Ticket 42 leaves triage. The caller can receive a permitted success receipt, the authorized live view loses one member and a later lookup through triage cannot return that ticket. No continuing right to read the assigned ticket is implied.
+3. With capacity available, assignment commits. Ticket 43 leaves triage. The caller can receive a permitted success receipt, the authorized live view loses one member and a later lookup through triage cannot return that ticket. No continuing right to read the assigned ticket is implied.
 4. Contrast revocation while a response is pending. Discard the undeliverable result and stop the watch. Reporting that every ticket left would describe a business change that never happened.
 
 This case separates permission to discover, preview, act and observe an outcome. It also shows why the collection predicate applies to the target **before** this action. Requiring the result to stay in triage would prohibit the very action the supervisor needs.

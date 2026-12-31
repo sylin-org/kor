@@ -4,7 +4,7 @@ Your fifth-law review changed our minds on nominal identities and detached saves
 
 ## Read in this order
 
-1. Start with the [application walkthrough](../../../README.md) and [founding laws](../../../VISION.md#seven-founding-laws). Sketch the smallest Todo you would want to maintain before reading our conclusions.
+1. Start with the [application walkthrough](../../../README.md) and [founding laws](../../../VISION.md#eight-founding-laws). Sketch the smallest Todo you would want to maintain before reading our conclusions.
 2. Revisit [your fifth-law review](kor-fifth-law-review.md) and compare the [prior decisions](kor-revision-5-record.md) with the [Revision 6 ledger](kor-revision-6-record.md#6-revision-6-decision-ledger). Use this ledger as the baseline for this review. Earlier review documents preserve the competing proposals.
 3. Reproduce the [compiler and runtime findings](kor-revision-6-findings.md) where they affect your verdict. Read the [M0 contracts and 21 cases](../../plans/delivery.md#m0-contracts) and the [contributor guidance](../../../AGENTS.md). The baseline is the sibling [LinqR](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/README.md) checkout at `50987378`. Record any checkout drift before drawing conclusions.
 

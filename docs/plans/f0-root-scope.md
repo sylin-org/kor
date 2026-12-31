@@ -1,14 +1,18 @@
 # F0 · App and the root scope
 
-[Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Seven founding laws](../../VISION.md#seven-founding-laws)
+[Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Eight founding laws](../../VISION.md#eight-founding-laws)
 
 Can a team use Accounting on its own, then put it inside an ERP without changing Accounting or accidentally starting another host?
 
 Each `App` establishes one root scope. The [current library](../../core/kor/README.md) implements F0 and [F1](foundation.md#f1--retain-declarations-and-their-owners). See [what the implementation proved](#what-the-implementation-proved) for the checks and limits.
 
+### The first thing an author should try
+
+Under [law eight](../../VISION.md#make-intent-executable-in-practice), start with “run my function” or “reuse Accounting in this app.” Give the author a function or a reusable definition. Show the root and installation path when the question changes to “which Accounting did this call use?” Building a second host must never switch the first caller's active application. The [foundation review](foundation.md#revisit-the-foundation-from-the-call-site) repeats this question with scopes, asynchronous work and independent contributors.
+
 ## F0.0 Portable workspace
 
-The [virtual workspace](../../Cargo.toml) names one [library](../../core/kor/Cargo.toml). Rust 1.89, edition 2024 and resolver 3 match LinqR's baseline. The [crate root](../../core/kor/src/lib.rs) forbids unsafe code. At F0.0 the library exported no operations and had no dependencies. F0.8 added LinqR 0.4.1 for structural inspection.
+At F0.0 the [virtual workspace](../../Cargo.toml) named one [library](../../core/kor/Cargo.toml). Rust 1.89, edition 2024 and resolver 3 match LinqR's baseline. The [crate root](../../core/kor/src/lib.rs) forbids unsafe code. At F0.0 the library exported no operations and had no dependencies. F0.8 added LinqR 0.4.1 for structural inspection.
 
 The first local run used the F0.0 working tree on top of `a8b201f`. The observations in this table describe that initial baseline.
 

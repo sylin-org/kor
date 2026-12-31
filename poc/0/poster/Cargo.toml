@@ -1,0 +1,21 @@
+[package]
+name = "p7-poster"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor = { workspace = true, features = ["entity"] }
+kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
+linqr.workspace = true
+image = { version = "=0.25.10", default-features = false }
+
+[dev-dependencies]
+futures-executor = "0.3"
+kor-data = { workspace = true, features = ["blob"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
+p1-relational = { path = "../relational" }
+
+[lints]
+workspace = true

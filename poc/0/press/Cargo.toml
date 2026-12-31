@@ -1,0 +1,21 @@
+[package]
+name = "p7-press"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22.1"
+kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
+p7-marketing = { path = "../marketing", default-features = false }
+
+[dev-dependencies]
+futures-executor = "0.3"
+kor.workspace = true
+kor-data = { workspace = true, features = ["blob"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
+p1-relational = { path = "../relational" }
+
+[lints]
+workspace = true

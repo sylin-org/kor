@@ -14,7 +14,9 @@ let customer = customer.save().await?;
 
 A shop wants each email address to identify at most one customer. The application author shouldn't have to design an index for every store. When someone brings a second relational database to KoR, they shouldn't have to write the code that discovers this requirement all over again.
 
-The [first law](../../VISION.md#seven-founding-laws) applies recursively. An author consumes the work of other contributors and can make the result available to the next author on the same terms. A family is a framework for authors who share a particular set of concepts. It supplies working defaults and tests, alongside the contracts its members implement.
+The [first law](../../VISION.md#irreducible-declaration-in-practice) applies recursively. An author consumes the work of other contributors and can make the result available to the next author on the same terms. A family is a framework for authors who share a particular set of concepts. It supplies working defaults and tests, alongside the contracts its members implement.
+
+The [eighth law](../../VISION.md#make-intent-executable-in-practice) also applies at the family boundary. Ask a new provider author to state what their engine can do. Let them try the ordinary case and then replace one default. For instance, a Storage author can supply a native copy when the source and destination allow it. The caller still asks for a copy. Test that a provider inheriting the streaming path keeps the same bytes and handles a failed transfer. Expose a provider difference to callers only when it changes a choice or an observable promise.
 
 This is the adopted division of responsibilities under ADRs 001, 005, 013, 017 and 018. The [outside customer test](../../poc/0/relational/tests/unique.rs) exercises this declaration and save on both relational adapters. [PoC 0](../plans/prototype.md) keeps the other families and guarantees separate.
 
@@ -40,6 +42,8 @@ Take the same compiled application and run it once with a SQLite file and once w
 Both adapters are required implementations of the [shared relational contract](../plans/prototype.md#p1b--swap-sqlite-and-postgresql). Each runs the same suite against an independent expected result. An operation missing on either side fails that comparison. A provider-specific extension is a separate opt-in. The ordinary PostgreSQL tests must run without pgvector.
 
 The family owns the meaning of a successful save, conflict and query result within Data's contract. The adapters can use different locking strategies, SQL and physical types. A test can inspect how the engine did the work without requiring identical plans, row order without an explicit sort, or matching private revision numbers.
+
+[M0.3b](../plans/delivery.md#composition-in-m03) adds a second test. Keep both databases available in one running host. Resolve a ticket in East against SQLite and one in West against PostgreSQL. The application chooses the allowed placements. Data binds the operation to a particular source. Each family supplies its mapping, and the selected adapter must support the requested work. Neither adapter needs to know how this application decides which branch is active. This is planned work.
 
 Selecting another store never copies data. A tracked edit belongs to the binding that issued its observation. Moving an existing application requires an [explicit handoff](../plans/prototype.md#p1-offline-handoff-evidence), including a way to stop the former writers. A return to the original provider must carry the intervening edits and reject handles from the earlier deployment.
 

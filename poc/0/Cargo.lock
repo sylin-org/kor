@@ -1520,6 +1520,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "p7-exhibit"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-ai-ollama",
+ "kor-data",
+ "kor-data-relational",
+ "kor-media",
+ "p1-relational",
+ "p6-illustrator",
+ "p7-marketing",
+ "p7-press",
+]
+
+[[package]]
+name = "p7-marketing"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-media",
+ "kor-storage-file",
+ "p1-relational",
+ "p7-poster",
+]
+
+[[package]]
+name = "p7-poster"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "image",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-media",
+ "linqr",
+ "p1-relational",
+]
+
+[[package]]
+name = "p7-press"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-media",
+ "p1-relational",
+ "p7-marketing",
+]
+
+[[package]]
+name = "p7-sound"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-storage-file",
+ "linqr",
+ "p1-relational",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
