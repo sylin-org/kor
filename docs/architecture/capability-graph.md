@@ -131,7 +131,9 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires the exact inventory, a fresh destination, a way to retire previous writers and a snapshot after their final commits. The family reuses the writer requirements as the admission point. The declaration supplies both mappings. The copy includes all tenants, revisions and pending work. A destination must compare every value and recheck shared limits before admitting any writer.
 
-[A second family](../plans/prototype.md#p1c-dependencies) needs the same managed mapping from domain paths to a scoped question. The `store` feature on Data provides that step without selecting a dialect. A shared application needs scoped observations, projections and conditional writes. It has no reason to know about table layout, transaction syntax or relational cutover.
+[A second family](../plans/prototype.md#p1c-dependencies) needs the same managed mapping from domain paths to a scoped question. The `store` feature on Data provides that step without selecting a dialect. [The same caller](../plans/prototype.md#p1c-document-evidence) now works with a document collection. Its native query returns only the requested title. The document family checks nested value paths and MongoDB enforces the required shape. Neither SQL family code nor SQL drivers enter the document build.
+
+Field placement can now start with a narrower question. Which operation needs to open the bytes, and which owner can publish a new version? A title projection needs no content reader. A full record edit must preserve its content.
 
 ## App establishes the root scope
 

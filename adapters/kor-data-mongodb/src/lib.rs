@@ -1,0 +1,116 @@
+#![forbid(unsafe_code)]
+//! MongoDB sessions, BSON values and native collection checks for KoR Prelude.
+
+mod catalog;
+mod codec;
+mod write;
+
+use kor_data::{Tenant, provider::Intent};
+use kor_data_document::{Database, Error};
+use kor_data_document::{Layout, Provider, Requirement, SchemaChange};
+use linqr::ir::Scalar;
+use linqr_store::doc::{DocDialect, DocPipeline};
+use mongodb::bson::Document;
+use mongodb::error::{ErrorKind, WriteFailure};
+use mongodb::sync::Client;
+
+use std::sync::LazyLock;
+
+/// Select a database without opening a connection.
+pub fn mongodb(uri: impl Into<String>, name: impl Into<String>) -> Database<Mongo> {
+    let uri = uri.into();
+    Mongo::open(name, move || {
+        Client::with_uri_str(uri).map_err(|_| Error::Unavailable)
+    })
+}
+
+/// Reuse a caller's connection pool, authentication and command monitoring.
+pub fn from_client(client: Client, name: impl Into<String>) -> Database<Mongo> {
+    Mongo::open(name, move || Ok(client))
+}
+
+type Open = Box<dyn FnOnce() -> Result<Client, Error> + Send + Sync>;
+
+pub struct Mongo {
+    name: String,
+    client: LazyLock<Result<Client, Error>, Open>,
+}
+
+impl Mongo {
+    fn open(
+        name: impl Into<String>,
+        open: impl FnOnce() -> Result<Client, Error> + Send + Sync + 'static,
+    ) -> Database<Self> {
+        Database::new(Self {
+            name: name.into(),
+            client: LazyLock::new(Box::new(open)),
+        })
+    }
+
+    fn client(&self) -> Result<&Client, Error> {
+        self.client.as_ref().map_err(|e| *e)
+    }
+}
+
+fn driver(error: mongodb::error::Error) -> Error {
+    if error.contains_label("TransientTransactionError") {
+        return Error::Conflict;
+    }
+    let code = match error.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(e)) => e.code,
+        ErrorKind::Command(e) => e.code,
+        _ => return Error::Unavailable,
+    };
+    match code {
+        11000 | 112 => Error::Conflict,
+        121 => Error::InvalidValue,
+        26 | 48 | 85 | 86 => Error::Schema,
+        _ => Error::Unavailable,
+    }
+}
+
+impl Provider for Mongo {
+    const DIALECT: DocDialect = DocDialect::MONGODB;
+    fn ensure(&self, layout: &Layout, required: &Requirement) -> Result<SchemaChange, Error> {
+        catalog::ensure(&self.client()?.database(&self.name), layout, required)
+    }
+
+    fn query(
+        &self,
+        layout: &Layout,
+        query: &DocPipeline,
+        params: &[Scalar],
+    ) -> Result<Vec<Vec<Scalar>>, Error> {
+        let stages = codec::pipeline(&query.stages, params)?;
+        let db = self.client()?.database(&self.name);
+        catalog::verify(&db, layout)?;
+        let columns: Vec<_> = query.columns().collect();
+        let mut rows = Vec::new();
+        for result in db
+            .collection::<Document>(&layout.name)
+            .aggregate(stages)
+            .run()
+            .map_err(driver)?
+        {
+            let row = result.map_err(driver)?;
+            rows.push(
+                columns
+                    .iter()
+                    .map(|(name, ty)| codec::decode(row.get(name), *ty))
+                    .collect::<Result<_, _>>()?,
+            );
+        }
+        Ok(rows)
+    }
+
+    fn write(
+        &self,
+        layout: &Layout,
+        required: &Requirement,
+        tenant: Tenant,
+        intent: Intent,
+        values: &[Scalar],
+    ) -> Result<i64, Error> {
+        write::submit(self, layout, required, tenant, intent, values)
+    }
+}

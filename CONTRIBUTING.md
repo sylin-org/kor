@@ -130,6 +130,10 @@ cargo clippy --locked --manifest-path poc/0/Cargo.toml -p p1-relational --all-ta
 
 The first helper command builds PostgreSQL alone. The second builds both adapters. CI repeats each test command with `cargo +1.89.0 test` and checks which drivers Cargo selected. The same [session](poc/0/relational/tests/session.rs), [record](poc/0/relational/tests/records.rs) and [process](poc/0/relational/tests/process.rs) tests run on both engines. Two independent editors load the original Todo before either saves. A fresh process verifies which edit persisted.
 
+### Test the document family
+
+Use the [MongoDB fixture](poc/0/document/README.md#run-the-checks). The driver needs a replica set for managed writes. The helper supplies one on a disposable local server. The application cases in [p1-records](poc/0/records/src/lib.rs) run unchanged here and on both relational engines. Keep `p1-document` free of SQL dependencies. Check the provider's native operations separately.
+
 ### Other checks
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.

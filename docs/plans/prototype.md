@@ -68,6 +68,9 @@ flowchart TD
     Mapping --> PG["KoR PostgreSQL binding"]
     SQLite --> Common["P1a and P1b · Outside rule and swappable hosts"]
     PG --> Common
+    Data --> Doc["P1c · Document mapping and MongoDB"]
+    Doc --> Cases["Shared saves, scopes, permissions and projections"]
+    Common --> Cases
     Common --> Placement["P2 · Place a document field two ways"]
     Placement --> Interrupted["P3 · Interrupt across stores"]
     Interrupted --> Asset["P4 · Stored assets and references"]
@@ -221,6 +224,16 @@ This [offline protocol](../../families/kor-data-relational/README.md#move-an-off
 Use a real MongoDB collection and a separate document family. Repeat the scoped key, save, uniqueness, tracked conflict, query and projection cases with the same domain source. Test a nested value, including a missing field and explicit null. State which distinctions the model preserves. Show the native operation and explain any refused shape. A required operation that fails remains open.
 
 Keep three sets of checks. Data tests observable outcomes. A family tests shared mappings and conventions. The adapter tests what only its provider can do or get wrong. The document adapter must be able to run the Data checks without depending on the relational family. Removing PostgreSQL and MongoDB from the build must leave the SQLite application intact.
+
+### P1c document evidence
+
+[Three stores](../../poc/0/records/src/lib.rs) now run one application contract. [MongoDB](../../poc/0/document/tests/records.rs) uses a native compound unique index on tenant and email. Independent hosts raced to claim the same address. Reopening found only one winner. The other tenant could still claim it. The same saved questions, detached and tracked conflicts, explicit upsert and restricted projections ran on all three engines.
+
+[The actual command and reply](../../poc/0/document/tests/native.rs) show a tenant and audience filter before sorting and limiting to one row. MongoDB returned just the permitted title. A denied attachment projection sent no aggregation command. The [catalog checks](../../poc/0/document/tests/catalog.rs) removed an index, disabled validation and changed only a captured argument.
+
+[The nested case](../../poc/0/document/tests/embedded.rs) read native objects after a title edit. A missing draft and a null draft both become `None`. A draft with an empty note stays distinct from a draft with a null note. The validator rejected a present draft missing its required summary. A skipped nested field stopped the mapping.
+
+This evidence covers MongoDB 9.0 on one authenticated replica set member. The document binding supports a single record operation. The pair limit, transactional work and offline transfer remain relational. The next step needs one binary field, a choice of placement and a way to observe the bytes independently of the record.
 
 ## P2 · Persist one field two ways
 

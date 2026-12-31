@@ -1,0 +1,20 @@
+[package]
+name = "p1-document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+kor-data-document = { path = "../../../families/kor-data-document" }
+kor-data-mongodb = { path = "../../../adapters/kor-data-mongodb" }
+p1-records = { path = "../records", default-features = false }
+p1-domain.workspace = true
+linqr = { workspace = true, features = ["guard","policy"] }
+kor = { workspace = true, features = ["entity"] }
+kor-data = { workspace = true, features = ["guard"] }
+futures-executor = "0.3"
+mongodb = { version = "=3.10.2", default-features = false, features = ["compat-3-0-0", "rustls-tls", "sync"] }
+
+[lints]
+workspace = true

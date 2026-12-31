@@ -1,0 +1,20 @@
+# PoC 0 / P1c · The same authors on MongoDB
+
+[SQLite and PostgreSQL](../relational/README.md) and [MongoDB](tests/records.rs) now run the same [application cases](../records/src/lib.rs). The fixtures select the store, prepare the schema and supply an executor. The cases know only the applications.
+
+## Run the checks
+
+From the repository root with Docker running, pull the image once. The [helper](../../../scripts/check_mongodb.py) starts an authenticated single-node replica set on a random loopback port. Only the test command receives the connection string. The container and private network expire after the command.
+
+```sh
+docker pull mongo:9.0
+python -B scripts/check_mongodb.py cargo +1.89.0 test --locked --manifest-path poc/0/Cargo.toml -p p1-document
+python -B scripts/check_mongodb.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-document
+```
+
+- [Records](tests/records.rs) reuse two independent hosts, two tenants, the same address race, stale edits and permitted key lookups.
+- [Native commands](tests/native.rs) check the actual filter, sort, limit, projected fields and returned data. A denied projection sends no aggregation command.
+- [Embedded values](tests/embedded.rs) check BSON before and after an edit, missing and null values, required children and a refused partial mapping.
+- [Catalog drift](tests/catalog.rs) changes a rule argument, removes a required index and disables validation. Each change must stop the incompatible operation.
+
+The [document family](../../../families/kor-data-document/README.md) and [MongoDB adapter](../../../adapters/kor-data-mongodb/README.md) have separate responsibilities. Relational limits, pending work and offline handoff remain separate capabilities.

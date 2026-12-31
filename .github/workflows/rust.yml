@@ -127,7 +127,7 @@ jobs:
         run: |
           tree=$(cargo tree --locked -p p1-relational --prefix none)
           grep -q '^kor-data-sqlite ' <<< "$tree"
-          if grep -Eq '^(kor-data-postgres|postgres|tokio-postgres) ' <<< "$tree"; then exit 1; fi
+          if grep -Eq '^(kor-data-postgres|postgres|tokio-postgres|mongodb|kor-data-document) ' <<< "$tree"; then exit 1; fi
           cargo +1.89.0 test --locked -p p1-relational
           cargo test --locked -p p1-relational
 
@@ -155,4 +155,22 @@ jobs:
           grep -q '^kor-data-postgres ' <<< "$tree"
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings
+
+  document:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: docker pull mongo:9.0
+      - name: Run MongoDB independently of SQL
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p1-document)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          grep -q '^kor-data-mongodb ' <<< "$tree"
+          if grep -Eq '^(kor-data-relational|postgres|rusqlite|linqr-mongodb) ' <<< "$tree"; then exit 1; fi
+          python -B scripts/check_mongodb.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_mongodb.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings

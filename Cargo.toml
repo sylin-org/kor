@@ -5,6 +5,8 @@ members = [
     "pillars/kor-data",
     "pillars/kor-media",
     "families/kor-data-relational",
+    "families/kor-data-document",
+    "adapters/kor-data-mongodb",
     "adapters/kor-data-postgres",
     "adapters/kor-data-sqlite",
 ]
