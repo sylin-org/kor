@@ -22,7 +22,7 @@ pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_match
 pub use record::{Edit, save_together};
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};
-pub use retention::{ArchiveAction, Retention, retains};
+pub use retention::{Retention, RetentionAction, retains};
 pub use route::{Placement, Route, Store, Stores, uses_named_stores};
 #[cfg(feature = "watch")]
 pub use watch::WatchQuery;

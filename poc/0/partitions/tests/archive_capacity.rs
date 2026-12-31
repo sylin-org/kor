@@ -6,7 +6,7 @@ use kor::{App, prelude::*};
 use kor_data::{Error, Manage, Record};
 use kor_data_relational::Database;
 use linqr::{Under, guard::Permit};
-use p1_archive::{Archive, InspectArchive, Restore, archive};
+use p1_archive::{Archive, ArchiveRecord, InspectArchive, Restore, archive};
 use p1_branches::{Account, Directory, branches};
 use p1_staffing::{Agent, Ticket, staffing};
 use std::sync::Arc;

@@ -6,10 +6,15 @@ use kor::{App, prelude::*};
 use kor_data::{Error, Manage, Record, save_together};
 use kor_data_relational::Database;
 use linqr::{Under, guard::Permit, policy::Policy};
-use p1_archive::{Archive, InspectArchive, Restore, archive};
+use p1_archive::{Archive, ArchiveQuery, ArchiveRecord, InspectArchive, Restore, archive};
 use p1_branches::{Account, Directory, branches};
 use p1_domain::support::{Stage, Ticket};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering::SeqCst},
+};
+
+mod observe;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -39,6 +44,12 @@ fn ticket(subject: &str, priority: u8) -> Ticket {
 }
 
 async fn contract(db: Database) -> Test {
+    let sessions = Arc::new(AtomicUsize::new(0));
+    let opened = sessions.clone();
+    let db = db.wrap_sessions(move |real| {
+        opened.fetch_add(1, SeqCst);
+        observe::Observed(real)
+    });
     plain_and_retained(&db).await?;
     let directory = Directory::new([("Sam", "East"), ("Jo", "West")]);
     let east = directory.membership("Sam", "East").unwrap();
@@ -97,7 +108,7 @@ async fn contract(db: Database) -> Test {
             ..ticket("A west", 9)
         };
         app.scope(other.save()).with(west.clone()).await??;
-        app.scope(exercise(&app, original))
+        app.scope(exercise(&app, original, &sessions))
             .with(east.clone())
             .await??;
         assert_eq!(
@@ -127,7 +138,7 @@ async fn contract(db: Database) -> Test {
     Ok(())
 }
 
-async fn exercise(app: &App, original: Ticket) -> Test {
+async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     let id = original.id;
     let mut stale = original.save().await?;
     let mut invalid = Ticket::require(id).await?;
@@ -140,12 +151,32 @@ async fn exercise(app: &App, original: Ticket) -> Test {
         matches!(ticket("Invalid", 0).save().await, Err(r) if matches!(r.reason, Error::Rejected(_)))
     );
 
+    let mut renamed = Ticket::require(id).await?;
+    renamed.id = ticket("Other", 9).id;
+    assert!(matches!(
+        renamed.archive().await.unwrap_err().reason,
+        Error::KeyChanged
+    ));
+
     let mut dirty = Ticket::require(id).await?;
     dirty.subject = "Uncommitted".into();
-    assert!(dirty.archive().await.is_err());
+    let before = sessions.load(SeqCst);
+    let refused = dirty.archive().await.unwrap_err();
+    assert!(
+        matches!(refused.reason, Error::UnsavedChanges),
+        "dirty archive was not refused locally"
+    );
+    assert_eq!(
+        sessions.load(SeqCst),
+        before,
+        "opened a session for a dirty archive"
+    );
+    assert_eq!(refused.proposal.subject, "Uncommitted");
     assert!(matches!(invalid.archive().await, Err(r) if matches!(r.reason, Error::Rejected(_))));
     let stale_archive = Ticket::require(id).await?;
-    let mut retained = Ticket::require(id).await?.archive().await?;
+    let mut reverted = refused.proposal;
+    reverted.subject = "B archived".into();
+    let mut retained = reverted.archive().await?;
     assert!(retained.is_archived());
     assert_eq!(retained.subject, "B archived");
     assert!(
@@ -183,9 +214,10 @@ async fn exercise(app: &App, original: Ticket) -> Test {
 
     assert!(Ticket::archived().count().await.is_err());
     assert!(Ticket::including_archived().count().await.is_err());
+    assert!(Ticket::records().archived_only().count().await.is_err());
     app.scope(async {
         let bin = || Ticket::archived().under(&staff);
-        let all = || Ticket::including_archived().under(&staff);
+        let all = || Ticket::records().including_archived().under(&staff);
         assert_eq!(live().count().await?, 1);
         assert_eq!(bin().count().await?, 1);
         assert_eq!(bin().select(|t| t.subject).all().await?, ["B archived"]);
@@ -213,7 +245,20 @@ async fn exercise(app: &App, original: Ticket) -> Test {
         let mut changed = invalid.proposal;
         changed.priority = 9;
         changed.subject = "Uncommitted".into();
-        assert!(app.scope(changed.restore()).with(Restore).await?.is_err());
+        let before = sessions.load(SeqCst);
+        let refused = app
+            .scope(changed.restore())
+            .with(Restore)
+            .await?
+            .unwrap_err();
+        assert!(matches!(refused.reason, Error::UnsavedChanges));
+        assert_eq!(
+            sessions.load(SeqCst),
+            before,
+            "opened a session for a dirty restore"
+        );
+        assert_eq!(refused.proposal.subject, "Uncommitted");
+        assert!(refused.proposal.is_archived());
         Test::Ok(())
     })
     .with(InspectArchive)
@@ -232,7 +277,12 @@ async fn exercise(app: &App, original: Ticket) -> Test {
     // an edit based on the original observation stale.
     stale.subject = "Stale edit".into();
     assert!(matches!(stale.save().await, Err(Error::Conflict)));
+    let before = sessions.load(SeqCst);
     assert!(matches!(stale_archive.archive().await, Err(r) if matches!(r.reason, Error::Conflict)));
+    assert!(
+        sessions.load(SeqCst) > before,
+        "a clean stale observation needs a revision check"
+    );
     assert_eq!(Ticket::require(id).await?.subject, "B archived");
     assert_eq!(live().count().await?, 2);
     Ok(())
@@ -281,10 +331,18 @@ async fn plain_and_retained(db: &Database) -> Test {
             Err(Error::Conflict)
         ));
         assert!(!Todo::require(a.id).await?.done);
+        let failure = a.archive().await.unwrap_err();
+        assert!(matches!(failure.reason, Error::UnsavedChanges));
+        let mut a = failure.proposal;
         let mut b = archived.restore().await?;
         b.done = true;
         save_together([&mut a, &mut b]).await?;
         assert_eq!(Todo::query(|t| t.done).count().await?, 2);
+        // Both grouped and ordinary successful edits replace the clean baseline.
+        assert!(a.archive().await?.done);
+        b.title = "Revised".into();
+        b.save().await?;
+        assert_eq!(b.archive().await?.title, "Revised");
         Test::Ok(())
     })
     .with(Restore)

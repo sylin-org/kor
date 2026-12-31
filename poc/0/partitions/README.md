@@ -76,7 +76,7 @@ The [grouped edit](tests/together.rs) saves two models through one transaction. 
 
 ## Open the branch’s recycle bin
 
-Give the same ticket model two independent contributions. The [Archive module](../archive/README.md) has no knowledge of membership. The order of these two lines makes no difference.
+Give the same ticket model two independent contributions. The [Archive module](../archive/README.md) has no knowledge of branch membership. Import `p1_archive::*` for the bin and its operations. The order of these two lines makes no difference.
 
 ```rust
 let app = App::builder()
@@ -89,6 +89,8 @@ let app = App::builder()
 A writer can call `ticket.archive().await?`. In a scope with `InspectArchive`, ask `Ticket::archived().under(&staff).count().await?`. Including archived records leaves the staff permit and the account and branch intact. Returning a ticket to service takes a separate `Restore` grant.
 
 The [read and write cases](tests/archive.rs) put three tickets ahead of the first visible one. One belongs to another branch, one is archived and one is private. The [staffing cases](tests/archive_capacity.rs) show why visibility cannot answer whether a slot is free. Every live assignment counts. The [queue](../live/tests/archive.rs) follows both lists through a round trip.
+
+[Additional checks](tests/archive_bindings.rs) restrict each statement in a one-key batch, even with repeated IDs. A separate capacity editor honors the child table's retention choice. Administrative verification, relationship audits and rule changes on branched, retained tables currently refuse with a schema error. The [delivery plan](../../../docs/plans/delivery.md#review-before-m04) requires these operations to use the same assembled mapping.
 
 ## Change the composition
 

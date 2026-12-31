@@ -32,7 +32,7 @@ jobs:
           tree=$(cargo tree --locked -p kor --no-default-features --target all \
             --edges normal,build,no-proc-macro --prefix none --format '{p} [{f}]')
           echo "$tree"
-          test "$(tail -n +2 <<< "$tree")" = 'linqr v0.4.1 []'
+          test "$(tail -n +2 <<< "$tree")" = 'linqr v0.4.2 []'
       - run: cargo fmt --all -- --check
       - name: Grow the application without rewriting main.rs
         run: |

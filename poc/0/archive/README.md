@@ -1,9 +1,20 @@
 # A recycle bin for managed records
 
-Install `.with(archive::<Ticket>())` on the host. A writer can call
-`ticket.archive().await?`. Ordinary questions then leave the ticket out.
+Give a ticket a recycle bin with `.with(archive::<Ticket>())`. The model stays the same. Import `p1_archive::*` where callers need the bin. Its [record extension](src/lib.rs) lets a writer keep the exact version they read.
 
-Grant `InspectArchive` in a trusted scope for `Ticket::archived()` or
-`Ticket::including_archived()`. Grant `Restore` for `ticket.restore().await?`.
-Neither grant changes the partition or a row permit. Granting one does not
-grant the other.
+```rust
+# use kor_data::{Record, Refused, Tracked};
+use p1_archive::*;
+
+# async fn file<T: Record>(ticket: Tracked<T>) -> Result<(), Box<Refused<Tracked<T>>>> {
+let filed = ticket.archive().await?;
+assert!(filed.is_archived());
+# Ok(())
+# }
+```
+
+Ordinary questions then leave that version out. Grant `InspectArchive` in a trusted scope for `Ticket::archived()` or `Ticket::including_archived()`. On an existing source, `archived_only()` and `including_archived()` keep the caller's permit. Grant `Restore` separately for `filed.restore().await?`. Neither grant changes the partition.
+
+An import gives callers the methods. It cannot install retention or grant access. A valid but unsaved field edit returns `Error::UnsavedChanges` with the proposal before a database session opens. Save the edit or undo it first. A clean observation that another writer has replaced returns `Error::Conflict`.
+
+[Data](../../../pillars/kor-data/README.md#give-a-model-a-recycle-bin) owns membership, the original observation and the conditional write. This contributor owns the vocabulary and grants. The [branch tests](../partitions/tests/archive.rs) exercise both sides, including a failed group followed by a successful edit.

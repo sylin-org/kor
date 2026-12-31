@@ -14,7 +14,10 @@ use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
-use crate::{AccessError, ArchiveAction, Records, Route, Store, retention, route::Sources, rules};
+use crate::{
+    AccessError, Records, Retention, RetentionAction, Route, Store, retention, route::Sources,
+    rules,
+};
 
 /// The built-in tenant coordinate. An operation can also require
 /// contributed keys as part of its full [`Partition`].
@@ -137,6 +140,13 @@ pub struct Tracked<T: HasKey> {
     receipt: Receipt<T>,
 }
 
+// Keep record contents, stamps and routing details out of diagnostics.
+impl<T: HasKey> fmt::Debug for Tracked<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tracked").finish_non_exhaustive()
+    }
+}
+
 impl<T: HasKey> Deref for Tracked<T> {
     type Target = T;
     fn deref(&self) -> &T {
@@ -152,6 +162,7 @@ impl<T: HasKey> DerefMut for Tracked<T> {
 
 pub(crate) struct Row<T: HasKey> {
     data: Observation,
+    retained: bool,
     route: Route,
     partition: Partition,
     source: Arc<Source<T>>,
@@ -172,27 +183,20 @@ fn decode<U: FromRow>(values: Vec<Scalar>) -> Result<U, Error> {
 impl<T: HasKey> Row<T> {
     pub(crate) fn tracked(self) -> Result<Tracked<T>, Error> {
         let revision = self.data.revision.filter(|n| *n > 0).ok_or(Error::Decode)?;
-        let key = T::KEY_FIELDS
-            .iter()
-            .map(|id| {
-                self.data
-                    .values
-                    .get(usize::from(id.0))
-                    .cloned()
-                    .ok_or(Error::Decode)
-            })
-            .collect::<Result<_, _>>()?;
+        let baseline = Baseline::capture::<T>(&self.data.values, self.retained, self.data.archived)
+            .ok_or(Error::Decode)?;
         let value = decode(self.data.values)?;
         self.source.read.bind(&self.partition, &value)?;
         Ok(Tracked {
             value,
             receipt: Receipt {
-                revision,
-                archived: self.data.archived,
+                stamp: Stamp {
+                    revision,
+                    route: self.route,
+                    baseline,
+                },
                 partition: self.partition,
                 source: self.source,
-                route: self.route,
-                key,
             },
         })
     }
@@ -250,6 +254,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
             .map(|data| {
                 decode(Row {
                     data,
+                    retained: rows.is_some(),
                     partition: partition.clone(),
                     source: source.clone(),
                     route,
@@ -281,6 +286,7 @@ pub enum Error {
     Incompatible,
     DuplicateRetention(&'static str),
     RetentionRequired,
+    UnsavedChanges,
     UnknownCommit,
     Rejected(Vec<String>),
     InvalidValue,
@@ -319,7 +325,10 @@ impl fmt::Display for Error {
                 f.write_str("The model and store disagree. Check the mapping and installed rules.")
             }
             Self::DuplicateRetention(model) => write!(f, "Choose a single retention declaration for {model}."),
-            Self::RetentionRequired => f.write_str("Enable retention for this model to use its archive."),
+            Self::RetentionRequired => f.write_str("Enable retention for this model to change or inspect membership."),
+            Self::UnsavedChanges => f.write_str(
+                "This operation only changes membership. Save or undo local edits first.",
+            ),
             Self::UnknownCommit => {
                 f.write_str("The commit result is unknown. Reconcile before retrying.")
             }
@@ -373,12 +382,81 @@ impl<T> std::error::Error for Refused<T> {
 }
 
 struct Receipt<T: HasKey> {
-    route: Route,
-    revision: i64,
-    archived: bool,
+    stamp: Stamp,
     partition: Partition,
     source: Arc<Source<T>>,
-    key: Vec<Scalar>,
+}
+
+// Single and grouped writes publish the complete stamp only after commit.
+#[derive(Clone)]
+struct Stamp {
+    route: Route,
+    revision: i64,
+    baseline: Baseline,
+}
+
+// Only models with retention need the other fields for membership-only
+// changes. A plain receipt still keeps just the key, in the same allocation.
+#[derive(Clone)]
+enum Baseline {
+    Key(Vec<Scalar>),
+    Retained {
+        values: Arc<[Scalar]>,
+        archived: bool,
+    },
+}
+
+fn key<T: HasKey>(values: &[Scalar]) -> Option<Vec<Scalar>> {
+    T::KEY_FIELDS
+        .iter()
+        .map(|id| values.get(usize::from(id.0)).cloned())
+        .collect()
+}
+
+impl Baseline {
+    fn capture<T: HasKey>(values: &[Scalar], retained: bool, archived: bool) -> Option<Self> {
+        if retained {
+            Some(Self::Retained {
+                values: values.into(),
+                archived,
+            })
+        } else if archived {
+            None
+        } else {
+            key::<T>(values).map(Self::Key)
+        }
+    }
+
+    fn matches_key<T: HasKey>(&self, proposed: &[Scalar]) -> bool {
+        T::KEY_FIELDS.iter().enumerate().all(|(position, field)| {
+            let column = usize::from(field.0);
+            let original = match self {
+                Self::Key(key) => key.get(position),
+                Self::Retained { values, .. } => values.get(column),
+            };
+            original.is_some() && original == proposed.get(column)
+        })
+    }
+
+    fn archived(&self) -> bool {
+        matches!(self, Self::Retained { archived: true, .. })
+    }
+}
+
+#[test]
+fn ordinary_observation_keeps_only_the_key() {
+    #[derive(linqr::Queryable)]
+    struct Item {
+        description: String,
+        id: i64,
+    }
+    let fields = [Scalar::Str("x".repeat(64 * 1024)), Scalar::I64(42)];
+    let original = Baseline::capture::<Item>(&fields, false, false).unwrap();
+    assert!(matches!(&original, Baseline::Key(key) if key == &[Scalar::I64(42)]));
+    // Baseline replaces the previous key vector and membership bit.
+    assert!(size_of::<Baseline>() <= size_of::<(Vec<Scalar>, bool)>());
+    assert!(original.matches_key::<Item>(&[Scalar::Str(String::new()), Scalar::I64(42)]));
+    assert!(!original.matches_key::<Item>(&[Scalar::Str(String::new()), Scalar::I64(43)]));
 }
 
 // Single and grouped edits must use identical routing, validation and key checks.
@@ -401,27 +479,20 @@ fn prepare<T: Record, R>(
     {
         return Err(Error::RouteChanged);
     }
-    if observed.is_some_and(|old| old.archived != matches!(intent, Intent::Restore(_))) {
+    if observed
+        .is_some_and(|old| old.stamp.baseline.archived() != matches!(intent, Intent::Restore(_)))
+    {
         return Err(Error::Conflict);
     }
     let retained = retention::authorize::<T>(match intent {
-        Intent::Archive(_) => Some(ArchiveAction::Archive),
-        Intent::Restore(_) => Some(ArchiveAction::Restore),
+        Intent::Archive(_) => Some(RetentionAction::Retain),
+        Intent::Restore(_) => Some(RetentionAction::Release),
         _ => None,
     })?;
     let writer = source.write.as_ref().ok_or(Error::ReadOnly)?;
     let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
-    let key = T::KEY_FIELDS
-        .iter()
-        .map(|id| {
-            values
-                .get(usize::from(id.0))
-                .cloned()
-                .ok_or(Error::InvalidValue)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     if let Some(old) = observed
-        && old.key != key
+        && !old.stamp.baseline.matches_key::<T>(&values)
     {
         return Err(Error::KeyChanged);
     }
@@ -431,6 +502,22 @@ fn prepare<T: Record, R>(
         }
         Rejected::Evaluation { .. } => Error::InvalidValue,
     })?;
+    let baseline = if matches!(intent, Intent::Archive(_) | Intent::Restore(_)) {
+        let Some(Baseline::Retained { values: prior, .. }) =
+            observed.map(|old| &old.stamp.baseline)
+        else {
+            return Err(Error::Incompatible);
+        };
+        if prior.as_ref() != values {
+            return Err(Error::UnsavedChanges);
+        }
+        Baseline::Retained {
+            values: prior.clone(),
+            archived: matches!(intent, Intent::Archive(_)),
+        }
+    } else {
+        Baseline::capture::<T>(&values, retained, false).ok_or(Error::InvalidValue)?
+    };
     let work = submit(
         writer.as_ref(),
         Proposal {
@@ -444,12 +531,13 @@ fn prepare<T: Record, R>(
     )?;
     Ok((
         Receipt {
-            archived: matches!(intent, Intent::Archive(_)),
-            revision: observed.map_or(0, |old| old.revision),
+            stamp: Stamp {
+                revision: observed.map_or(0, |old| old.stamp.revision),
+                route,
+                baseline,
+            },
             partition,
             source,
-            route,
-            key,
         },
         work,
     ))
@@ -464,10 +552,10 @@ async fn commit<T: Record>(
         Ok(writer.write(proposal))
     })?;
     let revision = work.await?;
-    if revision <= receipt.revision {
+    if revision <= receipt.stamp.revision {
         return Err(Error::UnknownCommit);
     }
-    receipt.revision = revision;
+    receipt.stamp.revision = revision;
     Ok(receipt)
 }
 
@@ -481,24 +569,26 @@ async fn detached<T: Record>(value: T, intent: Intent) -> Result<Tracked<T>, Ref
     }
 }
 
-impl<T: Record> Tracked<T> {
+impl<T: Record> Retention<T> {
     /// Membership at the last successful observation or transition.
-    pub fn is_archived(&self) -> bool {
-        self.receipt.archived
+    pub fn is_retained(record: &Tracked<T>) -> bool {
+        record.receipt.stamp.baseline.archived()
     }
 
-    /// Retain this exact observation under its current key. Save edits first.
-    pub async fn archive(self) -> Result<Self, Box<Refused<Self>>> {
-        self.transition(Intent::Archive).await
+    /// Keep the current observation under its key without saving any edits.
+    pub async fn retain(record: Tracked<T>) -> Result<Tracked<T>, Box<Refused<Tracked<T>>>> {
+        record.transition(Intent::Archive).await
     }
 
-    /// Make the retained record live again, rechecking the current rules.
-    pub async fn restore(self) -> Result<Self, Box<Refused<Self>>> {
-        self.transition(Intent::Restore).await
+    /// Return the observation to live membership under the current rules.
+    pub async fn release(record: Tracked<T>) -> Result<Tracked<T>, Box<Refused<Tracked<T>>>> {
+        record.transition(Intent::Restore).await
     }
+}
 
+impl<T: Record> Tracked<T> {
     async fn transition(mut self, change: fn(i64) -> Intent) -> Result<Self, Box<Refused<Self>>> {
-        let intent = change(self.receipt.revision);
+        let intent = change(self.receipt.stamp.revision);
         match commit(&self.value, Some(&self.receipt), intent).await {
             Ok(receipt) => {
                 self.receipt = receipt;
@@ -513,7 +603,7 @@ impl<T: Record> Tracked<T> {
 
     /// The actual route of the last successful read or save.
     pub fn route(&self) -> Route {
-        self.receipt.route
+        self.receipt.stamp.route
     }
 
     #[cfg(feature = "watch")]
@@ -526,7 +616,7 @@ impl<T: Record> Tracked<T> {
         self.receipt = commit(
             &self.value,
             Some(&self.receipt),
-            Intent::Edit(self.receipt.revision),
+            Intent::Edit(self.receipt.stamp.revision),
         )
         .await?;
         Ok(())

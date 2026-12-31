@@ -85,7 +85,7 @@ The family derives the table or collection and dependent index names from the re
 
 ### A second contributor should inherit the first
 
-* **Recycle Bin** can hide a record from live answers and allow authorized restore. The [working example](../../poc/0/archive/README.md) uses a flag. A contributor that moves deleted records to another partition must also arrange the move, retention and restoration. Naming alone moves no data.
+* **Recycle Bin** can hide a record from live answers and allow authorized restore. The [working example](../../poc/0/archive/README.md) uses a flag. [M0.3d](../plans/delivery.md#m03d-evidence) moves the verbs into Archive. Data still owns the conditional write and preserves unsaved edits on refusal. A contributor that moves deleted records to another partition must also arrange the move, retention and restoration. Naming alone moves no data.
 * **History** can request a copy of the authoritative previous version on replacement. Keep its original scope, identity, lifetime and revision. Use partitioning to locate the copy. Writing the copy must not recursively request another copy of itself. If preservation is promised with the edit, both commit or both roll back. Refuse unsupported ownership before effects.
 
 A direct save, grouped edit, command, import or administrative repair must honor the obligations it can affect. Check them against the same effective mapping at the writer boundary. A failing edit produces no history entry or announcement. Removing a contributor from a new app removes its surface and cost. Removing it from an existing deployment cannot silently discard stored history, dissolve isolation or admit incompatible writers.

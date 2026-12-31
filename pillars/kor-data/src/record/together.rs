@@ -1,4 +1,4 @@
-use super::{Error, Intent, Record, Route, Tracked, prepare};
+use super::{Error, Intent, Record, Stamp, Tracked, prepare};
 use crate::provider::StagedWrite;
 
 /// An observed record ready for a grouped edit. Only Data can supply it.
@@ -15,9 +15,8 @@ pub trait Stage {
 pub struct Prepared<'a>(Box<dyn StagedWrite>, Advance<'a>);
 
 struct Advance<'a> {
-    revision: &'a mut i64,
-    route: &'a mut Route,
-    selected: Route,
+    current: &'a mut Stamp,
+    next: Stamp,
 }
 
 impl<T: Record> Stage for Tracked<T> {
@@ -25,15 +24,14 @@ impl<T: Record> Stage for Tracked<T> {
         let (checked, write) = prepare(
             &self.value,
             Some(&self.receipt),
-            Intent::Edit(self.receipt.revision),
+            Intent::Edit(self.receipt.stamp.revision),
             |writer, proposal| writer.stage(proposal),
         )?;
         Ok(Prepared(
             write,
             Advance {
-                revision: &mut self.receipt.revision,
-                route: &mut self.receipt.route,
-                selected: checked.route,
+                current: &mut self.receipt.stamp,
+                next: checked.stamp,
             },
         ))
     }
@@ -58,13 +56,15 @@ pub async fn save_together<const N: usize>(edits: [&mut dyn Edit; N]) -> Result<
         || receipts
             .iter()
             .zip(&revisions)
-            .any(|(old, new)| *new <= *old.revision)
+            .any(|(old, new)| *new <= old.current.revision)
     {
         return Err(Error::UnknownCommit);
     }
     for (receipt, revision) in receipts.into_iter().zip(revisions) {
-        *receipt.revision = revision;
-        *receipt.route = receipt.selected;
+        *receipt.current = Stamp {
+            revision,
+            ..receipt.next
+        };
     }
     Ok(())
 }

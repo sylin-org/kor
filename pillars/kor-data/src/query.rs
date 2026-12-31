@@ -37,18 +37,6 @@ impl<T: HasKey> Clone for Records<T> {
 }
 
 impl<T: HasKey> Records<T> {
-    /// Request only retained records, subject to all other restrictions.
-    pub fn archived_only(mut self) -> Self {
-        self.rows = crate::provider::Rows::Archived;
-        self
-    }
-
-    /// Keep live and retained records, preserving the partition and row rule.
-    pub fn including_archived(mut self) -> Self {
-        self.rows = crate::provider::Rows::All;
-        self
-    }
-
     pub(crate) fn new() -> Self {
         Self::lookup(Box::default())
     }

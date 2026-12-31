@@ -65,17 +65,18 @@ impl<T: Record> FindMany<T> {
             .collect::<Vec<_>>();
         for row in rows {
             let receipt = &row.receipt;
-            let indices = self.positions.remove(&receipt.key).ok_or(Error::Decode)?;
+            let key = match &receipt.stamp.baseline {
+                Baseline::Key(key) => key,
+                Baseline::Retained { values, .. } => &key::<T>(values).ok_or(Error::Decode)?,
+            };
+            let indices = self.positions.remove(key).ok_or(Error::Decode)?;
             let (&first, rest) = indices.split_first().ok_or(Error::Decode)?;
             for &index in rest {
                 ordered[index] = Some(Tracked {
                     value: row.value.duplicate(),
                     receipt: Receipt {
-                        key: receipt.key.clone(),
-                        route: receipt.route,
+                        stamp: receipt.stamp.clone(),
                         source: receipt.source.clone(),
-                        revision: receipt.revision,
-                        archived: receipt.archived,
                         partition: receipt.partition.clone(),
                     },
                 });

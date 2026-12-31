@@ -106,9 +106,44 @@ def test(work, package, *flags, provider=None, failure=None):
         print("Detected", failure, flush=True)
 
 
+def check_archive_absent(work):
+    # Probe the public methods in an actual consumer without the contributor.
+    probe = work / POC / "records/tests/no_archive.rs"
+    probe.write_text("""#![forbid(unsafe_code)]
+use kor_data::{Record, Records, Tracked};
+
+fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records<T>) {
+    let _ = a.is_archived();
+    let _ = a.archive();
+    let _ = b.restore();
+    let _ = rows.archived_only();
+    let _ = all.including_archived();
+}
+""", encoding="utf-8")
+    try:
+        result = subprocess.run(
+            ["cargo", "check", "--frozen", "-p", "p1-records", "--test", "no_archive",
+             "--message-format=json"], cwd=work / POC, capture_output=True, encoding="utf-8",
+        )
+        errors = [event["message"] for event in map(json.loads, result.stdout.splitlines())
+                  if event["reason"] == "compiler-message" and event["message"]["level"] == "error"]
+        methods = {"is_archived", "archive", "restore", "archived_only", "including_archived"}
+        missing = {method for method in methods for error in errors
+                   if (error.get("code") or {}).get("code") == "E0599"
+                   and f"`{method}`" in error["message"]}
+        if result.returncode != 101 or missing != methods or len(errors) != len(methods):
+            sys.exit(f"Expected five missing Archive methods.\n{result.stderr}\n{result.stdout}")
+        print("Absent without Archive:", *sorted(missing), flush=True)
+    finally:
+        probe.unlink()
+
+
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("pillars/kor-data/src/record.rs", "return Err(Error::UnsavedChanges);",
+         "return Err(Error::Conflict);", "p1-partitions", "archive", "sqlite",
+         "Error::UnsavedChanges"),
         ("families/kor-data-relational/src/limit.rs", "retention.attach(&mut c);", "",
          "p1-partitions", "archive_capacity", "sqlite", "separate writer accepted an archived parent"),
         ("pillars/kor-data/src/provider/managed.rs", "relation.push_mandatory_scope(&active);",
@@ -172,7 +207,8 @@ def mutate(work, mongodb):
          "T::protection(path).map(|_| marked)",
          "p1-domain", "embedded", "protection_follows_declared_names_through_optional_values",
          'Article::is_protected(&["draft", "text"])'),
-        ("pillars/kor-data/src/record.rs", "old.key != key", "old.key.first() != key.first()",
+        ("pillars/kor-data/src/record.rs", "T::KEY_FIELDS.iter().enumerate().all(|(position, field)|",
+         "T::KEY_FIELDS.iter().take(1).enumerate().all(|(position, field)|",
          "p1-relational", "batch", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/record.rs", "policy.validate(value)",
          "linqr::policy::Policy::<T>::new().validate(value)",
@@ -180,7 +216,8 @@ def mutate(work, mongodb):
         ("pillars/kor-data/src/lib.rs", ".require::<Rules<T>>()", "",
          "p1-records", "rules", "an_unrelated_factory_cannot_make_the_assembled_rules_ambiguous",
          "an ambiguous Rules input escaped startup"),
-        ("pillars/kor-data/src/record.rs", "old.key != key", "old.key.len() != key.len()",
+        ("pillars/kor-data/src/record.rs", "T::KEY_FIELDS.iter().enumerate().all(|(position, field)|",
+         "T::KEY_FIELDS.iter().take(0).enumerate().all(|(position, field)|",
          "p1-relational", "records", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/provider/managed.rs",
          "if let Some(visible) = visible {", "if let Some(visible) = visible.filter(|_| false) {",
@@ -270,6 +307,7 @@ def check(work, args):
     test(work, "p1-records", "--no-default-features")
     test(work, "p1-branches")
     test(work, "p1-archive")
+    check_archive_absent(work)
     test(work, "p1-library")
     test(work, "p1-partitions")
     test(work, "p1-partitions", "--no-default-features", "--features", "sqlite")

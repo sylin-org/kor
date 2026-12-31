@@ -2,7 +2,7 @@
 #![doc = include_str!("../README.md")]
 
 use kor::{Module, Scope};
-use kor_data::{ArchiveAction, Record, Records, Retention};
+use kor_data::{Record, Records, Refused, Retention, RetentionAction, Tracked, provider::Rows};
 
 /// The host lets this caller inspect retained records.
 pub struct InspectArchive;
@@ -14,9 +14,9 @@ pub struct Restore;
 /// The host grants inspection and restoration independently.
 pub fn archive<T: Record>() -> Module {
     Module::new().with(Retention::<T>::new(|action| match action {
-        ArchiveAction::Archive => Ok(()),
-        ArchiveAction::Inspect => Scope::get::<InspectArchive>().map(drop),
-        ArchiveAction::Restore => Scope::get::<Restore>().map(drop),
+        RetentionAction::Retain => Ok(()),
+        RetentionAction::Inspect => Scope::get::<InspectArchive>().map(drop),
+        RetentionAction::Release => Scope::get::<Restore>().map(drop),
     }))
 }
 
@@ -31,3 +31,40 @@ pub trait Archive: Record {
 }
 
 impl<T: Record> Archive for T {}
+
+/// Change which members of an existing source to request.
+pub trait ArchiveQuery: Sized {
+    fn archived_only(self) -> Self;
+    fn including_archived(self) -> Self;
+}
+
+impl<T: Record> ArchiveQuery for Records<T> {
+    fn archived_only(self) -> Self {
+        Retention::select(self, Rows::Archived)
+    }
+
+    fn including_archived(self) -> Self {
+        Retention::select(self, Rows::All)
+    }
+}
+
+/// Keep the same identity and values while moving a record into or out of the bin.
+pub trait ArchiveRecord: Sized {
+    fn is_archived(&self) -> bool;
+    fn archive(self) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send;
+    fn restore(self) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send;
+}
+
+impl<T: Record> ArchiveRecord for Tracked<T> {
+    fn is_archived(&self) -> bool {
+        Retention::is_retained(self)
+    }
+
+    async fn archive(self) -> Result<Self, Box<Refused<Self>>> {
+        Retention::retain(self).await
+    }
+
+    async fn restore(self) -> Result<Self, Box<Refused<Self>>> {
+        Retention::release(self).await
+    }
+}

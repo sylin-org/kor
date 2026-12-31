@@ -1,18 +1,18 @@
 //! Keep removed records under the original key. A contributor supplies
 //! the access decisions. Data combines these with the operation.
-use crate::{Error, provider::Rows};
+use crate::{Error, Record, Records, provider::Rows};
 use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArchiveAction {
+pub enum RetentionAction {
     Inspect,
-    Archive,
-    Restore,
+    Retain,
+    Release,
 }
 
-type Check = fn(ArchiveAction) -> Result<(), ScopeError>;
+type Check = fn(RetentionAction) -> Result<(), ScopeError>;
 
 /// Contribute one retention choice for a model. The check runs in the
 /// scope performing the operation, including for a previously built query.
@@ -21,6 +21,15 @@ pub struct Retention<T>(Check, PhantomData<fn() -> T>);
 impl<T> Retention<T> {
     pub fn new(check: Check) -> Self {
         Self(check, PhantomData)
+    }
+}
+
+impl<T: Record> Retention<T> {
+    /// Set membership on a query. The executing scope must authorize the
+    /// selection before the provider receives it.
+    pub fn select(mut records: Records<T>, rows: Rows) -> Records<T> {
+        records.rows = rows;
+        records
     }
 }
 
@@ -58,7 +67,7 @@ pub fn retains<T: 'static>() -> Result<bool, Error> {
     Ok(check::<T>()?.is_some())
 }
 
-pub(super) fn authorize<T: 'static>(action: Option<ArchiveAction>) -> Result<bool, Error> {
+pub(super) fn authorize<T: 'static>(action: Option<RetentionAction>) -> Result<bool, Error> {
     let check = check::<T>()?;
     if let Some(action) = action {
         check.ok_or(Error::RetentionRequired)?(action).map_err(Error::Scope)?;
@@ -67,6 +76,6 @@ pub(super) fn authorize<T: 'static>(action: Option<ArchiveAction>) -> Result<boo
 }
 
 pub(super) fn selection<T: 'static>(rows: Rows) -> Result<Option<Rows>, Error> {
-    let inspect = (rows != Rows::Live).then_some(ArchiveAction::Inspect);
+    let inspect = (rows != Rows::Live).then_some(RetentionAction::Inspect);
     Ok(authorize::<T>(inspect)?.then_some(rows))
 }

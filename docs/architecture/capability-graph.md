@@ -43,7 +43,7 @@ Each capability resolves its own choices. An image operation can go straight to 
 | --- | --- |
 | [F0–F12.3](../plans/foundation.md#open-decisions-across-the-foundation) gives modules common ownership, inspection, scoped work and public ways to contribute. | Keep installations stable while offers are selected for different uses. A change in a named resource must not create a new host. |
 | [P0–P8](../plans/prototype.md#recheck-the-prototype-under-the-ninth-law) provides direct comparisons, real adapters, preferences and consumers of other contributors. | Remove repeated registration. Vary one contributor at a time. Recheck the same upper-level caller and the baseline with the contributor absent. |
-| M0.1–M0.3c connects model rules, required scope, a selected store and optional membership. | **M0.3d** removes accidental dependencies. **M0.3e** separates provider choice, resource, container and residual fields. **M0.3f** carries the same decisions into administration. Only then extend persistence in **M0.4**. |
+| M0.1 through [M0.3d](../plans/delivery.md#m03d-evidence) connect model rules, required scope, a selected store and optional membership. Archive owns its verbs. | **M0.3e** separates provider choice, resource, container and residual fields. **M0.3f** carries the same decisions into administration. Only then extend persistence in **M0.4**. |
 
 M0.3b's `Partition` carries scope identity inside the store. The [built-in partition contributor](open-decisions.md#partitioning-belongs-with-data) proposed here participates in naming. Clearing an archive suffix cannot remove a branch obligation. [Two stores holding the same branches](../../poc/0/partitions/tests/routes.rs) show why selecting a store cannot by itself discharge that obligation.
 
@@ -78,6 +78,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 [M0.3c](../plans/delivery.md#m03c-pipeline-evidence) keeps identity separate from membership. A [recycle bin](../../poc/0/partitions/README.md#open-the-branchs-recycle-bin) changes which rows appear. The same partition, source, key and revision history survive. [A live answer](../../poc/0/live/tests/archive.rs) also respects the caller’s permit. [A capacity check](../../poc/0/partitions/tests/archive_capacity.rs) counts every live assignment in the partition, even if the caller cannot see it.
 
+[M0.3d](../plans/delivery.md#m03d-evidence) removes two dependencies an author used to see. A model can express its rules with [KoR alone](../../poc/0/domain/Cargo.toml). An [outside contributor](../../poc/0/archive/src/lib.rs) supplies the recycle bin methods over Data’s public retention operations. A local edit is distinct from a stale observation. A grouped commit advances the record’s baseline only on success. The [administrative cases](../../poc/0/partitions/tests/archive_bindings.rs) expose the next gap. A writer and an auditor still disagree about which physical mapping to use.
+
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows show optional contributions to routing and naming. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
 ```mermaid
@@ -101,9 +103,11 @@ flowchart TD
     Declaration -->|model checks| Rules["Data · combine rules for this host"]
     Parts -->|installed checks| Rules
     Rules --> Data
-    Archive["Independent Archive contributor"] --> Parts
+    Archive["Archive · grants and public verbs"] --> Parts
     Parts --> Membership["Data · live, archived or both"]
     Membership --> Mapping
+    Membership --> Baseline["Retained observations · detect unsaved changes"]
+    Baseline --> Edits
     Rules --> Admin
     Membership -->|live records in business scope| Limits["Family · validate related writes"]
     Owner --> Limits

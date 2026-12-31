@@ -84,15 +84,19 @@ Store authors receive a [`Partition`](src/provider.rs) containing the legacy ten
 An [outside module](../../poc/0/archive/src/lib.rs) lets the host add `.with(archive::<Ticket>())`. The entity stays unchanged. Given a tracked ticket and a caller allowed to restore it, the round trip is short.
 
 ```rust,ignore
+use p1_archive::ArchiveRecord;
+
 let retained = ticket.archive().await?;
 let ticket = retained.restore().await?;
 ```
 
 Ordinary reads skip retained records. The module offers `Ticket::archived()` and `Ticket::including_archived()`. Both keep the original partition and any `.under(&permit)`. The module checks inspection and restoration independently in the executing scope. The application decides when to supply those grants. A read permit alone makes no promise about who may issue a write.
 
+The contributor supplies `Archive` for model queries, `ArchiveQuery` for an existing source and `ArchiveRecord` for observations. An application can import `p1_archive::*` to use all three. Without this crate, those methods are absent. An independent contributor can use `Retention::select`, `is_retained`, `retain` and `release` to offer its own operations.
+
 A contributor supplies one [`Retention<T>`](src/retention.rs) declaration and decides when each action is allowed. Two declarations conflict at startup. A missing declaration leaves ordinary reads and writes alone and refuses an archive request. The [provider](src/provider.rs) gets the membership requirement for every read and `Proposal::retained()` even on detached creates and replacements.
 
-An archive or restore compares the original key, revision, membership and all proposed values. Save any pending edits first. On refusal, `error.proposal` keeps the tracked record. Both transitions advance the revision. A stale copy from before the round trip still conflicts. The [relational implementation](../../families/kor-data-relational/README.md#retain-removed-records) currently excludes content and durable reactions.
+An archive or restore compares the original key, revision, membership and all proposed values. Only models that install retention keep the original field values for this comparison. Valid unsaved edits return `Error::UnsavedChanges` before a database session opens. A clean, stale observation returns `Error::Conflict`. Save or undo pending edits first. On refusal, `error.proposal` keeps the tracked record. Both transitions advance the revision. A stale copy from before the round trip still conflicts. The [relational implementation](../../families/kor-data-relational/README.md#retain-removed-records) currently excludes content and durable reactions.
 
 ## Choose the store for this operation
 
