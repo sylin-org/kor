@@ -1,7 +1,7 @@
 //! Owned binary content. A complete observation can keep the exact version
 //! available without fetching its bytes until the application asks for them.
 
-use crate::Error;
+use crate::{Error, Refused};
 use linqr::capture::{Probe, Val};
 use linqr::collections::prepared::ColumnVisitor;
 use linqr::entity::{
@@ -11,6 +11,9 @@ use linqr::ir::{ColumnOrigin, FieldId, PlanArena, Scalar};
 use linqr::{BoxFuture, ColumnType, DecodeError, FromRow, HasKey, Queryable, Uuid};
 use std::any::{Any, TypeId};
 use std::sync::{Arc, OnceLock};
+
+mod destination;
+pub use destination::Destination;
 
 type Opener = dyn Fn(Uuid) -> BoxFuture<'static, Result<Arc<[u8]>, Error>> + Send + Sync;
 
@@ -36,6 +39,7 @@ impl kor::declared::Embedded for Blob {
 #[derive(Clone)]
 struct Slot {
     version: Uuid,
+    destination: Option<&'static str>,
     content: Content,
 }
 
@@ -47,26 +51,27 @@ enum Content {
 
 impl From<Arc<[u8]>> for Blob {
     fn from(bytes: Arc<[u8]>) -> Self {
-        Self::new(bytes)
+        Self::new(bytes, None)
     }
 }
 
 impl From<Vec<u8>> for Blob {
     fn from(bytes: Vec<u8>) -> Self {
-        Self::new(bytes.into())
+        Self::new(bytes.into(), None)
     }
 }
 
 impl From<&[u8]> for Blob {
     fn from(bytes: &[u8]) -> Self {
-        Self::new(bytes.into())
+        Self::new(bytes.into(), None)
     }
 }
 
 impl Blob {
-    fn new(bytes: Arc<[u8]>) -> Self {
+    fn new(bytes: Arc<[u8]>, destination: Option<&'static str>) -> Self {
         Self(Slot {
             version: kor::__fresh_id(),
+            destination,
             content: Content::Pending(bytes),
         })
     }
@@ -94,6 +99,53 @@ impl Blob {
             Content::Pending(bytes) => Some(bytes.clone()),
             Content::Stored(_) => None,
         }
+    }
+
+    /// Name requested for a publication. Even on a refused copy, the
+    /// original reader stays bound to the observed version.
+    pub fn destination(&self) -> Option<&'static str> {
+        self.0.destination
+    }
+
+    /// Prepare an independent copy for a new record. Resolve the choice
+    /// before reading the source and keep it with the proposal across retries.
+    pub async fn copy_for<T: HasKey>(
+        &self,
+        field: impl Fn(&T::Proxy) -> BlobField,
+        destination: Option<&Destination<T>>,
+    ) -> Result<Self, Refused<Self>> {
+        let requested = destination
+            .map(Destination::name)
+            .or_else(Destination::<T>::preferred);
+        let refusal = |name, reason| {
+            let mut proposal = self.clone();
+            proposal.0.destination = name;
+            Refused { proposal, reason }
+        };
+        let selected = self
+            .resolve::<T>(field, requested)
+            .map_err(|e| refusal(requested, e))?;
+        let bytes = self.open().await.map_err(|e| refusal(selected, e))?;
+        Ok(Self::new(bytes, selected))
+    }
+
+    fn resolve<T: HasKey>(
+        &self,
+        field: impl Fn(&T::Proxy) -> BlobField,
+        requested: Option<&'static str>,
+    ) -> Result<Option<&'static str>, Error> {
+        if matches!(&self.0.content, Content::Stored(reader) if reader.get().is_none()) {
+            return Err(Error::Unavailable);
+        }
+        let (source, _) = crate::record::current::<T>()?;
+        let writer = source.write.as_ref().ok_or(Error::ReadOnly)?;
+        let selected = writer.destination(select::<T>(field)?, requested)?;
+        if let Some(name) = requested
+            && selected != Some(name)
+        {
+            return Err(Error::MissingDestination(name));
+        }
+        Ok(selected)
     }
 
     /// Attach the provider's reader when it decodes a complete observation.
@@ -148,6 +200,7 @@ impl ColumnType for Slot {
     fn try_from_scalar(s: Scalar) -> Result<Self, DecodeError> {
         Ok(Self {
             version: Uuid::try_from_scalar(s)?,
+            destination: None,
             content: Content::Stored(Arc::default()),
         })
     }

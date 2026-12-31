@@ -138,6 +138,14 @@ async fn save() -> Test {
 
     let north = Picture::from_png("North", png::encode(&pixels())?)?;
     let south = Picture::encode("South", &pixels())?;
+    // A named publication never silently becomes an unnamed one. This also
+    // holds for the inline-only build where Storage is absent.
+    let missing = kor_media::library::Gallery::named("missing");
+    let refused = north.save_to(&missing).await.err().unwrap();
+    assert!(matches!(
+        refused.proposal.save().await.err().unwrap().reason,
+        kor_data::Error::MissingDestination("missing")
+    ));
     let first: ArtworkId = north.save().await?.id;
     let second = south.save().await?.id;
     assert_ne!(first, second);

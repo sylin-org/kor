@@ -12,6 +12,8 @@ use std::sync::Arc;
 use kor_storage::{Library, Version};
 
 #[cfg(feature = "storage")]
+mod choices;
+#[cfg(feature = "storage")]
 mod maintenance;
 #[cfg(feature = "storage")]
 mod relocate;
@@ -32,6 +34,8 @@ pub(crate) struct Placement {
     field: String,
     #[cfg(feature = "storage")]
     library: Option<Library>,
+    #[cfg(feature = "storage")]
+    named: Vec<(&'static str, Library)>,
 }
 
 impl Placement {
@@ -41,6 +45,8 @@ impl Placement {
             field: linqr_store::sql::column_name(T::schema().col(id)),
             #[cfg(feature = "storage")]
             library: None,
+            #[cfg(feature = "storage")]
+            named: Vec::new(),
         }
     }
 
@@ -56,6 +62,12 @@ impl Placement {
         bytes.extend([0xfc, 2]);
         contract::segment(bytes, self.field.as_bytes());
         contract::segment(bytes, &self.library_id());
+        #[cfg(feature = "storage")]
+        for (name, library) in &self.named {
+            bytes.push(0xfb);
+            contract::segment(bytes, name.as_bytes());
+            contract::segment(bytes, &library_key(library));
+        }
     }
 
     fn key(&self, dialect: Dialect, tenant: Tenant, version: Uuid) -> Vec<Value> {
@@ -78,11 +90,17 @@ impl Placement {
         tenant: Tenant,
         version: Uuid,
     ) -> Result<Arc<[u8]>, Refusal> {
-        #[cfg(feature = "storage")]
-        let access = self.access(&db, &owner.name).await?;
         let table = content_name(&owner.name)?;
         let d = db.dialect();
         let key = self.key(d, tenant, version);
+        #[cfg(feature = "storage")]
+        let access = self.recorded(&db, &table, &key).await?;
+        #[cfg(feature = "storage")]
+        let selected = access.library_id();
+        #[cfg(not(feature = "storage"))]
+        let selected = self.library_id();
+        #[cfg(feature = "storage")]
+        let access = access.access(&db, &owner.name).await?;
         let rows = db
             .run(move |s| s.query(&lookup(&table, d, "library, size, checksum, payload"), &key))
             .await?;
@@ -101,7 +119,7 @@ impl Placement {
         else {
             return Err(Refusal::InvalidValue);
         };
-        if rows.next().is_some() || library != self.library_id() {
+        if rows.next().is_some() || library != selected {
             return Err(Refusal::RouteChanged);
         }
         let bytes = match payload {
@@ -167,16 +185,7 @@ impl<T: HasKey> Table<T> {
         field: impl Fn(&T::Proxy) -> blob::BlobField,
         library: Library,
     ) -> Result<Self, Error> {
-        let id = blob::select::<T>(field).map_err(|_| Error::InvalidValue)?;
-        let target = self
-            .placements
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or(Error::InvalidValue)?;
-        if target.library.is_some() {
-            return Err(Error::Incompatible);
-        }
-        target.library = Some(library);
+        self.unassigned(field)?.library = Some(library);
         Ok(self)
     }
 
@@ -247,6 +256,10 @@ impl<T: HasKey> Table<T> {
             fields,
             #[cfg(feature = "storage")]
             pins: Vec::new(),
+            #[cfg(feature = "storage")]
+            preferred: kor_data::Destination::<T>::preferred(),
+            #[cfg(feature = "storage")]
+            scoped: kor_data::Destination::<T>::scoped(),
         }))
     }
 }
@@ -263,6 +276,10 @@ pub(crate) struct Content {
     fields: Vec<Field>,
     #[cfg(feature = "storage")]
     pins: Vec<Library>,
+    #[cfg(feature = "storage")]
+    preferred: Option<&'static str>,
+    #[cfg(feature = "storage")]
+    scoped: Option<&'static str>,
 }
 
 /// Finish external I/O before beginning the native write transaction.
@@ -270,10 +287,18 @@ pub(crate) async fn prepare(
     content: Option<Content>,
     tenant: Tenant,
     _db: &Database,
+    _intent: kor_data::provider::Intent,
+    _params: &[Value],
 ) -> Result<Option<Content>, Refusal> {
     let Some(mut content) = content else {
         return Ok(None);
     };
+    #[cfg(not(feature = "storage"))]
+    if let Some(name) = content.fields.iter().find_map(|f| f.value.destination()) {
+        return Err(Refusal::MissingDestination(name));
+    }
+    #[cfg(feature = "storage")]
+    content.choose(_db, _intent, _params).await?;
     for Field {
         place,
         value,

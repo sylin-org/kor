@@ -21,6 +21,9 @@ pub struct Artwork {
     pub image: Picture,
 }
 
+/// A named destination for newly saved artwork in the current catalog.
+pub type Gallery = kor_data::Destination<Artwork>;
+
 impl Picture {
     /// Validate an existing PNG and keep its original bytes.
     pub fn from_png(title: impl Into<String>, bytes: Vec<u8>) -> Result<Self, ImageError> {
@@ -56,23 +59,43 @@ impl Picture {
         }
         Ok(pixels)
     }
+}
 
+#[allow(
+    clippy::result_large_err,
+    reason = "Keep Record::save's owned refusal. The tracked work already needs as much space."
+)]
+impl Picture {
     /// Save a new work without changing the source picture or re-encoding it.
     /// A refused save returns the proposal, including its generated identity.
-    #[allow(
-        clippy::result_large_err,
-        reason = "Keep Record::save's owned refusal. The tracked work already needs as much space."
-    )]
     pub async fn save(&self) -> Result<Tracked<Artwork>, Refused<Artwork>> {
+        self.create(None).await
+    }
+
+    /// Choose a gallery for this work alone, leaving the surrounding default intact.
+    pub async fn save_to(&self, gallery: &Gallery) -> Result<Tracked<Artwork>, Refused<Artwork>> {
+        self.create(Some(gallery)).await
+    }
+
+    async fn create(
+        &self,
+        gallery: Option<&Gallery>,
+    ) -> Result<Tracked<Artwork>, Refused<Artwork>> {
         let mut proposal = new!(Artwork {
             image: self.clone()
         });
-        // Pending bytes can be shared. An observed version belongs to its
-        // original field, so give its unchanged bytes a fresh version.
-        if self.bytes.pending().is_none() {
-            match self.bytes.open().await {
-                Ok(bytes) => proposal.image.bytes = bytes.into(),
-                Err(reason) => return Err(Refused { proposal, reason }),
+        match self
+            .bytes
+            .copy_for::<Artwork>(|a| a.image.bytes, gallery)
+            .await
+        {
+            Ok(bytes) => proposal.image.bytes = bytes,
+            Err(refused) => {
+                proposal.image.bytes = refused.proposal;
+                return Err(Refused {
+                    proposal,
+                    reason: refused.reason,
+                });
             }
         }
         proposal.save().await

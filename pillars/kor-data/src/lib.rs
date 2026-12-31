@@ -10,7 +10,7 @@ mod reaction;
 mod record;
 
 #[cfg(feature = "blob")]
-pub use blob::Blob;
+pub use blob::{Blob, Destination};
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;

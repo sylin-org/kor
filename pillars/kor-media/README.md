@@ -68,3 +68,32 @@ let labels = Artwork::query(|a| a.image.width > a.image.height)
 The [host](../../poc/0/assets/README.md) chooses where the bytes live. The catalog uses Data's ordinary identity, query and edit operations. `Picture::save` borrows the value. Your next line can still render the whole handbill. It shares fresh encoded bytes and copies an observed version into the new owner's care. Neither case encodes the PNG again. A refused save returns the proposed artwork, including its generated ID.
 
 `Picture::encode(title, &image)` starts from pixels. `open` checks the stored dimensions against the decoded image. The library feature needs Data and PNG support. Media still has no database driver or Storage dependency.
+
+## Choose a gallery
+
+Use `save_to` for one exception. Use `scope` when several pictures belong together.
+
+```rust
+# #[cfg(feature = "library")]
+# async fn exhibit(cover: &kor_media::library::Picture, sketch: &kor_media::library::Picture)
+#     -> Result<(), Box<dyn std::error::Error>> {
+use kor_media::library::Gallery;
+
+let exhibition = Gallery::named("exhibition");
+let archive = Gallery::named("archive");
+
+let original = cover.save().await?;
+exhibition.scope(async {
+    cover.save().await?;
+    sketch.save_to(&archive).await?;
+    sketch.save().await
+}).await??;
+# Ok(())
+# }
+```
+
+The first save follows the application's default. In the exhibition scope only the middle save goes to the archive. These are independent creates. Each work gets its own ID and content version, even when two saves share the same in-memory PNG. The two `?` operators handle entering the scope and saving the work.
+
+The host binds the offered names for `Artwork.image.bytes` and can set a default with `.context(exhibition)`. An unknown name fails before reading the source image. Gallery choices leave the handbill and other models alone. Continue to look up any work with `Artwork::require(id)`. Opening it uses its recorded placement.
+
+If the gallery is unavailable or the source cannot open, the refused proposal keeps the requested name and the source version. Correct the choice or restore access, then repeat the picture save. If the copy was prepared and the record write failed, the proposal already carries the new version and its selected destination. Reconcile an unknown commit by the proposed artwork ID before retrying.

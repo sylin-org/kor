@@ -9,6 +9,15 @@ use linqr::{BoxFuture, HasKey};
 use linqr_store::sql::{check_relational_scalar, scalar_to_relational};
 
 impl<T: HasKey> Write<T> for Table<T> {
+    #[cfg(feature = "storage")]
+    fn destination(
+        &self,
+        field: linqr::ir::FieldId,
+        requested: Option<&'static str>,
+    ) -> Result<Option<&'static str>, kor_data::Error> {
+        self.destination_for(field, requested)
+    }
+
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
         #[cfg(feature = "blob")]
         let content = self.content(proposal.record());
@@ -25,7 +34,7 @@ impl<T: HasKey> Write<T> for Table<T> {
             let params = bind::<T>(tenant, values, intent, dialect)?;
             let sql = statement(&layout, intent, dialect);
             #[cfg(feature = "blob")]
-            let content = crate::content::prepare(content?, tenant, &db).await?;
+            let content = crate::content::prepare(content?, tenant, &db, intent, &params).await?;
             let result = db
                 .transaction(move |session| {
                     layout.verify(session)?;

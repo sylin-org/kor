@@ -24,7 +24,7 @@ pub(crate) struct Source<T: HasKey> {
     pub write: Option<Arc<dyn Write<T>>>,
 }
 
-fn current<T: HasKey>() -> Result<(Arc<Source<T>>, Tenant), Error> {
+pub(super) fn current<T: HasKey>() -> Result<(Arc<Source<T>>, Tenant), Error> {
     let source = Scope::get::<Source<T>>().map_err(|_| Error::NoSource)?;
     let tenant = Scope::get::<Tenant>().map(|t| *t).unwrap_or_default();
     Ok((source, tenant))
@@ -196,6 +196,10 @@ pub enum Error {
     ReadOnly,
     KeyChanged,
     RouteChanged,
+    #[cfg(feature = "blob")]
+    MissingDestination(&'static str),
+    #[cfg(feature = "blob")]
+    AmbiguousDestination,
     Unavailable,
     Conflict,
     Incompatible,
@@ -215,6 +219,15 @@ impl fmt::Display for Error {
             Self::RouteChanged => {
                 f.write_str("Edit the record in the same store and partition that supplied it.")
             }
+            #[cfg(feature = "blob")]
+            Self::MissingDestination(name) => write!(
+                f,
+                "This field has no destination named {name:?}. Bind it or choose an available destination."
+            ),
+            #[cfg(feature = "blob")]
+            Self::AmbiguousDestination => f.write_str(
+                "Several destinations are available. Choose one for this save or set a default for this model."
+            ),
             Self::Unavailable => f.write_str("No record is available for this key."),
             Self::Conflict => {
                 f.write_str("The write conflicted. Read the current record before retrying.")

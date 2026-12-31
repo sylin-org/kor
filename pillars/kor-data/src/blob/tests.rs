@@ -6,6 +6,25 @@ use std::task::{Context, Poll, Waker};
 
 type Attachment = Blob;
 
+#[test]
+fn independent_publications_share_bytes_and_keep_their_own_version_and_name() {
+    let input = Blob::from(vec![11, 22]);
+    let bytes = input.pending().unwrap();
+    let first = Blob::new(bytes.clone(), Some("print"));
+    let second = Blob::new(bytes.clone(), Some("web"));
+    assert_ne!(first.version(), second.version());
+    assert_ne!(first.version(), input.version());
+    assert_eq!(input.destination(), None);
+    assert_eq!(first.destination(), Some("print"));
+    assert_eq!(second.destination(), Some("web"));
+    let retry = first.clone();
+    assert_eq!(retry.version(), first.version());
+    assert_eq!(retry.destination(), Some("print"));
+    for copy in [first, second, retry] {
+        assert!(Arc::ptr_eq(&bytes, &copy.pending().unwrap()));
+    }
+}
+
 #[kor::entity]
 struct Document {
     title: String,

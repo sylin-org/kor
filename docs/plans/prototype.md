@@ -86,6 +86,17 @@ flowchart TD
     Nested --> Picture
     Picture --> Asset
     Asset --> Choice["P5 · Choose where to save new work"]
+    F --> Scope["Execution scope"]
+    Scope --> Choice
+    Placement --> Choice
+    Media --> Recipe["P6 · Share a decode"]
+    Picture --> Recipe
+    Recipe --> Preview["Publish a current preview"]
+    Common --> Preview
+    Preview --> Live["Observe a permitted list"]
+    F --> Live
+    Recipe --> Color["Search by color"]
+    PG --> Color
 ```
 
 ## P1 · Separate the two small beginnings
@@ -350,15 +361,24 @@ The reusable change is smaller than the example. [Data checks declared paths](..
 
 ```rust
 let first = cover.save().await?;
-let second = sketch.save().to(&library).await?;
-let third = library.scope(async { proof.save().await }).await?;
+let second = sketch.save_to(&archive).await?;
+
+proofs.scope(async {
+    cover.save().await?;
+    sketch.save_to(&archive).await?;
+    revision.save().await
+}).await??;
 ```
 
-Compare a pending operation with the direct `.save_to(&library)` alternative. Try a scope with two related saves and one explicit exception. Record which form is easiest to discover, explain and compose. Retain one explicit spelling. If a scoped form buys nothing over passing a library to the composition, leave it out.
+### P5 destination evidence
 
-Test explicit, nested, application and conventional choices in [selection order](../study/value-placement.md#one-verb-a-choice-of-destination). Cancel one scope while another task saves elsewhere. Verify that the root stays the same, the outer destination returns and a second app remains independent. Check retry behavior and a useful error for a missing binding. Neither a database connection nor a model choice should follow an unrelated artwork preference.
+A single exception reads `save_to(&archive)`. A group can share a default without repeating it on each call. A plain `async fn` works directly in `app.scope(picture.save())`. In a separate caller on Rust 1.89, a pending operation implementing only `IntoFuture` failed that same `Future` bound with E0277. A builder could also implement `Future` or require an async wrapper. Neither would express another author decision.
 
-Change the default and restart. New work follows the new choice. Earlier work still opens through its recorded binding. An attempted route change on a tracked edit must fail. A destination cannot turn a create into an upsert, grant permission or silently group saves into a transaction.
+The [three-process test](../../poc/0/assets/tests/destinations.rs) changes the application default after restart and checks the physical identity on every work. An explicit exception, the nearest surrounding choice, the app default and a sole binding each win in that order. A cancelled scope leaves its sibling, another host, tenant and unrelated invoice alone. Two saves share no transaction. A real create conflict leaves the same proposed ID and chosen gallery available for a retry.
+
+The [family](../../families/kor-data-relational/README.md#offer-several-destinations) accepts the same names in a different order. It rejects duplicate names or libraries and detects a changed mapping at startup. Neither editing a title nor replacing the PNG can move a tracked work by changing scope. The old library remains readable and cleanup retires only the replaced version. Moving an entire named catalog remains open.
+
+An early build without Storage refused an unknown gallery, then silently wrote the returned proposal inline. The [inline caller](../../poc/0/assets/tests/pictures.rs) caught it. Both builds now check the requested destination again on write. A [missing gallery](../../pillars/kor-media/README.md#choose-a-gallery) costs zero payload reads. The proof counts SQL payload selections, not calls to the filesystem.
 
 ## P6 · Let another author use the intermediate result
 

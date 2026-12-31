@@ -143,6 +143,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [An independently saved picture](../plans/prototype.md#p4-ownership-evidence) joins Media and Data. A host supplies a table for `Artwork` and chooses placement for its image bytes. An embedded picture needs no separate catalog entry. An exhibition that selects a work needs only its ID. A query over dimensions has no dependency on decoding the PNG.
 
+[Choosing a gallery](../plans/prototype.md#p5-destination-evidence) needs the existing execution scope, a typed preference and the set of destinations for a field. Data carries a requested name with a proposed copy. The host binds names to libraries. The relational family preserves the physical choice with the content version and checks it again on a tracked edit. A new default changes only future choices.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.

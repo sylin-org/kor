@@ -175,5 +175,19 @@ impl<'a, T: HasKey> Proposal<'a, T> {
 /// Submit one write. Compare the policy required by the store inside the
 /// same transaction and return only a committed revision.
 pub trait Write<T: HasKey>: Send + Sync + 'static {
+    /// Resolve a new copy's destination before its source bytes are opened.
+    /// A provider with one unnamed placement needs no extra configuration.
+    #[cfg(feature = "blob")]
+    fn destination(
+        &self,
+        _field: FieldId,
+        requested: Option<&'static str>,
+    ) -> Result<Option<&'static str>, Error> {
+        match requested {
+            Some(name) => Err(Error::MissingDestination(name)),
+            None => Ok(None),
+        }
+    }
+
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, Error>>;
 }

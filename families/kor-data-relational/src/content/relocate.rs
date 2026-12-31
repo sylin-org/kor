@@ -50,6 +50,14 @@ impl<T: HasKey> Table<T> {
         {
             return Err(Error::Incompatible);
         }
+        if self
+            .placements
+            .iter()
+            .chain(&next.placements)
+            .any(|p| !p.named.is_empty())
+        {
+            return Err(Error::Unsupported);
+        }
         let mut before = Vec::new();
         let mut after = Vec::new();
         self.describe_reactions(&mut before)?;

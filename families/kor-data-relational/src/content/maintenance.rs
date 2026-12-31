@@ -112,12 +112,19 @@ impl<T: HasKey> Table<T> {
         let layout = self.content_layout()?.ok_or(Error::Unsupported)?;
         let dialect = self.db.dialect();
         let mut libraries = HashMap::new();
+        let mut placements = Vec::new();
         for place in &self.placements {
-            if let Some(lib) = &place.library {
+            for lib in place
+                .library
+                .iter()
+                .chain(place.named.iter().map(|(_, lib)| lib))
+            {
                 if !lib.partitioned() {
                     return Err(Error::Unsupported);
                 }
-                libraries.insert(place.library_id(), lib);
+                let bound = place.bound_to(lib);
+                libraries.insert(bound.library_id(), lib);
+                placements.push(bound);
             }
         }
         if let Some(lib) = previous {
@@ -145,7 +152,6 @@ impl<T: HasKey> Table<T> {
             ));
         }
         let retired = previous.is_some();
-        let placements = self.placements.clone();
         let guards = self
             .db
             .in_transaction(barrier(dialect)?, move |s| {
@@ -158,7 +164,7 @@ impl<T: HasKey> Table<T> {
                 model.verify(s)?;
                 layout.verify(s)?;
                 if !retired {
-                    for place in placements.iter().filter(|p| p.library.is_some()) {
+                    for place in &placements {
                         retire(s, dialect, &model.name, &layout.name, place)?;
                     }
                 }

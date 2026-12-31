@@ -119,3 +119,22 @@ To switch back, call `after.relocate_to(&before)`. After confirming which layout
 Storage promises immutable versions. The database keeps a checksum as independent evidence. Opening content or moving it checks the bytes against the saved checksum. A same-length replacement cannot pass this check. Metadata reads skip the payload. A failed check cannot restore lost bytes. Restore the original content before retrying. This prototype requires the matching catalog layout. It does not migrate earlier Prelude tables.
 
 The [prototype](src/content/relocate.rs) holds an inventory and inline payloads in memory. Use bounded data sets for this experiment. It rejects related tables, non-partitioned destinations and a concurrent change of reactions. It assumes KoR owns all writes and the library preserves immutable content. See the [restart cases](../../poc/0/placement/README.md#interrupt-the-save-or-move).
+
+## Offer several destinations
+
+Give the same field a choice of libraries with the `storage` feature. A gallery is a name for artwork. Each host supplies its own physical bindings.
+
+```rust
+let local = Gallery::named("local");
+let proofs = Gallery::named("proofs");
+let catalog = db.table::<Artwork>()?.libraries(
+    |a| a.image.bytes,
+    [(local, local_files), (proofs, proof_files)],
+)?;
+catalog.ensure().await?;
+let app = App::builder().context(local).store(catalog).build()?;
+```
+
+A sole binding needs no default. When several are available, the [author](../../pillars/kor-media/README.md#choose-a-gallery) can choose directly, use a surrounding gallery or rely on the host default. Without a choice the save returns `AmbiguousDestination`. Each name and each physical identity must be unique for that field. The writer contract checks the mapping independently of declaration order and of the host default.
+
+Opening a work uses its recorded library. A tracked edit checks the old location at the observed revision, even when the edit replaces the bytes. The guarded write must still win that same revision. An incompatible temporary choice returns `RouteChanged`. The [restart test](../../poc/0/assets/tests/destinations.rs) also checks cleanup across both libraries. `relocate_to` currently handles single placements only.

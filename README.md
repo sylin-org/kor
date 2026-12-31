@@ -157,10 +157,10 @@ let poster = campaign.poster().generate().await?;
 let poster = poster.save().await?;
 ```
 
-If they want just the artwork for their own library, they can save it separately.
+If they want just the picture, [Media already lets them choose a gallery](pillars/kor-media/README.md#choose-a-gallery).
 
 ```rust
-let artwork = poster.artwork.save().to(&library).await?;
+let artwork = poster.artwork.save_to(&library).await?;
 ```
 
 The library might store the bytes in a database on a laptop and in an object store in production. The Marketing code should stay the same. Our [prototype](docs/plans/prototype.md) tests whether a team outside KoR can [build and share a capability like Poster](docs/study/contributor-sovereignty.md) using the same public interfaces we use.

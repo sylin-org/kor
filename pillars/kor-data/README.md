@@ -92,6 +92,31 @@ async fn rename(id: DocumentId, title: String) -> Result<(), kor_data::Error> {
 
 Renaming a document leaves its content unopened. To read the observed version in full, use `document.content.open().await?`. To replace it, assign `document.content = Blob::from(bytes)` and save. A concurrent replacement makes an older edit stale even if the title stayed the same.
 
+### Choose where a new copy belongs
+
+A contributor can offer a named choice for its own model. For example, [Media](../kor-media/README.md#choose-a-gallery) calls its `Destination<Artwork>` a gallery. A name requests a destination the host has made available for that field.
+
+```rust
+# #[cfg(feature = "blob")]
+# mod example {
+use kor_data::{Blob, Destination, Refused};
+
+#[kor::entity]
+struct Document {
+    content: Blob,
+}
+
+async fn archive(source: &Blob) -> Result<Blob, Refused<Blob>> {
+    let records = Destination::<Document>::named("records");
+    source.copy_for::<Document>(|d| d.content, Some(&records)).await
+}
+# }
+```
+
+`copy_for` checks the destination before opening an observed source. Pass `None` to use the nearest `destination.scope(work)`, then the host's `.context(destination)`, then the store's unambiguous placement. The result has a fresh version and shares pending bytes without copying. A refused write keeps the selected name for a retry. If preparation itself fails, the proposal keeps the requested name and source version. Resolve the cause and repeat the copy before publishing it.
+
+Providers that support named placements implement `Write::destination` and honor `Blob::destination()` on publication. The default implementation declines named requests. A provider must reopen stored content through its recorded placement even when the preferred destination changes.
+
 ## Look up several keys together
 
 `Order::find_many([7, 2, 7, 4]).await?` gives one `Option<Tracked<Order>>` per position. Missing and hidden rows both yield `None`. Each copy of order 7 starts with the same revision. Editing one leaves the other intact. After one saves, the other is stale.

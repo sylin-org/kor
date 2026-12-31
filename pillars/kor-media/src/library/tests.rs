@@ -13,6 +13,53 @@ fn immediate<T>(work: impl Future<Output = T>) -> T {
 }
 
 #[test]
+fn gallery_scope_belongs_to_one_model_and_the_host_that_polls_it() -> Result<(), Box<dyn Error>> {
+    struct Handbill;
+    type Press = kor_data::Destination<Handbill>;
+    const LOAN: Gallery = Gallery::named("loan");
+    let home = kor::App::builder()
+        .context(Gallery::named("home"))
+        .context(Press::named("printing"))
+        .build()?;
+    let guest = kor::App::builder()
+        .context(Gallery::named("guest"))
+        .build()?;
+    let tour = LOAN.scope(async {
+        assert_eq!(Gallery::preferred(), Some("loan"));
+        assert_eq!(Press::preferred(), Some("printing"));
+        guest
+            .scope(async {
+                assert_eq!(Gallery::preferred(), Some("guest"));
+                assert_eq!(Gallery::scoped(), None);
+                assert_eq!(Press::preferred(), None);
+            })
+            .await
+            .unwrap();
+        {
+            let temporary = Gallery::named("temporary");
+            let mut nested = pin!(temporary.scope(async {
+                assert_eq!(Gallery::scoped(), Some("temporary"));
+                std::future::pending::<()>().await
+            }));
+            assert!(
+                nested
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        assert_eq!(Gallery::scoped(), Some("loan"));
+    });
+    immediate(home.scope(async {
+        assert_eq!(Gallery::scoped(), None);
+        tour.await.unwrap();
+        assert_eq!(Gallery::preferred(), Some("home"));
+    }))?;
+    assert_eq!(Gallery::preferred(), None);
+    Ok(())
+}
+
+#[test]
 fn opening_distinguishes_incorrect_dimensions_from_invalid_bytes() -> Result<(), ImageError> {
     let mut picture = Picture::encode("Rail", &Image::new_rgb8(7, 5))?;
     assert_eq!((picture.width, picture.height), (7, 5));
@@ -57,6 +104,13 @@ fn a_refused_save_keeps_the_original_bytes_and_the_proposed_work() -> Result<(),
     assert_eq!(image.bytes.version(), picture.bytes.version());
     assert!(Arc::ptr_eq(&bytes, &image.bytes.pending().unwrap()));
     assert_eq!(immediate(picture.open()).unwrap(), pixels);
+    let archive = Gallery::named("archive");
+    let refused = immediate(picture.save_to(&archive)).err().unwrap();
+    assert!(matches!(refused.reason, kor_data::Error::NoSource));
+    let proposed = refused.proposal.image.bytes;
+    assert_eq!(proposed.destination(), Some("archive"));
+    assert_eq!(picture.bytes.destination(), None);
+    assert!(Arc::ptr_eq(&bytes, &proposed.pending().unwrap()));
     Ok(())
 }
 
@@ -79,5 +133,13 @@ fn an_unbound_version_cannot_be_opened_or_saved_as_a_new_work() -> Result<(), Im
         refused.proposal.image.bytes.version(),
         original.bytes.version()
     );
+    let archive = Gallery::named("archive");
+    let refused = immediate(picture.save_to(&archive)).err().unwrap();
+    assert!(matches!(refused.reason, kor_data::Error::Unavailable));
+    let proposed = refused.proposal.image.bytes;
+    assert_eq!(proposed.destination(), Some("archive"));
+    assert_eq!(picture.bytes.destination(), None);
+    assert_eq!(proposed.version(), original.bytes.version());
+    assert!(proposed.pending().is_none());
     Ok(())
 }
