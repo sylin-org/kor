@@ -136,8 +136,12 @@ flowchart TD
     Verify --> Bind
     Fallback --> Remove["P8 · Remove the examples"]
     Bind --> Remove
-    Remove --> Delivery["M0 · Same entity, independent scope and archive rules"]
-    Delivery --> Channels["M1 · Publish through Web or MCP"]
+    Remove --> Domain["M0.1–2 · Identity, edits and reusable questions"]
+    Domain --> Branch["M0.3a · Outside scope contributor"]
+    Branch --> Route["M0.3b · Choose the actual source in one host"]
+    Route --> Rules["M0.3c · Add Archive to the Data pipeline"]
+    Rules --> Delivery["M0.4–7 · Commit, observe and explain"]
+    Delivery --> Channels["M1 · EntityController for Web and MCP"]
 ```
 
 ## P1 · Separate the two small beginnings
@@ -537,7 +541,7 @@ Bring both comparisons together. Try one outside producer, one consumer returnin
 | Public Rust vocabulary | Check missing imports, overlapping extension names, incompatible inputs, borrowed arguments and a caller that is local to one thread. Reject silent conversions from optional or tracked records. A returned future must still compose without leaking its concrete type. |
 | Caller control | Stop at each useful result. Reuse it twice without rerunning a producer. Check both supplied and generated artwork. Preserve the explicit paths for choosing a destination and requiring durable work. |
 
-Chaining futures is optional. Data must apply the same rules to every save. Try the [completion rule](../../poc/0/completion/src/lib.rs) with a completed, untitled Todo. Save it directly and through a helper. Recover the refused proposal, give it a title and retry. The [existing test](../../poc/0/relational/tests/records.rs#L225-L280) also checks the stored value after a refused edit. Record which checks would disappear if they lived only in the helper.
+Chaining futures is optional. Data must apply the same rules to every save. Try the [completion rule](../../poc/0/completion/src/lib.rs) with a completed, untitled Todo. Save it directly and through a helper. Recover the refused proposal, give it a title and retry. The [existing test](../../poc/0/relational/tests/records.rs#L225-L282) also checks the stored value after a refused edit. Record which checks would disappear if they lived only in the helper.
 
 **Exit.** Keep only spellings that improve prediction or remove repeated work for a second author. Bring contrary evidence back to the smallest owner. Consider generated forwarding only if the same mechanical handoff survives both trials. The original methods must work with the extensions removed. P7.2 and P7.3 take these findings independently. Both can proceed with ordinary async functions.
 
@@ -552,7 +556,7 @@ The [print comparison](../../poc/0/exhibit/README.md) ran a brief lookup, an opt
 | [Three paths to a print](../../poc/0/exhibit/tests/printing.rs#L130) | Each performed one brief lookup, one render including one PNG decode, one print encode and one save. The supplied case used no model and produced identical pixels. The generated case added one artist call and an original encode. Only prints appeared in the reopened catalog. | Keep `Image` for a preview. A named print explicitly pays for encoding. |
 | [A second consumer](../../poc/0/sound/tests/inspection/preview.rs) | Projecting the matching ID and dropping an unpolled read issued zero payload selects. Direct and chained reads each issued one. Two analyses on the same 2,001 samples needed no further reads. Restarting the chain for each analysis added two. | Keep the result for reuse. The local extension also works with a borrowed inbox and a future that cannot cross threads. A tracked inspection stays useful for later edits when bound to a local. |
 | [Scope and failure](../../poc/0/exhibit/tests/printing.rs#L171) | A future constructed in one host ran under the other. Missing brief, absent model, invalid headline and unsupported PNG samples each stopped subsequent stages. A refused print retained its ID and encoded bytes. Retrying just the proposal needed no new inference. | Borrow the layout across a fallible render when the caller needs it again. The consuming chain cannot hand back the only copy of that layout. |
-| [Direct and helper saves](../../poc/0/relational/tests/records.rs#L225-L331) | The same outside rule refused an untitled completed Todo in two tenants on SQLite and PostgreSQL. Corrected proposals kept their IDs. Wrong-scope tracked edits failed. Unpolled saves opened zero sessions. Dropping a caller while the worker waited before COMMIT still allowed the row to commit in the original tenant. | Keep validation and transaction ownership in Data. A caller can remove every async helper and retain the checks. |
+| [Direct and helper saves](../../poc/0/relational/tests/records.rs#L225-L333) | The same outside rule refused an untitled completed Todo in two tenants on SQLite and PostgreSQL. Corrected proposals kept their IDs. Wrong-scope tracked edits failed. Unpolled saves opened zero sessions. Dropping a caller while the worker waited before COMMIT still allowed the row to commit in the original tenant. | Keep validation and transaction ownership in Data. A caller can remove every async helper and retain the checks. |
 
 **Subtraction.** On a disposable copy, removing the three [forwarding traits](../../poc/0/exhibit/tests/printing/steps.rs#L44) left both explicit and named paths working with supplied and generated inputs. The reduced [prototype workspace](../../scripts/check_prototype.py) passed 14 invocations including PostgreSQL. Five deliberate faults broke the expected checks. This covers the existing subtraction controls. Repeat P8 after the remaining experiments.
 
@@ -649,6 +653,31 @@ After P7.2 and P7.3, remove Studio, Exhibit, Press, Marketing, Poster and Sound 
 | Store, reopen and retire content | Storage plus the owner of committed references | Who can prove a particular version is no longer needed? |
 
 A universal `Saveable`, an artifact envelope, a global type registry and a general pipeline scheduler each start outside the design. Retain a mechanism only when a smaller composition fails. Place it with the narrowest owner that can solve the problem for all demonstrated consumers.
+
+### P8 architectural review
+
+**What can another author express?** An editor can load a document, change its title and save the same observation without opening its bytes. An outside contributor can supply the completion rule once. Calling `Todo::save` directly or through a helper rejects the same untitled proposal and preserves its ID for correction. [The author comparison](../study/p8-author-cost.md) counts the first call, dependencies and imports for both sides of that exchange.
+
+**What could we remove?** Four test-only forwarding traits, one redundant Sound table construction and a private Data registration all proved unnecessary. Removing the traits from a disposable build left the same print, preview and retry behavior. The originals remain available to repeat the comparison. The [print trial](../../poc/0/exhibit/tests/printing.rs) and [recording trial](../../poc/0/sound/tests/inspection/preview.rs) need no framework scheduler.
+
+P8 exposed two failures that required changes.
+
+- [P7.3](#p73-results) had replaced the single `Rules<T>` requirement with a scan of Data’s private registrations to improve error messages. A [second factory](../../poc/0/records/tests/rules.rs) passed startup and made a later constructor ambiguous. Data once again requires one assembled result. [Core](../../core/kor/tests/plan.rs#L25-L46) retains a bare failure while checking fixed requirements for a path that names the affected consumer. Both orders of [duplicate store registration](../../poc/0/relational/tests/writer.rs) still identify `add_task`. The scan and extra registration are gone.
+- Asking for PostgreSQL alone in [P2](../../poc/0/placement/Cargo.toml) compiled SQLite through the test helper. The host now selects the driver explicitly and defaults to SQLite. The PostgreSQL helper no longer requires the SQLite feature. [Subtraction](../../scripts/check_prototype.py) checks each Cargo tree including test dependencies before running the contracts.
+
+**What still leaks?** An author choosing an external library supplies its name, location and field. Those are real choices. A caller still needs trait imports for record methods and questions. Generated code can require a direct LinqR dependency. A host verifying a catalog still has to retrieve its assembled rules separately. [M0.1 and M0.2](delivery.md#m0-acceptance-cases) should count the imports and declarations again. [M0.3](delivery.md#composition-in-m03) should establish the responsible binding before attempting to hide the remaining setup.
+
+| Keep this decision with | Evidence from removing or changing it |
+| --- | --- |
+| The contributor that owns the operation | Marketing can name its intended write. A plain proof needs no writer. The host cannot infer a future’s effects. |
+| Core composition and scope | Dropping the fixed input admits an incomplete host. Reversing scope precedence lets a contributor override the caller. Scope carries the choice. Data interprets it. |
+| LinqR and Data | One field path ties a copy to its placement. The rule author supplies one predicate for saves and audits. Removing validation, visibility or key checks breaks outside record tests. |
+| The relational family | Matching columns alone accepted a stale writer. The family checks the installed contract, mapping and indexes for both adapters. Verifying a catalog grants no future write. |
+| Storage and the owner of each reference | A new default changed the location of the next copy. A fresh reader still found every old version. Skipping content publication or confusing equal library identities broke the copy and restart checks. |
+
+[Verification record](../study/p8-author-cost.md#verification-record) · [Removal and fault checks](../../scripts/check_prototype.py)
+
+**Next dependency.** [M0.1](delivery.md#m0-acceptance-cases) can reuse the [generated Todo identity and explicit Country key](../../poc/0/domain/src/lib.rs). Test the full author path, including protected hints and the cost of a pure domain build. Keep the [four stars](#what-p7-hands-to-the-four-stars) in their existing order. Two separately bound hosts do not establish routing in one running application. First establish identity and reusable questions. Then let another contributor require a branch, check the actual source of reads and edits, and compose an independent Archive rule before authorizing publication.
 
 ## What to bring to the closing review
 

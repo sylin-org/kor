@@ -22,6 +22,30 @@ fn content(doc: &Document) -> String {
 }
 
 #[test]
+fn an_ambiguous_input_names_the_operation_that_needs_it() {
+    let app = || {
+        App::builder()
+            .with(Format("a"))
+            .with(Format("b"))
+            .require::<Format>()
+    };
+    let export = Module::new().local(provide(render)).require::<Document>();
+    for (host, consumer) in [
+        (app(), type_name::<Format>()),
+        (app().with(export), type_name::<Document>()),
+    ] {
+        let Err(CompositionError::Requirement { input, cause, .. }) = host.build() else {
+            panic!("two formats must remain ambiguous")
+        };
+        assert_eq!(input, consumer);
+        assert!(matches!(
+            *cause,
+            CompositionError::AmbiguousDependency { .. }
+        ));
+    }
+}
+
+#[test]
 fn the_last_requirement_can_reject_the_whole_app_without_running_the_first() {
     let (sender, receiver) = mpsc::channel();
     let line = line!() + 1;

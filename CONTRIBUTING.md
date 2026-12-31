@@ -2,6 +2,8 @@
 
 **The deliverable is the meta-framework.** Show what an independent author can do with your change after the example is gone. During [Prelude](VISION.md#prelude) a useful contribution can be a few lines of Rust showing where an author has to repeat a decision or where a public API keeps a contributor from reusing a capability.
 
+At the end of each major milestone, run the [architectural review](docs/plans/delivery.md#recurring-architectural-review). Show what a second author can do, what you removed and which infrastructure decisions the caller still has to understand.
+
 ## Propose a change
 
 Start with the call you'd like to write and the result you expect. Show where the [current design](docs/architecture/decisions.md) falls short. For instance, if an image can only be resized after it's been saved, show the caller who already has the bytes. Could the existing operation accept them?
@@ -84,7 +86,7 @@ cargo test --locked --manifest-path "$manifest" --workspace --all-features
 cargo clippy --locked --manifest-path "$manifest" --workspace --all-targets --all-features -- -D warnings
 ```
 
-For a [declared write](pillars/kor-data/README.md#declare-a-write), run the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. Then run `python -B scripts/check_prototype.py --mutate --postgres`. This cuts the examples out of a disposable workspace and checks that the remaining tests fail when each responsibility is removed. The PostgreSQL checks use Docker.
+For a [declared write](pillars/kor-data/README.md#declare-a-write), run the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. Then run `python -B scripts/check_prototype.py --mutate --postgres --mongodb`. This cuts the examples out of a disposable workspace and checks that the remaining tests fail when each responsibility is removed. The database helpers use cached PostgreSQL and MongoDB images in Docker.
 
 For [F11](docs/plans/foundation.md#f11-verification), [run the same program](scripts/subtraction/retained.rs) against a disposable copy of the library with the examples omitted. [The check](scripts/check_subtraction.py) tests the renderer as an independent Cargo package and removes optional sources only inside that copy. It verifies the target dependency tree at each step. Run after the all-features build.
 

@@ -8,6 +8,8 @@ The [eighth law](../../VISION.md#make-intent-executable-in-practice) asks whethe
 
 [Composition and lookup](../../core/kor/README.md), [typed settings](../../core/kor/README.md#resolve-a-setting), [binding a consumer](../../core/kor/README.md#bind-a-consumer), [application validation](../../core/kor/README.md#check-the-application-before-startup), [synchronous ownership](../../core/kor/README.md#own-work-for-a-call-or-at-startup) and [shared acquisition](../../core/kor/README.md#share-a-resource) are available in Prelude. [Execution scope and managed cleanup](#what-travels-with-the-work) are available in F7. F8 provides [live observation](../../core/kor/README.md#watch-a-changing-answer) with the optional `watch` feature. F9 adds [loss, time and recovery](#loss-time-and-recovery). F10 lets the host [explain a running app](#explain-a-running-app). F11 separates [what a module needs](#what-a-module-author-needs) from the choices its host makes. F11.1 lets [one owner consume typed inputs](#how-contributors-fit-together) and publish multiple roles. [F12](../plans/foundation.md#f123-verification) tests independent contributors with and without their host's optional features.
 
+[P8](../plans/prototype.md#p8-architectural-review) removed the later applications and tested the remaining dependencies separately. The [recurring review](../plans/delivery.md#recurring-architectural-review) asks which decisions another author can now make, what we can remove and what details still reach the application.
+
 ## Four stars, one entity operation
 
 > A second branch is joining the support desk. It has its own database. Give both branches a triage queue.
@@ -61,7 +63,7 @@ flowchart TD
 3. **The rules follow the operation.** Asking to include archived tickets changes visibility within the branch. It leaves other branches outside the answer. An optional [async chain](#compose-one-result-at-a-time) lets a caller sequence work. Removing every convenience method must leave the same checks on a direct save. Data owns the order of work within that save.
 4. **The application chooses what others can do.** A supervisor may assign a ticket without general edit rights. The audience, accepted inputs, permitted answer and action travel together. Web owns HTTP and MCP owns tool delivery. Neither needs to call the other.
 
-[Foundation handoff](../plans/foundation.md#from-a-scope-fact-to-an-entity-operation) · [PoC questions](../plans/prototype.md#what-p7-hands-to-the-four-stars) · [M0.3 composition trials](../plans/delivery.md#composition-in-m03) · [M1 publication trials](../plans/delivery.md#the-entitycontroller-test)
+[Foundation handoff](../plans/foundation.md#from-a-scope-fact-to-an-entity-operation) · [P8 decisions](../plans/prototype.md#p8-architectural-review) · [Four open questions](../plans/prototype.md#what-p7-hands-to-the-four-stars) · [M0.3 composition trials](../plans/delivery.md#composition-in-m03) · [M1 publication trials](../plans/delivery.md#the-entitycontroller-test)
 
 ## What a caller can predict
 
@@ -134,7 +136,7 @@ flowchart LR
 
 [P7.1](../plans/prototype.md#p71-results) exercised the print branch with real supplied and generated inputs. The [gallery](../../poc/0/exhibit/README.md) chose the title, PNG format and artist. Removing its three forwarding traits left direct calls and named functions working. No arrow grants permission, makes a write atomic or starts a background worker.
 
-For a single result, the next author can extend the future locally. The [caller comparison](../study/2026-12-31-intent/README.md#could-one-await-be-enough) records the imports and ownership costs. For two sizes, keep the page and borrow it twice. [Sound](../../poc/0/sound/tests/inspection/preview.rs) showed the same boundary with a different payload. Starting a second chain can fetch and decode it again. A [canceled caller](../../poc/0/relational/tests/records.rs#L284-L331) can leave an admitted write running. Only Data knows whether it committed.
+For a single result, the next author can extend the future locally. The [caller comparison](../study/2026-12-31-intent/README.md#could-one-await-be-enough) records the imports and ownership costs. For two sizes, keep the page and borrow it twice. [Sound](../../poc/0/sound/tests/inspection/preview.rs) showed the same boundary with a different payload. Starting a second chain can fetch and decode it again. A [canceled caller](../../poc/0/relational/tests/records.rs#L286-L333) can leave an admitted write running. Only Data knows whether it committed.
 
 | What the author needs next | Existing place for the decision |
 | --- | --- |

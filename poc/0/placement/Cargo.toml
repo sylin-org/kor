@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+default = ["sqlite"]
+sqlite = ["p1-relational/sqlite"]
 storage = ["kor-data-relational/storage", "dep:kor-storage-file", "dep:kor-storage"]
 postgres = ["p1-relational/postgres"]
 
@@ -18,7 +20,7 @@ kor-storage = { path = "../../../pillars/kor-storage", optional = true }
 kor-storage-file = { path = "../../../adapters/kor-storage-file", optional = true }
 
 [dev-dependencies]
-p1-relational = { path = "../relational" }
+p1-relational = { path = "../relational", default-features = false }
 futures-executor = "0.3"
 
 [lints]

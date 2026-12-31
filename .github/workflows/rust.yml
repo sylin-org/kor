@@ -217,6 +217,18 @@ jobs:
           python -B scripts/check_postgres.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings
 
+      - name: Exercise document placement without SQLite
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p2-placement --no-default-features)
+          for features in postgres postgres,storage; do
+            tree=$(cargo tree "${args[@]}" --features "$features" --prefix none)
+            grep -q '^kor-data-postgres ' <<< "$tree"
+            if grep -Eq '^(kor-data-sqlite|rusqlite|libsqlite3-sys) ' <<< "$tree"; then exit 1; fi
+            python -B scripts/check_postgres.py cargo test "${args[@]}" --features "$features"
+          done
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}" --features postgres,storage
+          cargo clippy "${args[@]}" --features postgres,storage --all-targets -- -D warnings
+
       - name: Restart both layouts on both databases
         run: |
           args=(--manifest-path poc/0/Cargo.toml --locked -p p2-placement --all-features)

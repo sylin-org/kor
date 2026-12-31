@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(any(feature = "sqlite", feature = "postgres"))]
 #![cfg(feature = "storage")]
 
 use futures_executor::block_on;
@@ -17,6 +18,7 @@ const EAST: Tenant = Tenant(7);
 const WEST: Tenant = Tenant(8);
 const WAIT: Duration = Duration::from_secs(20);
 
+#[cfg(feature = "sqlite")]
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;

@@ -28,7 +28,7 @@ use std::sync::{Arc, OnceLock};
 
 use kor::{AppBuilder, Contribution, Module, Provider, Scope, ScopeError, assemble, provide};
 use linqr::HasKey;
-use linqr::policy::Policy;
+use linqr::policy::{Policy, RuleError};
 
 /// Declare that an operation saves `T`. The host checks for one writable
 /// store when it builds, without running the operation or opening a connection.
@@ -122,23 +122,17 @@ impl Manage for AppBuilder {
 
     #[track_caller]
     fn manage<T: HasKey>(self) -> Self {
-        // Fixed consumers get to report ambiguous inputs first. Assembly
-        // still rejects duplicate registrations without any consumers.
-        let duplicate = self.values::<Binding<T>>().next().is_some();
         let binding = Arc::new(OnceLock::new());
         self.context(Binding::<T>(binding.clone()))
-            .with(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
-                if duplicate {
-                    return Err(format!("Register {} only once per host.", type_name::<T>()).into());
-                }
                 let combined = parts
                     .iter()
                     .try_fold(Policy::new(), |rules, part| rules.and(part.value))?;
                 let rules = Arc::new(combined);
                 assert!(binding.set(rules.clone()).is_ok(), "assembled twice");
-                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Rules(rules))
+                Ok::<_, RuleError>(Rules(rules))
             }))
+            .require::<Rules<T>>()
     }
 }
 

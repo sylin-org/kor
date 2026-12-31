@@ -142,15 +142,13 @@ async fn exercise(db: Database, root: &Path) -> Test {
 
     let press = kor_storage_file::open(root.join("press")).await?;
     let proofs = kor_storage_file::open(root.join("proofs")).await?;
-    let catalog = || {
-        db.named_table::<Artwork>("campaign_works")?.libraries(
-            |work| work.image.bytes,
-            [(PRESS, press.clone()), (PROOFS, proofs.clone())],
-        )
+    let catalog = |press, proofs| {
+        db.named_table::<Artwork>("campaign_works")?
+            .libraries(|work| work.image.bytes, [(PRESS, press), (PROOFS, proofs)])
     };
-    let app = host(&db, catalog()?, Some(PROOFS)).await?;
+    let app = host(&db, catalog(press, proofs)?, Some(PROOFS)).await?;
     let campaign = Campaign::new(HEADLINE).in_gallery(PRESS);
-    let ids = app
+    let records = app
         .scope(async {
             let first = campaign.render_and_save_original(input).await?;
             check(&first, "Apricot", APRICOT).await?;
@@ -171,23 +169,33 @@ async fn exercise(db: Database, root: &Path) -> Test {
             let reprint = campaign.render_and_save_original(observed).await?;
             check(&reprint, "Reprint", BLUE).await?;
             assert!(proof.page.as_bytes() == reprint.page.as_bytes());
-            // Leave the preference out. The host default applies again.
-            let mut ordinary = first.poster.artwork.clone();
+
+            // Without the campaign preference, a copy of the press original follows the host.
+            let mut ordinary = Artwork::require(first.work.id).await?.image.clone();
             ordinary.title = "Usual".into();
             let usual = Campaign::new(HEADLINE)
                 .render_and_save_original(ordinary)
                 .await?;
             check(&usual, "Usual", APRICOT).await?;
             assert!(Poster::records().all().await?.is_empty());
-            Test::Ok([first.work.id, proof.work.id, reprint.work.id, usual.work.id])
+            Test::Ok(
+                [&first, &proof, &reprint, &usual]
+                    .map(|release| (release.work.id, release.work.image.bytes.version())),
+            )
         })
         .await??;
     drop(app);
 
-    // The application changes its default. Every catalog entry opens at its recorded location.
-    let reopened = host(&db, catalog()?, Some(PRESS)).await?;
-    for (id, color) in ids.into_iter().zip([APRICOT, BLUE, BLUE, APRICOT]) {
+    // A reader with a different default needs neither Marketing nor a writer.
+    let press = kor_storage_file::open(root.join("press")).await?;
+    let proofs = kor_storage_file::open(root.join("proofs")).await?;
+    let reopened = App::builder()
+        .read_from(catalog(press.clone(), proofs.clone())?)
+        .context(PRESS)
+        .build()?;
+    for ((id, version), color) in records.into_iter().zip([APRICOT, BLUE, BLUE, APRICOT]) {
         let saved = reopened.scope(Artwork::require(id)).await??;
+        assert_eq!(saved.image.bytes.version(), version);
         assert_eq!(saved.image.open().await?, pixels(color));
     }
 

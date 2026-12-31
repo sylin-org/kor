@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(any(feature = "sqlite", feature = "postgres"))]
 #![cfg(feature = "storage")]
 
 use futures_executor::block_on;
@@ -24,6 +25,7 @@ fn relocation_preserves_observations_and_work() -> Test {
     if let Some(root) = env::var_os("KOR_RELOCATION_ROOT") {
         let root = PathBuf::from(root);
         let db = match env::var("KOR_RELOCATION_ENGINE")?.as_str() {
+            #[cfg(feature = "sqlite")]
             "sqlite" => p1_relational::sqlite(&root),
             #[cfg(feature = "postgres")]
             "postgres" => p1_relational::postgres(),
@@ -31,6 +33,7 @@ fn relocation_preserves_observations_and_work() -> Test {
         };
         return block_on(run(db, &root, &env::var("KOR_RELOCATION_PHASE")?));
     }
+    #[cfg(feature = "sqlite")]
     restart("sqlite")?;
     #[cfg(feature = "postgres")]
     restart("postgres")?;

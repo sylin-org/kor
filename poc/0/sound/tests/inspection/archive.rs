@@ -28,8 +28,9 @@ pub(super) async fn check(db: &Database, dir: &Path) -> Test {
             [(LAB, lab.clone()), (FIELD, field.clone())],
         )
     };
-    catalog()?.ensure().await?;
-    let station = App::builder().store(catalog()?).context(LAB).build()?;
+    let initial = catalog()?;
+    initial.ensure().await?;
+    let station = App::builder().store(initial).context(LAB).build()?;
     let sample = |id, pulse| -> Test<Inspection> {
         Ok(Inspection {
             id,

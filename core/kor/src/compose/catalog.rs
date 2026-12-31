@@ -234,9 +234,18 @@ impl Catalog {
         graph.recording = Some(HashMap::new());
         let mut startup = Vec::new();
         let mut commitments = Vec::new();
+        let mut direct_failure = None;
         for &(scope, req) in requests {
-            let Some(answer) = self.check_request(&mut graph, scope, req)? else {
-                continue;
+            let answer = match self.check_request(&mut graph, scope, req) {
+                Ok(Some(answer)) => answer,
+                Ok(None) => continue,
+                // A bare requirement can fail before entering any provider.
+                // Keep the first error, but prefer a path naming the consumer.
+                Err(error) if graph.active.is_empty() && matches!(req.mode, Mode::Required) => {
+                    direct_failure.get_or_insert(error);
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
             if matches!(req.mode, Mode::Startup) {
                 startup.extend_from_slice(&answer.providers);
@@ -249,6 +258,9 @@ impl Catalog {
                     answer,
                 });
             }
+        }
+        if let Some(error) = direct_failure {
+            return Err(error);
         }
         for (id, input, starts) in self.fixed_roots(app) {
             graph.check_root(id, input, starts)?;

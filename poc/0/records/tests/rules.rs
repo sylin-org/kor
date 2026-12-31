@@ -55,6 +55,22 @@ fn two_registrations_cannot_choose_a_winner_by_order() {
 }
 
 #[test]
+fn an_unrelated_factory_cannot_make_the_assembled_rules_ambiguous() {
+    let factory = kor::provide(|| -> kor_data::Rules<Todo> {
+        panic!("validation must leave factories idle")
+    });
+    let host = App::builder().manage::<Todo>().with(factory);
+    let Err(error) = host.build() else {
+        panic!("an ambiguous Rules input escaped startup")
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("Rules") && message.contains("Todo"),
+        "{message}"
+    );
+}
+
+#[test]
 fn local_declarations_stay_in_their_own_module() {
     let local = Policy::<Todo>::new()
         .must("local", "Needs a title", |t| !t.title.is_empty())

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(any(feature = "sqlite", feature = "postgres"))]
 #![cfg(feature = "storage")]
 
 use futures_executor::block_on;
@@ -30,6 +31,7 @@ fn equal_length_replacement_cannot_be_read_or_moved_inline() -> Test {
 
 async fn exercise(fault: Fault) -> Test {
     let dir = p1_relational::scratch()?;
+    #[cfg(feature = "sqlite")]
     verify(
         p1_relational::sqlite(dir.path()),
         &dir.path().join("sqlite"),

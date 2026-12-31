@@ -22,7 +22,7 @@ pub fn postgres() -> kor_data_relational::Database {
 
 /// Handoff checks need an entire managed catalog to themselves. The
 /// disposable server and all its databases expire with the test command.
-#[cfg(all(feature = "sqlite", feature = "postgres"))]
+#[cfg(feature = "postgres")]
 pub async fn isolated_postgres(
     name: &str,
 ) -> Result<kor_data_relational::Database, Box<dyn std::error::Error>> {

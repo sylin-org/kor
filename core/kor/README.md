@@ -406,7 +406,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`require::<Report>()` commits the application to being able to produce a report. The signature already describes the readings it needs. If any reading has an unsatisfied dependency, `build()` returns an error and leaves you with no partially built host. Runtime providers stay idle until a call or startup requests them.
+`require::<Report>()` commits the application to being able to produce a report. The signature already describes the readings it needs. If any reading has an unsatisfied dependency, `build()` returns an error and leaves you with no partially built host. Runtime providers stay idle until a call or startup requests them. When a bare requirement and an operation both fail, KoR can name the [consumer and its missing or ambiguous input](tests/plan.rs#L25-L46). A host without that operation still gets the original error.
 
 | In a function | At build time | What the app checks |
 | --- | --- | --- |

@@ -6,6 +6,26 @@ Begin with the [foundation epic](foundation.md) and its [four capability waves](
 
 [PoC 0](prototype.md) then challenges those choices with real operations from later milestones. The first two milestones exercise [four capabilities together](../architecture/capability-graph.md#four-stars-one-entity-operation). Keep the same Entity as an outside contributor adds branch scope, Data chooses a store for each operation and the pipeline applies an independent archive rule. Then give the application the [EntityController experience](#the-entitycontroller-test). A supervisor and a worker still compete for the last assignment slot. Check what commits, what the losing writer gets back and what a subscriber sees.
 
+## Working goal
+
+Deliver KoR as a general-purpose Rust meta-framework. Start with [P8](prototype.md#p8--remove-the-examples-and-account-for-the-machinery), then follow the [capability graph](../architecture/capability-graph.md) through M0 to M6 in dependency order. Keep the smallest set of parts that gives independent authors useful choices. Apply the [eight founding laws](../../VISION.md#eight-founding-laws) to applications, contributors, families and adapters alike.
+
+Keep the [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) in view. Follow one Entity as an outside contributor supplies scope, Data selects its adapter and applies the pipeline, and the application decides what EntityController may serve. Other kinds of applications must be able to leave those capabilities out.
+
+Begin with the sentence the author wants to write. Try ordinary Rust, LinqR and existing contributors first. Include setup, defaults, explicit choices and recovery in the comparison. Exercise the public path from an independent crate with real providers. Remove the example, repeat the checks and deliberately break the handoff. Use no mocks or shortcuts as evidence. Revisit earlier decisions when a smaller design survives. Keep the graph and epics aligned with what actually ran.
+
+Advance through verified local checkpoints. Surface consequential architectural decisions for discussion. Leave publication to an explicit decision by the maintainer. Preserve developer sovereignty at every layer.
+
+## Recurring architectural review
+
+Close every major milestone with three questions. Record the answers alongside its results, starting with [the PoC 0 review](prototype.md#p8-architectural-review).
+
+1. **What can an independent author express today that they couldn't express before?** Show the first useful call and a second author using it through the same public surface. Include imports and startup.
+2. **What machinery can we now eliminate?** Remove it in a disposable build. If a real failure returns, name the smallest owner that can address it. Keep the simpler working version when nothing breaks.
+3. **What infrastructure knowledge is still leaking into application code?** Distinguish a deliberate choice from facts an author has to repeat. Trace each repeated fact back to the component that already knows it.
+
+Include commands, results and gaps. Name the decision that changes the next dependency, or explain why the current order still holds. Put a remaining question with its owner in the epic. A review can close without a new abstraction.
+
 ## 1. Engineering invariants and repository boundaries
 
 1. **Keep query semantics in LinqR.** Use its questions, expressions and policies. Reuse compiler functions where they fit. KoR owns the [database adapters](../architecture/capability-families.md#the-linqr-boundary), including connections, transactions and physical execution. Bind each guarantee once so execution and `kor explain` agree.
@@ -129,7 +149,7 @@ Use the [P7.1 results](prototype.md#p71-results) whenever a delivery example com
 
 [PoC 0 evidence](prototype.md#p1-related-write-evidence) now covers direct saves competing for the last slot, an assignment racing a capacity reduction and an audit before adoption. The current `Agent::limit` declaration supplies the queryable rule. Commands, deletion and restore remain open.
 
-Start with the same Todo application on file-backed SQLite and PostgreSQL. Save it, restart the process, edit the loaded Todo and save again. A stale copy must fail. This application needs no jobs, subscriptions, AI provider, web server or CLI.
+Start from the [P8 review](prototype.md#p8-architectural-review) and [author costs](../study/p8-author-cost.md). Run the same Todo application on file-backed SQLite and PostgreSQL. Save it, restart the process, edit the loaded Todo and save again. A stale copy must fail. This application needs no jobs, subscriptions, AI provider, web server or CLI.
 
 Then add the support domain. Start with the assignment rules and Data alone. Run the same invalid assignment directly and through a command. Repeat after enabling scope contributors, reactions and watches with their required providers. Run `prepare_reply` against a real approved local model when testing the AI example. Record unrun cases as open. Repeat the refusal with the CLI removed. The [Revision 8 decisions](../architecture/decisions.md#6-revision-8-decision-ledger) govern the [cases below](#m0-acceptance-cases). The [findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) record alternatives and counterexamples.
 
@@ -162,6 +182,8 @@ Build Branches outside the entity and framework crates. It declares which subjec
 ##### M0.3b · Choose the source for this operation
 
 Keep the branch declaration. Give East and West separate SQLite files, then give West PostgreSQL. Run both requests through one host without restarting. Verify the persisted contents independently. Repeat with a single default and no branch routing. Keep [field placement](prototype.md#p5-destination-evidence) independent.
+
+The [P8 search counterexample](prototype.md#p8-architectural-review) returned the expected key with a distance computed from another tenant’s data. For each branch, check a value that depends on the source, such as a projected subject or a count over different sets of rows. Deliberately route only the projection to the other branch. The test must catch the error even if a later lookup uses the correct store.
 
 - Start with [P7.2](prototype.md#p72-results), where a gallery can change the destination of a copy while the entity stays in the same catalog. Exercise a host default, a model choice, a branch placement and an explicit application choice within the allowed scope. Give the model a different default from the host. Apply a required branch placement to that model. Verify that a permitted explicit choice wins over a preference and cannot bypass required isolation. Record which choice won and why. An unknown, unauthorized or incompatible explicit destination fails without falling back. Check the actual adapter's capabilities before effects.
 - Load in East and try to save in West. Separately, change East's destination after loading. Use identical keys and matching revision values on two fresh stores to expose a check that compares only the key, revision or outer router. Preserve the edit on refusal. Both originals survive.
@@ -258,7 +280,7 @@ Give a team an HTTP API, live updates over SSE and MCP tools from the operations
 
 > Give the team a REST API for its task list. Later, let supervisors assign a ticket from their branch queue.
 
-Reproduce the small authoring cost of [Koan's controller](../architecture/capability-graph.md#source-evidence). Use the [M0.3 app](#composition-in-m03) and a separate Todo resource. Keep the same domain, scope requirements, providers and Data operations. Start with no public routes or tools. Today's [`manage::<T>()`](../../pillars/kor-data/src/lib.rs#L95-L143) assembles policy and is already called by `store` and `read_from`. The [one-line REST sketch](../study/serving.md#what-an-application-author-should-experience) sets an authoring budget. Its spelling is open. Publication must neither register Data twice nor grant a caller access.
+Reproduce the small authoring cost of [Koan's controller](../architecture/capability-graph.md#source-evidence). Use the [M0.3 app](#composition-in-m03) and a separate Todo resource. Keep the same domain, scope requirements, providers and Data operations. Start with no public routes or tools. Today's [`manage::<T>()`](../../pillars/kor-data/src/lib.rs#L95-L137) assembles policy and is already called by `store` and `read_from`. The [one-line REST sketch](../study/serving.md#what-an-application-author-should-experience) sets an authoring budget. Its spelling is open. Publication must neither register Data twice nor grant a caller access.
 
 | Step | What the author decides | Acceptance |
 | --- | --- | --- |

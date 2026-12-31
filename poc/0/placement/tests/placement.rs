@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 mod observe;
 
@@ -22,6 +23,7 @@ fn restart() -> Test {
     if let Some(root) = env::var_os("KOR_PLACEMENT_DIR") {
         let root = PathBuf::from(root);
         let phase = env::var("KOR_PLACEMENT_PHASE")?;
+        #[cfg(feature = "sqlite")]
         block_on(run(
             &phase,
             p1_relational::sqlite(&root),

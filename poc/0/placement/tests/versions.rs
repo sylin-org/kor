@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
 use kor::{App, RetryIds, prelude::*};
@@ -12,6 +13,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 fn equal_version_numbers_are_not_proof_of_identity_or_success() -> Test {
     let home = p1_relational::scratch()?;
     block_on(async {
+        #[cfg(feature = "sqlite")]
         exercise(
             p1_relational::sqlite(home.path()),
             &home.path().join("files"),

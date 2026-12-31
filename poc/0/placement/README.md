@@ -74,16 +74,17 @@ The [test package](Cargo.toml) reuses [P1's temporary databases](../relational/s
 From the repository root, run SQLite alone first. Inspect its dependency tree before enabling the file library.
 
 ```sh
-cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --no-default-features
-cargo tree --locked --manifest-path poc/0/Cargo.toml -p p2-placement --no-default-features
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement
+cargo tree --locked --manifest-path poc/0/Cargo.toml -p p2-placement
 cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --features storage
 ```
 
-For PostgreSQL, cache the image once. The [helper](../../../scripts/check_postgres.py) creates a fresh server for each command. Both commands also run SQLite.
+For PostgreSQL, cache the image once. The [helper](../../../scripts/check_postgres.py) creates a fresh server for each command. Disable the default `sqlite` feature to check PostgreSQL alone. The final command exercises both adapters together.
 
 ```sh
 docker pull postgres:17-alpine
-python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --features postgres
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --no-default-features --features postgres
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --no-default-features --features postgres,storage
 python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --all-features
 ```
 

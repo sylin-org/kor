@@ -24,7 +24,7 @@ app.manage::<Todo>().web().restful();
 
 The team can list tasks, find one, create it, correct it and remove it within its authority. A stale edit preserves the proposed change and reports a conflict. The author writes no controller, repository, request schema, pagination loop or concurrency handler. Removing this line leaves local saves and their invariants intact.
 
-**Current API check.** [Data already uses `manage::<T>()`](../../pillars/kor-data/src/lib.rs#L95-L143) to assemble the model's rules. Both `store` and `read_from` call it. Treat the chain here as a first attempt at the author's sentence. The [M1 test](../plans/delivery.md#the-entitycontroller-test) asks for one publication decision on an already bound model. Installing a store alone opens no route.
+**Current API check.** [Data already uses `manage::<T>()`](../../pillars/kor-data/src/lib.rs#L95-L137) to assemble the model's rules. Both `store` and `read_from` call it. Treat the chain here as a first attempt at the author's sentence. The [M1 test](../plans/delivery.md#the-entitycontroller-test) asks for one publication decision on an already bound model. Installing a store alone opens no route.
 
 The three words should earn their place independently.
 

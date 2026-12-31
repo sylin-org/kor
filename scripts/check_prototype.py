@@ -68,6 +68,21 @@ def prepare(work):
                                if p["id"] in metadata["workspace_members"]), flush=True)
 
 
+def check_tree(work, package, *flags, required=(), forbidden=()):
+    # Include dev dependencies. A helper can quietly bring back a default driver.
+    result = subprocess.check_output(
+        ["cargo", "tree", "--frozen", "--prefix", "none", "-p", package, *flags],
+        cwd=work if package == "kor-media" else work / POC, text=True,
+    )
+    names = {line.split()[0] for line in result.splitlines() if line}
+    missing = set(required) - names
+    unexpected = set(forbidden) & names
+    unexpected.update(name for name in names if re.match(r"p[3-9]-|linqr-(sqlite|postgres|mongodb)", name))
+    if missing or unexpected:
+        raise AssertionError(f"{package} {flags}: missing {sorted(missing)}, unexpected {sorted(unexpected)}")
+    print("Isolated", package, *flags, "with", *required, flush=True)
+
+
 def test(work, package, *flags, provider=None, failure=None):
     command = ["cargo", "test", "--frozen", "-p", package, *flags]
     if provider:
@@ -87,9 +102,15 @@ def test(work, package, *flags, provider=None, failure=None):
         print("Detected", failure, flush=True)
 
 
-def mutate(work):
+def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("pillars/kor-data/src/record.rs", "policy.validate(value)",
+         "linqr::policy::Policy::<T>::new().validate(value)",
+         "p1-relational", "records", "sqlite", "accepted an untitled completed Todo"),
+        ("pillars/kor-data/src/lib.rs", ".require::<Rules<T>>()", "",
+         "p1-records", "rules", "an_unrelated_factory_cannot_make_the_assembled_rules_ambiguous",
+         "an ambiguous Rules input escaped startup"),
         ("pillars/kor-data/src/record.rs", "old.key != key", "old.key.len() != key.len()",
          "p1-relational", "records", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/provider/managed.rs",
@@ -121,6 +142,12 @@ def mutate(work):
          "if let Some(content) = &content {", "if let Some(content) = content.as_ref().filter(|_| false) {",
          "p2-placement", "placement", "restart", "rename exited with"),
     ]
+    if mongodb:
+        cases.append((
+            "adapters/kor-data-mongodb/src/write.rs", 'filter.insert("left.revision", revision);',
+            "let _ = revision;", "p1-document", "records",
+            "reopened_records_keep_their_scope_and_revision", "stale.save().await, Err(Error::Conflict)",
+        ))
     for name, before, after, package, suite, case, failure in cases:
         file = work / name
         original = file.read_bytes()
@@ -128,13 +155,29 @@ def mutate(work):
             raise AssertionError(f"Expected a single {before!r} in {name}")
         try:
             file.write_bytes(original.replace(before.encode(), after.encode()))
-            test(work, package, "--test", suite, "--", "--exact", case, failure=failure)
+            test(work, package, "--test", suite, "--", "--exact", case, failure=failure,
+                 provider="mongodb" if package == "p1-document" else None)
         finally:
             file.write_bytes(original)
 
 
 def check(work, args):
     prepare(work)
+    sqlite = ("kor-data-sqlite", "rusqlite", "libsqlite3-sys")
+    postgres = ("kor-data-postgres", "postgres", "tokio-postgres")
+    mongo = ("kor-data-mongodb", "mongodb", "kor-data-document")
+    sql = ("kor-data-relational", *sqlite, *postgres)
+    storage = ("kor-storage", "kor-storage-file")
+    pg_only = ("--no-default-features", "--features", "postgres")
+    pg_storage = ("--no-default-features", "--features", "postgres,storage")
+    check_tree(work, "kor-media", forbidden=("kor", "kor-data", "linqr", *sql, *mongo))
+    check_tree(work, "p1-records", "--no-default-features", forbidden=("p1-completion", *sql, *mongo))
+    check_tree(work, "p2-storage", required=storage, forbidden=("kor-data", *sql, *mongo))
+    check_tree(work, "p1-document", required=mongo, forbidden=sql)
+    for package in ("p1-relational", "p2-placement"):
+        check_tree(work, package, required=sqlite, forbidden=(*postgres, *mongo, *storage))
+        check_tree(work, package, *pg_only, required=postgres, forbidden=(*sqlite, *mongo, *storage))
+    check_tree(work, "p2-placement", *pg_storage, required=(*postgres, *storage), forbidden=(*sqlite, *mongo))
     test(work, "kor-media", "--test", "thumbnail")
     for package in ("p1-domain", "p1-completion", "p1-staffing", "p1-records", "p1-questions",
                     "p1-relational", "p2-storage", "p2-placement"):
@@ -144,12 +187,15 @@ def check(work, args):
     test(work, "p2-storage", "--no-default-features")
     test(work, "p2-placement", "--features", "storage")
     if args.postgres:
+        test(work, "p1-relational", *pg_only, provider="postgres")
+        test(work, "p2-placement", *pg_only, provider="postgres")
+        test(work, "p2-placement", *pg_storage, provider="postgres")
         test(work, "p1-relational", "--all-features", provider="postgres")
         test(work, "p2-placement", "--all-features", provider="postgres")
     if args.mongodb:
         test(work, "p1-document", provider="mongodb")
     if args.mutate:
-        mutate(work)
+        mutate(work, args.mongodb)
 
 
 if __name__ == "__main__":

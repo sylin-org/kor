@@ -255,7 +255,9 @@ async fn correct(
         title: String::new(),
         done: true,
     };
-    let refused = submit(proposal).await.err().unwrap();
+    let Err(refused) = submit(proposal).await else {
+        panic!("accepted an untitled completed Todo")
+    };
     assert!(matches!(refused.reason, Error::Rejected(codes) if codes == ["completed_title"]));
     let mut recovered = refused.proposal;
     assert_eq!(recovered.id, id);

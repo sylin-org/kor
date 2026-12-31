@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(any(feature = "sqlite", feature = "postgres"))]
 #![cfg(feature = "storage")]
 
 use futures_executor::block_on;
@@ -23,6 +24,7 @@ fn interrupted_publication() -> Test {
         let root = PathBuf::from(root);
         let engine = env::var("KOR_INTERRUPTION_ENGINE")?;
         let db = match engine.as_str() {
+            #[cfg(feature = "sqlite")]
             "sqlite" => p1_relational::sqlite(&root),
             #[cfg(feature = "postgres")]
             "postgres" => p1_relational::postgres(),
@@ -32,6 +34,7 @@ fn interrupted_publication() -> Test {
         return block_on(run(db, &root.join("files"), &phase));
     }
 
+    #[cfg(feature = "sqlite")]
     restart("sqlite")?;
     #[cfg(feature = "postgres")]
     restart("postgres")?;
