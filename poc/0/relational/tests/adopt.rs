@@ -14,7 +14,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    let open = || p1_relational::sqlite(dir.path());
+    let open = || p1_relational::sqlite(dir.path()).with_legacy_tenants();
     block_on(contract(open(), open()))?;
     dir.close()?;
     Ok(())
@@ -24,8 +24,8 @@ fn sqlite() -> Test {
 #[test]
 fn postgres() -> Test {
     block_on(contract(
-        p1_relational::postgres(),
-        p1_relational::postgres(),
+        p1_relational::postgres().with_legacy_tenants(),
+        p1_relational::postgres().with_legacy_tenants(),
     ))
 }
 

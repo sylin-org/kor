@@ -2,7 +2,7 @@
 //! identities without running a second round of managed writes.
 
 use crate::execute::scalar;
-use crate::mapping::{Layout, REVISION, TENANT, quote, slot};
+use crate::mapping::{Layout, REVISION, quote, slot};
 use crate::{Dialect, Error, Session};
 use linqr::ir::{Scalar, ValueType};
 use linqr_store::sql::{check_relational_scalar, scalar_to_relational};
@@ -98,7 +98,7 @@ impl CopyTable {
     ) -> Result<(), Error> {
         self.to.verify(session)?;
         let table = quote(&self.to.name);
-        let probe = format!("SELECT {} FROM {table} LIMIT 1", quote(TENANT));
+        let probe = format!("SELECT {} FROM {table} LIMIT 1", quote(REVISION));
         if !session.query(&probe, &[])?.is_empty() {
             return Err(Error::Mismatch);
         }

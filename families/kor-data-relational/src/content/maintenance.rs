@@ -2,10 +2,10 @@
 //! tables or databases share a public library. The exclusive guard spans
 //! the committed inventory and the sweep, never the other way around.
 
-use super::Placement;
+use super::{Placement, owner_match};
 use crate::{
     Database, Dialect, Error, Session, Table, Value, contract,
-    mapping::{quote, slot},
+    mapping::{Layout, quote, slot},
 };
 use kor_storage::{Library, Version};
 use linqr::{HasKey, policy::Policy};
@@ -171,7 +171,7 @@ impl<T: HasKey> Table<T> {
                 layout.verify(s)?;
                 if !retired {
                     for place in &placements {
-                        retire(s, dialect, &model.name, &layout.name, place)?;
+                        retire(s, dialect, &model, &layout.name, place)?;
                     }
                 }
                 let sql = format!(
@@ -212,20 +212,19 @@ impl<T: HasKey> Table<T> {
 fn retire(
     s: &mut dyn Session,
     dialect: Dialect,
-    model: &str,
+    model: &Layout,
     content: &str,
     place: &Placement,
 ) -> Result<(), Error> {
     let sql = format!(
         "UPDATE {} AS c SET size=-1 WHERE c.field={} AND c.library={} \
          AND c.size>=0 AND c.payload IS NULL AND NOT EXISTS \
-         (SELECT 1 FROM {} AS m WHERE m.{}=c.tenant AND m.{}=c.version)",
+         (SELECT 1 FROM {} AS m WHERE {})",
         quote(content),
         slot(dialect, 0),
         slot(dialect, 1),
-        quote(model),
-        quote(crate::mapping::TENANT),
-        quote(&place.field)
+        quote(&model.name),
+        owner_match(model, &place.field)
     );
     s.execute(
         &sql,

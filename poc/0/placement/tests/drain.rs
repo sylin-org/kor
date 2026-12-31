@@ -16,7 +16,7 @@ const WAIT: Duration = Duration::from_secs(20);
 #[test]
 fn cleanup_sees_the_final_commit_after_a_writer_loses_its_file_guard() -> Test {
     let dir = p1_relational::scratch()?;
-    let db = block_on(p1_relational::isolated_postgres("drain_blobs"))?;
+    let db = block_on(p1_relational::isolated_postgres("drain_blobs"))?.with_legacy_tenants();
     let library = block_on(kor_storage_file::open(dir.path()))?;
     let documents = || {
         db.named_table::<Document>("drain_docs")?

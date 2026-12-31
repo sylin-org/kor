@@ -1,5 +1,7 @@
 # A recycle bin for managed records
 
+Use `in_archive(work)` to select the [archive partition](../../../pillars/kor-data/README.md#choose-a-partition). The caller keeps its database, applicable scope and permissions. This selects a destination and leaves existing records in place.
+
 Give a ticket a recycle bin with `.with(archive::<Ticket>())`. The model stays the same. Import `p1_archive::*` where callers need the bin. Its [record extension](src/lib.rs) lets a writer keep the exact version they read.
 
 ```rust

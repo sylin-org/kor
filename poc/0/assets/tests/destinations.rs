@@ -35,13 +35,13 @@ fn destinations_survive_restart() -> Test {
         let home = PathBuf::from(home);
         let phase = env::var("KOR_GALLERY_PHASE")?;
         block_on(run(
-            p1_relational::sqlite(&home),
+            p1_relational::sqlite(&home).with_legacy_tenants(),
             &home.join("sqlite"),
             &phase,
         ))?;
         #[cfg(feature = "postgres")]
         block_on(run(
-            p1_relational::postgres(),
+            p1_relational::postgres().with_legacy_tenants(),
             &home.join("postgres"),
             &phase,
         ))?;

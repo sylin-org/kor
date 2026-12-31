@@ -18,6 +18,7 @@ fn child() -> Test {
 }
 
 async fn participant(db: Database, dir: &Path, role: &str) -> Test {
+    let db = db.with_legacy_tenants();
     let db = if role == "create" {
         db.wrap_sessions(|real| FailEnqueue {
             real,

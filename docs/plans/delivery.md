@@ -392,7 +392,7 @@ python -B scripts/check_postgres.py cargo test --frozen --manifest-path poc/0/Ca
 python -B scripts/check_prototype.py --mutate --postgres --mongodb
 ```
 
-**Next dependency.** Start M0.3e with the application that has one configured adapter, then add a second eligible provider. The [placement requirements](../architecture/open-decisions.md#choose-a-provider-and-a-resource) need a public choice among providers without asking the model author to assemble stores.
+**Dependency on placement.** M0.3e starts with an application that has one configured adapter, then adds a second eligible provider. The [placement requirements](../architecture/open-decisions.md#choose-a-provider-and-a-resource) need a public choice among providers without asking the model author to assemble stores.
 
 ##### M0.3e · Let contributors decide where work belongs
 
@@ -407,17 +407,35 @@ Prove each dependency separately. No dashboard, identity provider or cluster man
 | 3. Scope and placement | Use the same declaration for shared rows, independent tables or collections, and verified dedicated databases. Vary one dimension at a time. Mix tenant database, branch container and a residual field. Clear just the partition. | Keep both branches on each store as in [the existing probe](../../poc/0/partitions/tests/routes.rs). Alias two bindings to one database. Refuse an unprovable split of [tenant-wide uniqueness](../../poc/0/partitions/tests/unique.rs). Never treat a different URL as proof of isolation. |
 | 4. Inherited use | Let a second contributor select an archive partition. Show that naming, remaining restrictions, authority and ownership follow the operation without tenant code in that contributor. | Change scope or retire the resource during use. Finish or refuse under the bound ownership. No write may drift into another customer's destination. |
 
-Exercise the common document operations on real MongoDB. Where a family cannot meet a requested capability, verify the refusal and keep positive support open. Show the unscoped, shared and isolated query shapes. [Managed lowering](../../pillars/kor-data/src/provider/managed.rs#L121-L167) currently starts with a tenant predicate. [SQL execution](../../families/kor-data-relational/src/execute.rs#L140-L187) expects mandatory scope and renders a source alias. Bind the actual physical relation and allow a genuinely empty set of restrictions without losing even one required guard. A late-bound name alone cannot meet this test.
+Run the common document operations on real MongoDB. Where a family cannot meet a requested capability, verify the refusal and keep positive support open. Inspect the physical data independently of the managed reader.
 
 ###### Provider and resource evidence
 
 Order 1 connects [the direct dependency](../../poc/0/databases/Cargo.toml) to [a save](../../poc/0/databases/tests/choice.rs). Core offers each concrete module to a declaration before erasing its type. Data uses that moment to bind the model to a family. F12 assembles the available providers and owner configuration once. F7 carries a scoped choice. The existing Data pipeline still owns policies, validation and tracked edits. No entry point is published.
 
-[SQLite and PostgreSQL](../../poc/0/databases/tests/providers.rs) elect the same provider in reverse order. An owner, a model and a scope can each make a different choice. [MongoDB](../../poc/0/document/tests/discovery.rs) exercises the same API without SQL. A private helper can compile PostgreSQL without offering it to the application. Ambiguous same-kind locations require a choice. A retired name cannot be reused. A required allocation survives changes to the default.
+[SQLite and PostgreSQL](../../poc/0/databases/tests/providers.rs) elect the same provider in reverse order. An owner, a model and a scope can each make a different choice. [MongoDB](../../poc/0/document/tests/discovery.rs) exercises the same API without SQL. A private helper can compile PostgreSQL without offering it to the application. Ambiguous same-kind locations require a choice. A retired name cannot be reused. A required allocation survives changes to the default. [A second placement rule](../../poc/0/databases/tests/choice.rs) used to replace the first, even when the first denied the operation. Both paths now reject repeated choices at startup.
 
 The [subtraction check](../../scripts/check_prototype.py) keeps the outside hosts and removes later applications. Dropping the successful first-use lease makes a lost table quietly reappear. The outside proof rejects that behavior. The framework that remains consists of typed discovery, family binding and a per-host inventory that feeds existing routing and shared acquisition.
 
-A typed declaration currently needs to accept every direct factory result. Ordinary modules work without special handling. Durable tenant assignment, verified physical isolation and administration across the effective mapping remain separate work. Next check absence, naming and scope before extending administration.
+A typed declaration currently needs to accept every direct factory result. Ordinary modules work without special handling. The running host knows the available resources. Persistent customer grants, onboarding and moving data between locations remain separate work.
+
+###### Container and placement evidence
+
+[An ordinary save](../../poc/0/databases/tests/containers.rs) produces a table keyed by `id` on SQLite and PostgreSQL. [MongoDB](../../poc/0/document/tests/partitions.rs) has one unique business index and stores only the revision beside the model. [Managed lowering](../../pillars/kor-data/src/provider/managed.rs) accepts zero restrictions and checks the required guards before applying a query. The [native projection](../../poc/0/document/tests/native.rs) still applies permission before taking the first answer. A host opening an older numeric tenant layout must request `with_legacy_tenants()` explicitly. No automatic conversion took place.
+
+Two outside authors can choose a market and a language in either order. [Archive](../../poc/0/archive/src/lib.rs) can then ask for a nested partition with no knowledge of those choices. The same key retrieves different records in the base, archive and year. Replacement, clearing and cancellation restore the enclosing choice. Selecting a partition neither moves a record nor changes archive membership.
+
+Keep `ScopeKey<T>` about the required fact. [Data](../../pillars/kor-data/src/container.rs) gathers all the facts before deciding which belong in a name. One branch declaration supports a shared field for A and a separate table for B. For D, a dedicated database, branch table and required region field work together. Clearing the archive leaves all three in force. The family binds the actual relation, key and remaining restrictions. A tracked edit and a live answer retain the original scope even where the stored discriminator disappears.
+
+A second store pointed at D's exact database. Removing [the owner comparison](../../families/kor-data-relational/src/ownership.rs) let E read it. The relational family checks a durable assignment on each new session, including a check for a marker on an ordinary connection. Assignment requires a fresh database prepared offline. With a writer lock held, retirement left the pending save on its original resource and refused the next use. MongoDB refuses exclusive placement until it can establish comparable evidence.
+
+A conditional name can vary by branch even when its component is the tenant ID. Removing the split check let a tenant-wide unique claim span tables. Both families conservatively refuse active name components for those claims. [The outside checks](../../scripts/check_prototype.py) deliberately break both the owner and split checks. [Vector search](../../poc/0/colors/tests/gallery/vector.rs) refuses a container it cannot identify. Automatic enumeration of dynamic containers and administration of related tables, durable effects and content across those placements remain open for M0.3f and later stages.
+
+**What remains after removing Archive?** A caller can use `partition("archive").scope(work)` directly. The SQL and document families share the same scoped input, naming rules and rejection of unsupported splits. Data has no dependency on a recycle bin or tenant registry. No additional host lifecycle or global interception mechanism was needed.
+
+**What still reaches the host?** The host names its models and supplies provider settings, permission to provision and any explicit placement rules. A contributor adding a partition has to handle the scope result as well as the operation result. The resource holds one binding per model and resolved name until retirement. A workload with unbounded names needs a lifetime decision before using that convention. Administrative work still needs a way to describe which placements it covers.
+
+**Reproduce the checks.** Run the [database host](../../poc/0/databases/README.md), [MongoDB cases](../../poc/0/document/README.md) and the reduced workspace with `python -B scripts/check_prototype.py --mutate --postgres --mongodb`. The reduced run detected 39 deliberate faults. The independent hosts exercise discovery without the database application. The [capability graph](../architecture/capability-graph.md#four-stars-one-entity-operation) keeps endpoint publication separate.
 
 ##### M0.3f · Use one effective mapping everywhere
 

@@ -21,7 +21,7 @@ let saved = app.scope(todo.save()).await??;
 
 A provider describes how to use a location. Adding it alone opens no connection. A PostgreSQL location takes a connection string. [MongoDB](../../poc/0/document/tests/discovery.rs) takes a URI and `.database("owner")`. Use `.named(Store::named("home"))` to identify a location. Otherwise the name is the provider ID. Omit `.create_if_missing()` to require an existing managed schema. Concurrent first uses share provisioning. Subsequent writes still check the installed contract.
 
-[Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. Required placement takes precedence. A conflicting scope fails. Otherwise an explicit scope wins over a contextual preference, `manage::<Todo>().prefer(home)`, then `.default_store(home)` on the host. For an open choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Only configured locations participate.
+[Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. Required placement takes precedence. A conflicting scope fails. Otherwise an explicit scope wins over a contextual preference, `manage::<Todo>().prefer(home)`, then `.default_store(home)` on the host. For an open choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Automatic selection skips dedicated locations belonging to another scope. Repeating a model preference or a placement rule fails at startup.
 
 An owner can inspect `app.run(Databases::providers)?` and `app.run(Databases::stores)?`, then [add a location, set a default or retire a name](../../poc/0/databases/tests/choice.rs). Use `Store::new(name)` for names read at runtime. An operation holds its selected binding through completion. A retired name stays unavailable in that host, even if it was the default. A change of destination refuses a tracked edit. Durable assignments still need their owner's placement contribution.
 
@@ -84,7 +84,7 @@ async fn restock(id: i64) -> Result<(), kor_data::Error> {
 }
 ```
 
-A new value's `save` creates one record. A duplicate returns `Refused` with the original proposal. Use `upsert` to request replacement explicitly. A saved or retrieved `Tracked<T>` edits the observation it came from. A failed edit keeps the caller's changes. An edit cannot move to a different identity, host binding or tenant. `Tenant(i64)` selects a partition, with zero as the default. The caller supplies that choice. It grants no authority.
+A new value's `save` creates one record. A duplicate returns `Refused` with the original proposal. Use `upsert` to request replacement explicitly. A saved or retrieved `Tracked<T>` edits the observation it came from. A failed edit keeps the caller's changes. An edit cannot move to a different identity, host binding or partition. A fresh SQL or document store has no implicit tenant. For an existing Prelude catalog with an integer tenant column, use `.with_legacy_tenants()` on the family database. That explicit compatibility mode preserves the old default of zero.
 
 A whole-row question carries the revision needed for an edit. A [named view](../../poc/0/relational/tests/tickets.rs) returns a plain value even if it contains the key. `select` on a scalar returns the plain value. Select a column before asking for distinct values. A whole-entity `distinct` cannot preserve the required observation.
 
@@ -104,7 +104,27 @@ The host in the [branch example](../../poc/0/partitions/README.md) installs `bra
 
 `Ticket::query(|t| t.needs_attention()).count().await?` sends a count to the store. The [SQL test](../../poc/0/relational/tests/count.rs) checks the actual result shape, including a window, distinct values and zero matches. Full records, projected fields, counts, batched lookups and saves all resolve the current partition. A tracked edit must match the original partition in full.
 
-Store authors receive a [`Partition`](src/provider.rs) containing the legacy tenant plus each declared key and value. `Read::read` and `read_many` receive it in `ReadScope` alongside any row permit and membership restriction. `bind` borrows the partition directly. A writer offering binary copies receives it through `destination`. `Proposal::into_parts` passes it to the writer. Check destination support before opening a blob for copying. Refuse unsupported keys before provider I/O. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
+Store authors receive a [`Partition`](src/container.rs). `get` sees all resolved facts. `keys` lists the coordinates the family still needs to store and filter. The optional legacy tenant remains distinct. `Read::read` and `read_many` receive it in `ReadScope` alongside any row permit and membership restriction. A configured provider’s `bind` receives the layout with residual values removed. The binding may be shared by several callers. A writer offering binary copies receives it through `destination`. `Proposal::into_parts` passes it to the writer. Check destination support before opening a blob for copying. Refuse unsupported keys before provider I/O. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
+
+## Choose a partition
+
+```rust,ignore
+let current = Note::require(7).await?;
+let earlier = partition("archive").scope(Note::require(7)).await??;
+```
+
+The same key can occur in both places. Nest another `partition("2026")` for a child. Use `partition("2026").replace()` for a sibling at the root. `unpartitioned().scope(work)` clears only this path. Leaving the scope restores the outer path. [Archive](../../poc/0/archive/src/lib.rs) uses this public operation without knowing where its caller stores records. Selecting a partition never transfers a record or grants permission.
+
+An application can receive [several independent choices](../../poc/0/databases/tests/containers.rs) for one model.
+
+```rust,ignore
+.with(branches::<Entry>())
+.with(Container::<Entry>::by_key("branch", |scope| scope.get("tenant") == Some("b")))
+```
+
+The branch contributor still requires membership on every use. For B, the branch value selects the table or collection. Other customers can share a container with a required branch field. `Container::suffix` adds a component without satisfying any key. Distinct contribution names sort in ordinal order. A duplicate fails at build. The built-in partition path follows the contributed components. Providers reject unsupported fixed names, lengths or uniqueness requirements.
+
+Selecting a resource alone never removes a field. A [dedicated SQL database](../../families/kor-data-relational/README.md#assign-an-empty-database) needs evidence stored separately from its connection settings. The [MongoDB checks](../../poc/0/document/tests/partitions.rs) cover logical and container placement and refuse that physical claim.
 
 ## Give a model a recycle bin
 

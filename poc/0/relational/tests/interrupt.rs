@@ -43,8 +43,10 @@ fn todo(id: TodoId, title: &str) -> Todo {
 
 async fn resume(name: &str, fault: Fault) -> Test {
     let dir = p1_relational::scratch()?;
-    let source = p1_relational::sqlite(dir.path());
-    let target = p1_relational::isolated_postgres(name).await?;
+    let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+    let target = p1_relational::isolated_postgres(name)
+        .await?
+        .with_legacy_tenants();
     let todos = || source.named_table::<Todo>(TABLE);
     todos()?.ensure().await?;
     let old = host(&source)?;
@@ -99,7 +101,9 @@ async fn resume(name: &str, fault: Fault) -> Test {
     assert!(inspect().await?.is_empty());
 
     // A retry cannot redirect the retired source to another empty store.
-    let other = p1_relational::isolated_postgres(&format!("{name}_other")).await?;
+    let other = p1_relational::isolated_postgres(&format!("{name}_other"))
+        .await?
+        .with_legacy_tenants();
     assert!(matches!(
         source
             .handoff_to(&other)
@@ -134,7 +138,7 @@ async fn resume(name: &str, fault: Fault) -> Test {
         host(&target)?.scope(Todo::require(added.id)).await??.title,
         "Too early"
     );
-    let retired = p1_relational::sqlite(dir.path());
+    let retired = p1_relational::sqlite(dir.path()).with_legacy_tenants();
     assert_eq!(
         retired.table::<Country>()?.ensure().await,
         Err(Error::Incompatible)
@@ -154,8 +158,10 @@ async fn resume(name: &str, fault: Fault) -> Test {
 fn leaving_out_a_managed_table_refuses_the_handoff_before_fencing() -> Test {
     block_on(async {
         let dir = p1_relational::scratch()?;
-        let source = p1_relational::sqlite(dir.path());
-        let target = p1_relational::isolated_postgres("partialinventory").await?;
+        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+        let target = p1_relational::isolated_postgres("partialinventory")
+            .await?
+            .with_legacy_tenants();
         let todos = source.named_table::<Todo>(TABLE)?;
         todos.ensure().await?;
         source.table::<Country>()?.ensure().await?;
@@ -224,8 +230,10 @@ impl Session for FaultySession {
 fn a_missing_work_table_leaves_the_source_open_for_repair() -> Test {
     block_on(async {
         let dir = p1_relational::scratch()?;
-        let source = p1_relational::sqlite(dir.path());
-        let target = p1_relational::isolated_postgres("missing_work").await?;
+        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+        let target = p1_relational::isolated_postgres("missing_work")
+            .await?
+            .with_legacy_tenants();
         let jobs = source
             .named_table::<Todo>("tasks")?
             .with(kor_data::on_enter("remind", Todo::pending()))?;

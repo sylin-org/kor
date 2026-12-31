@@ -43,9 +43,9 @@ Each capability resolves its own choices. An image operation can go straight to 
 | --- | --- |
 | [F0–F12.3](../plans/foundation.md#open-decisions-across-the-foundation) gives modules common ownership, inspection, scoped work and public ways to contribute. | Keep installations stable while offers are selected for different uses. A change in a named resource must not create a new host. |
 | [P0–P8](../plans/prototype.md#recheck-the-prototype-under-the-ninth-law) provides direct comparisons, real adapters, preferences and consumers of other contributors. | Remove repeated registration. Vary one contributor at a time. Recheck the same upper-level caller and the baseline with the contributor absent. |
-| M0.1 through [M0.3d](../plans/delivery.md#m03d-evidence) connect model rules, required scope, a selected store and optional membership. Archive owns its verbs. | **M0.3e** separates provider choice, resource, container and residual fields. **M0.3f** carries the same decisions into administration. Only then extend persistence in **M0.4**. |
+| M0.1 through [M0.3e](../plans/delivery.md#container-and-placement-evidence) connect rules, scope, eligible resources, physical names, remaining fields and membership. Archive owns its verbs. | **M0.3f** carries the same decisions into administration. Only then extend persistence in **M0.4**. |
 
-M0.3b's `Partition` carries scope identity inside the store. The [built-in partition contributor](open-decisions.md#partitioning-belongs-with-data) proposed here participates in naming. Clearing an archive suffix cannot remove a branch obligation. [Two stores holding the same branches](../../poc/0/partitions/tests/routes.rs) show why selecting a store cannot by itself discharge that obligation.
+The [built-in partition operation](../../pillars/kor-data/README.md#choose-a-partition) contributes a name within the current scope. Clearing an archive suffix cannot remove a branch obligation. [Two stores holding the same branches](../../poc/0/partitions/tests/routes.rs) show why selecting a store cannot by itself discharge that obligation.
 
 ## Four stars, one entity operation
 
@@ -63,8 +63,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 | Capability | What works in Prelude | What the next author should be able to add |
 | --- | --- | --- |
-| **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries, tracked edits and [interchangeable relational stores](capability-families.md#what-counts-as-swappable). A [running app](../../poc/0/partitions/tests/routes.rs) can choose a source for each operation. | Choose a conventional default among eligible adapters. Honor an explicit choice and preserve existing allocations across a change. |
-| **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership for a subject. [Data and an attachment consumer](../../poc/0/partitions/README.md) read the same keys. The host can use the same keys to choose a database or share one table. | Apply the same fact to different resources, containers or row constraints. Leave no synthetic tenant in a fresh app. |
+| **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries and tracked edits work with [configured providers](../../poc/0/databases/README.md). A running host can add locations, choose a default and honor a scoped placement. | Let an operator inspect and manage each effective mapping. Preserve existing customer assignments when the default changes. |
+| **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership. [A scoped save](../../poc/0/databases/tests/containers.rs) can combine a dedicated SQL database, a branch table and a region field. The same defaults also work with [ordinary documents](../../poc/0/document/tests/partitions.rs) free of tenant metadata. | Check coverage across placements for work that runs outside an individual session. |
 | **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and committed transitions have working examples. | Use the same placement and [membership](../../poc/0/archive/README.md) for verification, audits, retries and durable consequences. |
 | **EntityController experience** | The [serving study](../study/serving.md) is a proposal. Managing a model today assembles local rules. | Publish a conventional REST resource in one decision. A team can also offer just the triage queue and its assignment action. Web and MCP can each use that operation on their own. |
 
@@ -82,6 +82,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 [M0.3e provider choice](../plans/delivery.md#provider-and-resource-evidence) connects direct dependency discovery to that route. A family binds each model to a configured resource. An owner can change available locations without rebuilding the host. The same [entity operations](../../poc/0/databases/README.md) work with either SQL engine and [MongoDB](../../poc/0/document/tests/discovery.rs). Choosing a binding supplies no evidence that its database belongs exclusively to a particular customer.
 
+[M0.3e placement](../plans/delivery.md#container-and-placement-evidence) keeps every required fact with the operation. [Archive](../../poc/0/archive/src/lib.rs) asks for a partition. Data combines that choice with other name components. SQL checks [the actual database assignment](../../families/kor-data-relational/src/ownership.rs) before exposing a session. The family stores only the remaining coordinates. A conditional name that might divide a unique claim fails before use.
+
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows show optional contributions to routing and naming. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
 ```mermaid
@@ -98,9 +100,11 @@ flowchart TD
     Storage --> Library["Storage · read the bytes"]
     Scope --> Mapping["Family · container, indexes and remaining row constraints"]
     Route --> Mapping
-    Names["Partition and other naming inputs"] -.-> Mapping
+    Names["Partition and independent name components"] -.-> Mapping
+    Route --> Assignment["SQL · verify database assignment on open"]
     Mapping --> Admin["Provision, verify, audit and hand off"]
     Mapping --> Data["Data pipeline · read and write in scope"]
+    Assignment --> Data
     Mapping --> Receipt["Tracked record · retain source, container and logical scope"]
     Receipt --> Edits["Data · check proposed edits"]
     Edits --> Owner["Family · verify one transaction owner before submission"]

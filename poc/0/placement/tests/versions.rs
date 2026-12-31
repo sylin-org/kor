@@ -15,12 +15,18 @@ fn equal_version_numbers_are_not_proof_of_identity_or_success() -> Test {
     block_on(async {
         #[cfg(feature = "sqlite")]
         exercise(
-            p1_relational::sqlite(home.path()),
+            p1_relational::sqlite(home.path()).with_legacy_tenants(),
             &home.path().join("files"),
         )
         .await?;
         #[cfg(feature = "postgres")]
-        exercise(p1_relational::postgres(), &home.path().join("pg_files")).await?;
+        exercise(
+            p1_relational::isolated_postgres("placement_versions")
+                .await?
+                .with_legacy_tenants(),
+            &home.path().join("pg_files"),
+        )
+        .await?;
         Ok(())
     })
 }

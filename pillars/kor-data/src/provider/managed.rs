@@ -122,7 +122,7 @@ fn side<T: HasKey, Q: Queryable>(
 /// read projects every model field, revision and any retention flag. A plain read
 /// keeps exactly the caller's projection.
 pub fn lower<T: HasKey>(
-    tenant: i64,
+    tenant: impl Into<Option<i64>>,
     rows: Option<super::Rows>,
     visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
@@ -144,11 +144,23 @@ pub fn lower<T: HasKey>(
             return Err(Error::Unsupported);
         }
     }
-    let rule = Meta::try_rule(|m| m.tenant == tenant).map_err(|_| Error::Unsupported)?;
-    let scope = Stored::<T>::plan()
-        .select(|_| Visible::<Meta>(&meta, PhantomData))
-        .then(&rule);
-    let mut relation = StorageRelation::from_table::<Stored<T>>((), Some(&scope));
+    let mut relation = StorageRelation::from_table::<Stored<T>>((), None);
+    let tenant = tenant.into();
+    // A column-only permit carries an empty row rule. Count the actual
+    // predicates so the empty case and a dropped restriction stay distinct.
+    let expected = usize::from(tenant.is_some())
+        + usize::from(matches!(
+            rows,
+            Some(super::Rows::Live | super::Rows::Archived)
+        ))
+        + visible.map_or(0, |rule| rule.stages().len());
+    if let Some(tenant) = tenant {
+        let rule = Meta::try_rule(|m| m.tenant == tenant).map_err(|_| Error::Unsupported)?;
+        let scope = Stored::<T>::plan()
+            .select(|_| Visible::<Meta>(&meta, PhantomData))
+            .then(&rule);
+        relation.push_mandatory_scope(&scope);
+    }
     if let Some(super::Rows::Live | super::Rows::Archived) = rows {
         let archived = rows == Some(super::Rows::Archived);
         let membership =
@@ -195,6 +207,9 @@ pub fn lower<T: HasKey>(
     };
     let (template, params, _) =
         lower_relation_to_physical(&relation, &output, fetch).map_err(|_| Error::Unsupported)?;
+    if template.mandatory_scope.len() != expected {
+        return Err(Error::Unsupported);
+    }
     Ok((template, params))
 }
 

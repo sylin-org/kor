@@ -19,8 +19,8 @@ use crate::{
     rules,
 };
 
-/// The built-in tenant coordinate. An operation can also require
-/// contributed keys as part of its full [`Partition`].
+/// Compatibility coordinate for a store opened with `with_legacy_tenants()`.
+/// Fresh stores use only the required scope keys in their [`Partition`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tenant(pub i64);
 
@@ -57,14 +57,8 @@ impl<T: HasKey> Selected<T> {
 
 pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
     let sources = Scope::get::<Sources<T>>().map_err(|_| Error::NoSource)?;
-    let keys = crate::scope_keys::<T>()
-        .and_then(|keys| keys.current())
-        .map_err(Error::Scope)?;
-    let partition = Partition {
-        tenant: Tenant::current().map_err(Error::Scope)?,
-        keys: keys.into(),
-    };
-    let (source, route) = sources.select(&partition)?;
+    let mut partition = crate::container::current::<T>()?;
+    let (source, route) = sources.select(&mut partition)?;
     Ok(Selected {
         source,
         partition,
@@ -277,6 +271,7 @@ pub enum Error {
     UnknownStore(Store),
     UnknownProvider(String),
     AmbiguousStore,
+    AmbiguousContainer(&'static str),
     StoreDenied,
     SplitTransaction,
     ReadOnly,
@@ -306,6 +301,7 @@ impl fmt::Display for Error {
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
             Self::UnknownProvider(provider) => write!(f,"No direct database adapter supplies {provider:?}."),
             Self::UnknownStore(store) => write!(f, "Bind a store named {:?} for this model or choose a configured store.", store.name()),
+            Self::AmbiguousContainer(model) => write!(f,"Give each container contribution for {model} a distinct name."),
             Self::AmbiguousStore => f.write_str("Use distinct nonempty store names and choose one default or placement for this model."),
             Self::StoreDenied => f.write_str("The application does not allow this store for the current scope."),
             Self::SplitTransaction => f.write_str("Save these edits together through one transaction owner."),

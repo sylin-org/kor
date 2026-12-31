@@ -1,7 +1,7 @@
 //! Resolve a new placement by intent and an existing one by recorded
 //! identity. A default never chooses the location of an edit or an open.
 
-use super::{Content, Placement, library_key, lookup};
+use super::{Content, Placement, library_key, lookup, owner_match};
 use crate::{
     Database, Error, Table, Value,
     mapping::{Layout, REVISION, TENANT, quote, slot},
@@ -119,7 +119,7 @@ impl Placement {
         if self.named.is_empty() {
             return Ok(self);
         }
-        let sql = lookup(table, db.dialect(), "library");
+        let sql = lookup(table, db.dialect(), db.legacy_tenants, "library");
         let key = key.to_owned();
         let rows = db.run(move |s| s.query(&sql, &key)).await?;
         let (_, library) = self.matching(&rows)?;
@@ -139,18 +139,19 @@ impl Placement {
         let d = db.dialect();
         let mut args = vec![Value::Text(self.field.clone())];
         let keys = model.key_filter(d, params, &mut args);
+        let mut selected = quote(&self.field);
+        if model.has_tenant() {
+            selected.push_str(&format!(", {}", quote(TENANT)));
+        }
         let sql = format!(
             "SELECT c.library FROM {} AS c JOIN \
-            (SELECT {}, {} FROM {} WHERE {keys} AND {}={}) AS m \
-            ON c.tenant=m.{} AND c.version=m.{} WHERE c.field={} AND c.size>=0",
+            (SELECT {selected} FROM {} WHERE {keys} AND {}={}) AS m \
+            ON {} WHERE c.field={} AND c.size>=0",
             quote(table),
-            quote(TENANT),
-            quote(&self.field),
             quote(&model.name),
             quote(REVISION),
             slot(d, args.len()),
-            quote(TENANT),
-            quote(&self.field),
+            owner_match(model, &self.field),
             slot(d, 0)
         );
         args.push(Value::I64(revision));

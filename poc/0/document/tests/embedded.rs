@@ -151,7 +151,7 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
     let db = from_client(Client::with_options(options)?, "embedded");
     let stories = db.named_collection::<Article>("stories")?;
     block_on(stories.ensure())?;
-    // A family that only knows the legacy tenant must refuse the additional key.
+    // A fixed, already provisioned collection cannot acquire a new scope field.
     struct Region;
     let scoped = App::builder()
         .with(kor::ScopeKey::<Article>::new("region", |_: &Region| {
@@ -229,7 +229,7 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
         .collection::<Document>("articles");
     let inspect = || -> Test<Document> {
         Ok(native
-            .find_one(doc! { "left.tenant": 0_i64, "right.id": 7_i64 })
+            .find_one(doc! { "right.id": 7_i64 })
             .run()?
             .expect("saved article"))
     };
@@ -268,7 +268,7 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
     let after = inspect()?;
     assert_eq!(after.get_object_id("_id")?, original_id);
     let left = after.get_document("left")?;
-    assert_eq!(left.get_i64("tenant")?, 0);
+    assert!(!left.contains_key("tenant"));
     assert_eq!(left.get_i64("revision")?, 2);
     let right = after.get_document("right")?;
     assert_eq!(right.get_i64("id")?, 7);

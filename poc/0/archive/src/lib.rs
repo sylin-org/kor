@@ -68,3 +68,9 @@ impl<T: Record> ArchiveRecord for Tracked<T> {
         Retention::release(self).await
     }
 }
+
+/// Run the caller's operation on the archive partition. This chooses
+/// a destination only. It never moves a record or changes its membership.
+pub async fn in_archive<F: Future>(work: F) -> Result<F::Output, kor::ScopeError> {
+    kor_data::partition("archive").scope(work).await
+}

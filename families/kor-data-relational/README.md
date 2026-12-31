@@ -21,7 +21,7 @@ The [writer contract](src/contract.rs) stores the schema fingerprint, compiled p
 
 Use `app.scope(table.ensure_managed()).await??` after the host builds to take both scope keys and policy from its registrations. This checks the schema without requiring membership in a specific branch. [Two related tables](../../poc/0/partitions/tests/staffing.rs) use `app.scope(parent.ensure_related(&children)).await??`. They must share a bound rule and the same set of keys.
 
-The [mapping](src/mapping.rs) adds a private binary column for each key. The primary key starts with the original tenant and the declared coordinates, followed by the business key. Bind exact bytes at the source of each [SQL read](src/execute.rs), before any user stage. A scoped input also constrains writes and both sides of an owner check. Removing a required declaration changes the expected layout. Both a read and a write fail on that mismatch, even if the host skipped provisioning.
+The [mapping](src/mapping.rs) adds a private binary column for each remaining coordinate. The primary key starts with those coordinates, followed by the business key. An ordinary table has only the business key as its primary key. `.with_legacy_tenants()` explicitly retains the numeric tenant prefix for older catalogs. Bind exact bytes at the source of each [SQL read](src/execute.rs), before any user stage. A scoped input also constrains writes and both sides of an owner check. Removing a required declaration changes the expected layout. Both a read and a write fail on that mismatch, even if the host skipped provisioning.
 
 The original administrative operations, including `verify`, `audit`, adoption and handoff, expect the original layout. They refuse additional scope columns. Provisioning also refuses scoped content and scoped outbox records until those operations can preserve the full key. An [attachment consumer](../../poc/0/library/README.md) can already apply its own scoped name index independently.
 
@@ -35,9 +35,17 @@ The two ends of a relationship can opt in separately. A change to either end mar
 
 Use `ensure_managed` or `ensure_related` on fresh tables. Neither migrates existing rows. Tables with content or durable work refuse retention until those operations can account for it. [Archive cases](../../poc/0/partitions/tests/archive.rs) · [Related writers](../../poc/0/partitions/tests/archive_capacity.rs)
 
+## Assign an empty database
+
+An owner preparing an unused SQLite file or PostgreSQL database offline can call `db.dedicate("tenant", "d").await?`. This operation requires an empty resource. It writes one durable assignment and returns a handle for that allocation. It cannot adopt a live database, move records or reassign a customer.
+
+A configured application supplies `.dedicated_to("tenant", "d")` on that location and a placement contribution requiring the resource for D. [The session opener](src/ownership.rs) verifies the stored assignment before it exposes a session. Each new connection checks for the marker. A dedicated connection also reads its value. A mismatched or ordinary alias fails, even if it points to exactly the same address. PostgreSQL uses the public schema for this marker, independent of the selected model schema. This check covers KoR connections. The operator still controls native database access and the trustworthiness of the catalog.
+
+The [outside application](../../poc/0/databases/tests/containers.rs) puts a branch in the name and a region in the primary key of D's database. Only the region needs a field. An explicit table name refuses a conflicting placement. Related limits, outboxes and binary content reject dynamic container names until their companion objects can follow the same decision.
+
 ## Keep one value unique
 
-A required field marked `#[unique]` can occur once per tenant. With an additional key named `tenant`, the index includes its value alongside the original tenant. A narrower branch cannot split that guarantee, even for a [business key](../../poc/0/partitions/tests/unique.rs). The database enforces the declaration on creates, edits and replacements. Text comparisons are exact and case-sensitive. Multiple declarations protect each field independently. Optional fields need a decision about nulls and are refused here.
+A required field marked `#[unique]` can occur once in the database table or, with a declared `tenant` key, once in that tenant. A database assigned to that tenant can enforce the rule locally. Dynamic table names are refused because a conditional contribution could vary within the tenant. A narrower branch cannot split that guarantee, even for a [business key](../../poc/0/partitions/tests/unique.rs). The database enforces the declaration on creates, edits and replacements. Text comparisons are exact and case-sensitive. Multiple declarations protect each field independently. Optional fields need a decision about nulls and are refused here.
 
 The [customer check](../../poc/0/relational/tests/unique.rs) runs the same race against both engines. `verify` compares each non-primary unique index with the expected columns. A missing or incompatible constraint requires an explicit schema change. The stored writer contract also records each unique field.
 

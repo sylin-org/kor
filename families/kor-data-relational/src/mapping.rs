@@ -2,6 +2,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::contract;
+use kor_data::provider::Partition;
 use linqr::entity::{ColType, ScalarDomain};
 use linqr::{HasKey, policy::Policy};
 use linqr_store::sql::{column_name, table_name};
@@ -12,6 +13,7 @@ use crate::{Column, Database, Dialect, Error, Session, Value};
 pub struct Table<T: HasKey> {
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
+    fixed: bool,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
     pub(crate) reactions: Vec<crate::reaction::Compiled<T>>,
     #[cfg(feature = "blob")]
@@ -73,7 +75,10 @@ pub(crate) fn native(ty: ColType, dialect: Dialect) -> Result<String, Error> {
 impl Database {
     /// Map a model using its conventional name or the declared relational name.
     pub fn table<T: kor_data::Entity>(&self) -> Result<Table<T>, Error> {
-        self.named_table::<T>(table_name(T::schema()))
+        let schema = T::schema();
+        let mut table = self.named_table::<T>(table_name(schema))?;
+        table.fixed = schema.note(linqr_store::sql::OWNER, "table").is_some();
+        Ok(table)
     }
 
     /// Honor an explicit application table choice.
@@ -95,7 +100,9 @@ impl Database {
         crate::read::fields::<T>()?;
         let name = name.into();
         check_name(&name)?;
-        if name.eq_ignore_ascii_case("__kor_writers")
+        if name.to_ascii_lowercase().contains("__k_")
+            || name.eq_ignore_ascii_case("__kor_writers")
+            || name.eq_ignore_ascii_case("__kor_owner")
             || name.to_ascii_lowercase().starts_with("__kor_work_")
             || name.to_ascii_lowercase().starts_with("__kor_content_")
         {
@@ -103,6 +110,9 @@ impl Database {
         }
         let mut columns = Vec::new();
         for (name, primary) in [(TENANT, 1), (REVISION, 0)] {
+            if name == TENANT && !self.legacy_tenants {
+                continue;
+            }
             columns.push(Column {
                 name: name.into(),
                 declared: native(ColType::I64, self.dialect)?,
@@ -110,6 +120,7 @@ impl Database {
                 primary,
             });
         }
+        let offset = columns.len();
         for (index, field) in T::schema().columns.iter().enumerate() {
             let name = column_name(field);
             check_name(&name)?;
@@ -127,6 +138,7 @@ impl Database {
             }
             let key = T::KEY_FIELDS.iter().position(|f| usize::from(f.0) == index);
             if name.eq_ignore_ascii_case(ARCHIVED)
+                || name.eq_ignore_ascii_case(TENANT)
                 || columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
                 || (key.is_some() && field.nullable)
             {
@@ -136,18 +148,18 @@ impl Database {
                 name,
                 declared: native(field.ty, self.dialect)?,
                 nullable: field.nullable,
-                primary: key.map_or(0, |position| position + 2),
+                primary: key.map_or(0, |position| position + offset),
             });
         }
         if T::KEY_FIELDS.is_empty()
-            || columns.len() != T::LEAVES + 2
-            || columns.iter().filter(|c| c.primary > 1).count() != T::KEY_FIELDS.len()
+            || columns.len() != T::LEAVES + offset
+            || columns.iter().filter(|c| c.primary >= offset).count() != T::KEY_FIELDS.len()
         {
             return Err(Error::Schema);
         }
-        let unique = unique_keys::<T>(&columns)?;
+        let unique = unique_keys::<T>(&columns, offset)?;
         for id in &content {
-            let column = &columns[2 + usize::from(id.0)];
+            let column = &columns[offset + usize::from(id.0)];
             if !cfg!(feature = "blob")
                 || column.primary != 0
                 || unique.iter().any(|key| key.contains(&column.name))
@@ -157,6 +169,7 @@ impl Database {
         }
         Ok(Table {
             db: self.clone(),
+            fixed: true,
             layout: Arc::new(Layout {
                 name,
                 columns,
@@ -177,9 +190,9 @@ impl Database {
 // A unique field belongs to its declared dimension. A narrower branch
 // must not split a tenant-wide guarantee. A sole business key used to
 // guarantee uniqueness by itself, but a wider primary key may no longer do so.
-fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error> {
+fn unique_keys<T: HasKey>(columns: &[Column], offset: usize) -> Result<Vec<Vec<String>>, Error> {
     let mut unique = Vec::new();
-    let extra = &columns[2 + T::LEAVES..];
+    let extra = &columns[offset + T::LEAVES..];
     for field in kor_data::provider::unique_fields::<T>() {
         if field.nullable {
             return Err(Error::Unsupported);
@@ -187,13 +200,18 @@ fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error>
         let name = column_name(field);
         let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
         let scoped = scope_column(axis)?;
-        let mut key = vec![TENANT.into()];
+        let mut key = Vec::new();
+        if offset == 2 {
+            key.push(TENANT.into());
+        }
         if extra.iter().any(|c| c.name == scoped) {
             key.push(scoped);
         }
         if T::KEY_FIELDS.len() == 1
-            && key.len() == 1 + extra.len()
-            && columns.iter().any(|c| c.primary > 1 && c.name == name)
+            && key.len() == offset - 1 + extra.len()
+            && columns
+                .iter()
+                .any(|c| c.primary >= offset && c.name == name)
         {
             continue;
         }
@@ -214,6 +232,14 @@ fn archive_column(dialect: Dialect) -> Result<Column, Error> {
 }
 
 impl Layout {
+    pub(crate) fn has_tenant(&self) -> bool {
+        self.columns.first().is_some_and(|c| c.name == TENANT)
+    }
+
+    pub(crate) fn offset(&self) -> usize {
+        1 + usize::from(self.has_tenant())
+    }
+
     pub(crate) fn retained(&self) -> bool {
         self.columns.last().is_some_and(|c| c.name == ARCHIVED)
     }
@@ -231,10 +257,11 @@ impl Layout {
         }
         let mut layout = self.as_ref().clone();
         // Keep the scoped lookup prefix useful even when no business ID is known.
-        for column in layout.columns.iter_mut().filter(|c| c.primary > 1) {
+        let offset = self.offset();
+        for column in layout.columns.iter_mut().filter(|c| c.primary >= offset) {
             column.primary += names.len();
         }
-        for (primary, key) in (2..).zip(names) {
+        for (primary, key) in (offset..).zip(names) {
             let name = scope_column(key)?;
             if layout
                 .columns
@@ -251,7 +278,7 @@ impl Layout {
                 primary,
             });
         }
-        layout.unique = unique_keys::<T>(&layout.columns)?;
+        layout.unique = unique_keys::<T>(&layout.columns, offset)?;
         // Membership never changes an identity or releases a unique key.
         if retain {
             layout.columns.push(archive_column(dialect)?);
@@ -373,15 +400,47 @@ impl Layout {
 }
 
 impl<T: HasKey> Table<T> {
+    /// Resolve one operation's table before opening a session. A narrower
+    /// partition cannot enforce a unique key shared by several tables.
+    pub(crate) fn partition_layout(
+        &self,
+        partition: &Partition,
+        retain: bool,
+    ) -> Result<Arc<Layout>, kor_data::Error> {
+        if partition.owner() != self.db.owner.as_deref()
+            || (partition.has_tenant() && !self.layout.has_tenant())
+        {
+            return Err(kor_data::Error::Incompatible);
+        }
+        if partition.has_name() && (self.limit.is_some() || self.has_auxiliary()) {
+            return Err(Error::Unsupported.into());
+        }
+        for field in kor_data::provider::unique_fields::<T>() {
+            let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
+            if partition.is_split(axis) {
+                return Err(kor_data::Error::Incompatible);
+            }
+        }
+        let name = partition.relation(self.name(), self.fixed)?;
+        let mut layout = self.scoped_layout(partition.keys.iter().map(|k| k.0), retain)?;
+        if layout.name != name {
+            check_name(&name)?;
+            Arc::make_mut(&mut layout).name = name;
+        }
+        Ok(layout)
+    }
+
+    fn has_auxiliary(&self) -> bool {
+        !self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty()
+    }
+
     pub(crate) fn scoped_layout(
         &self,
         names: impl ExactSizeIterator<Item = &'static str>,
         retain: bool,
     ) -> Result<Arc<Layout>, Error> {
-        if (names.len() > 0 || retain)
-            && (!self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty())
-        {
-            // The durable work and content layouts currently carry tenant only.
+        if (names.len() > 0 || retain) && self.has_auxiliary() {
+            // The auxiliary tables have no mapping for additional scope keys.
             return Err(Error::Unsupported);
         }
         self.layout.scoped::<T>(self.db.dialect, names, retain)
@@ -455,6 +514,15 @@ impl<T: HasKey> Table<T> {
         let retain = kor_data::retains::<T>().map_err(|_| Error::Incompatible)?;
         self.install(self.scoped_layout(keys.names(), retain)?, &policy)
             .await
+    }
+
+    pub(crate) async fn ensure_partition(
+        &self,
+        partition: &Partition,
+    ) -> Result<SchemaChange, kor_data::Error> {
+        let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
+        let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
+        Ok(self.install(layout, &policy).await?)
     }
 
     async fn install(

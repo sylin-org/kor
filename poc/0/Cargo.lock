@@ -1347,7 +1347,10 @@ dependencies = [
  "kor",
  "kor-data",
  "kor-data-postgres",
+ "kor-data-relational",
  "kor-data-sqlite",
+ "p1-archive",
+ "p1-branches",
  "p1-relational",
 ]
 

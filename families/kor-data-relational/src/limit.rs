@@ -37,7 +37,7 @@ impl Retention {
     }
 }
 
-/// Counts of distinct (tenant, referenced key) pairs across the store.
+/// Counts of distinct referenced keys in each scope across the store.
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
 pub struct Audit {
     pub missing_parents: u64,
@@ -133,6 +133,8 @@ impl<P: Record> Table<P> {
         rule: CountLimit<P, C>,
     ) -> Result<Related<P, C>, Error> {
         if !Arc::ptr_eq(&self.db.open, &children.db.open)
+            || self.db.owner != children.db.owner
+            || self.layout.has_tenant() != children.layout.has_tenant()
             || self.name().eq_ignore_ascii_case(children.name())
             || self.limit.is_some()
             || children.limit.is_some()
@@ -202,7 +204,7 @@ impl<P: Record, C: Record> Related<P, C> {
             .await
     }
 
-    /// Replace both unlinked contracts and recheck every tenant under the
+    /// Replace both unlinked contracts and recheck all rows under the
     /// same transaction. An earlier read-only audit cannot authorize this.
     pub async fn adopt_with(&self, parent: &Policy<P>, children: &Policy<C>) -> Result<(), Error> {
         let bound = self.bound.clone();
@@ -251,13 +253,12 @@ impl Bound {
         let dialect = p.db.dialect;
         let (chunks, values) = contract::predicate(rule.rows(), dialect)?;
         let predicate = chunks.render(dialect.capabilities().placeholder_style);
-        // Two leading physical columns hold the tenant and revision.
-        let key = 2 + usize::from(P::KEY_FIELDS[0].0);
-        let capacity = 2 + usize::from(rule.capacity().0);
-        let owner = 2 + usize::from(rule.owner().0);
+        let key = p.layout.offset() + usize::from(P::KEY_FIELDS[0].0);
+        let capacity = p.layout.offset() + usize::from(rule.capacity().0);
+        let owner = c.layout.offset() + usize::from(rule.owner().0);
         let mut dependencies = vec![owner];
         rule.rows().visit_columns(false, |field, _| {
-            dependencies.push(2 + usize::from(field.0))
+            dependencies.push(c.layout.offset() + usize::from(field.0))
         });
         dependencies.sort_unstable();
         dependencies.dedup();
@@ -385,16 +386,40 @@ impl Bound {
         session: &mut dyn Session,
         focus: Option<(&Partition, Value, Retention)>,
     ) -> Result<Audit, Error> {
-        let tenant = quote(TENANT);
         let owner = quote(&self.children.columns[self.owner].name);
         let mut params = self.values.clone();
         let mut group = String::new();
         let mut join = String::new();
-        let filter = if let Some((scope, key, retention)) = focus {
-            let ts = slot(self.dialect, params.len());
-            let ks = slot(self.dialect, params.len() + 1);
-            params.extend([Value::I64(scope.tenant.0), key]);
-            let mut filter = format!(" AND {tenant} = {ts} AND {owner} = {ks}");
+        let mut filter = String::new();
+        // Group and join on each coordinate even for a whole-store audit.
+        // Only a focused check binds the coordinate to a particular value.
+        let mut coordinate = |column: String, value: Option<Value>| {
+            group.push_str(&format!(", {column}"));
+            join.push_str(&format!(" AND p.{column} = g.{column}"));
+            if let Some(value) = value {
+                let binding = slot(self.dialect, params.len());
+                params.push(value);
+                filter.push_str(&format!(" AND {column} = {binding}"));
+            }
+        };
+        if self.parent.has_tenant() {
+            coordinate(
+                quote(TENANT),
+                focus
+                    .as_ref()
+                    .map(|(scope, _, _)| Value::I64(scope.tenant.unwrap_or_default().0)),
+            );
+        }
+        if let Some((scope, key, retention)) = focus {
+            for (name, value) in scope.keys.iter() {
+                coordinate(
+                    quote(&crate::mapping::scope_column(name)?),
+                    Some(Value::Bytes(value.as_bytes().to_vec())),
+                );
+            }
+            let ks = slot(self.dialect, params.len());
+            params.push(key);
+            filter.push_str(&format!(" AND {owner} = {ks}"));
             let archived = quote(crate::mapping::ARCHIVED);
             if retention.children {
                 filter.push_str(&format!(" AND NOT {archived}"));
@@ -402,27 +427,15 @@ impl Bound {
             if retention.parent {
                 join.push_str(&format!(" AND NOT p.{archived}"));
             }
-            // The parent and the count must agree on every coordinate.
-            for (name, value) in scope.keys.iter() {
-                let column = quote(&crate::mapping::scope_column(name)?);
-                let binding = slot(self.dialect, params.len());
-                params.push(Value::Bytes(value.as_bytes().to_vec()));
-                filter.push_str(&format!(" AND {column} = {binding}"));
-                group.push_str(&format!(", {column}"));
-                join.push_str(&format!(" AND p.{column} = g.{column}"));
-            }
-            filter
-        } else {
-            String::new()
-        };
+        }
         let sql = format!(
-            "SELECT COUNT(*) FILTER (WHERE p.{tenant} IS NULL),
+            "SELECT COUNT(*) FILTER (WHERE p.{key} IS NULL),
             COUNT(*) FILTER (WHERE g.amount > p.{capacity})
-            FROM (SELECT {tenant} AS scoped, {owner} AS holder{group},
+            FROM (SELECT {owner} AS holder{group},
                     COUNT(*) FILTER (WHERE {predicate}) AS amount
                   FROM {children} WHERE {owner} IS NOT NULL{filter}
-                  GROUP BY {tenant}, {owner}{group}) g
-            LEFT JOIN {parent} p ON p.{tenant} = g.scoped AND p.{key} = g.holder{join}",
+                  GROUP BY {owner}{group}) g
+            LEFT JOIN {parent} p ON p.{key} = g.holder{join}",
             capacity = quote(&self.parent.columns[self.capacity].name),
             key = quote(&self.parent.columns[self.key].name),
             parent = quote(&self.parent.name),

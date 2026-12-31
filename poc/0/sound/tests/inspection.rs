@@ -65,7 +65,10 @@ fn duration_comes_from_the_sample_rate_and_complete_frames() -> Test {
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(round_trip(p1_relational::sqlite(dir.path()), dir.path()))?;
+    block_on(round_trip(
+        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
+        dir.path(),
+    ))?;
     dir.close()?;
     Ok(())
 }
@@ -74,7 +77,10 @@ fn sqlite() -> Test {
 #[test]
 fn postgres() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(round_trip(p1_relational::postgres(), dir.path()))?;
+    block_on(round_trip(
+        p1_relational::postgres().with_legacy_tenants(),
+        dir.path(),
+    ))?;
     dir.close()?;
     Ok(())
 }

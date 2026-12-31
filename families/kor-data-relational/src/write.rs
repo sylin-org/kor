@@ -19,10 +19,7 @@ impl<T: HasKey> Write<T> for Table<T> {
         field: linqr::ir::FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, kor_data::Error> {
-        self.scoped_layout(
-            partition.keys.iter().map(|key| key.0),
-            kor_data::retains::<T>()?,
-        )?;
+        self.partition_layout(partition, kor_data::retains::<T>()?)?;
         self.destination_for(field, requested)
     }
 
@@ -50,7 +47,7 @@ impl<T: HasKey> Write<T> for Table<T> {
         let retained = proposal.retained();
         let (partition, values, intent, policy) = proposal.into_parts();
         #[cfg(feature = "blob")]
-        let tenant = partition.tenant;
+        let tenant = partition.tenant.unwrap_or_default();
         #[cfg(feature = "blob")]
         let content = self.content(record, intent);
         let db = self.db.clone();
@@ -122,10 +119,13 @@ impl<T: HasKey> Table<T> {
         values: Vec<Scalar>,
         intent: Intent,
         policy: &Policy<T>,
-    ) -> Result<Prepared, Error> {
-        let layout = self.scoped_layout(partition.keys.iter().map(|key| key.0), retained)?;
+    ) -> Result<Prepared, kor_data::Error> {
+        let layout = self.partition_layout(partition, retained)?;
         let description = self.requirements(policy)?;
-        let mut params = bind::<T>(partition.tenant, values, intent, self.db.dialect())?;
+        let tenant = layout
+            .has_tenant()
+            .then_some(partition.tenant.unwrap_or_default());
+        let mut params = bind::<T>(tenant, values, intent, self.db.dialect())?;
         params.extend(
             partition
                 .keys
@@ -187,7 +187,7 @@ impl StagedWrite for StagedEdit {
                 let other = erased
                     .downcast::<Self>()
                     .map_err(|_| kor_data::Error::SplitTransaction)?;
-                if !Arc::ptr_eq(&db.open, &other.db.open) {
+                if !Arc::ptr_eq(&db.open, &other.db.open) || db.owner != other.db.owner {
                     return Err(kor_data::Error::SplitTransaction);
                 }
                 edits.push(other.edit);
@@ -208,10 +208,10 @@ impl StagedWrite for StagedEdit {
     }
 }
 
-// Slots follow Layout for every intent. An edit uses slot two to compare
-// the observed revision. Inserts use it to start the new row at one.
+// Slots follow Layout for every intent. The revision immediately precedes
+// the first model field, whether or not the table carries a legacy tenant.
 fn bind<T: HasKey>(
-    tenant: Tenant,
+    tenant: Option<Tenant>,
     values: Vec<Scalar>,
     intent: Intent,
     dialect: Dialect,
@@ -227,8 +227,11 @@ fn bind<T: HasKey>(
     if values.len() != fields.len() {
         return Err(Error::InvalidValue);
     }
-    let mut params = Vec::with_capacity(fields.len() + 2);
-    params.extend([Value::I64(tenant.0), Value::I64(revision)]);
+    let mut params = Vec::with_capacity(fields.len() + 1 + usize::from(tenant.is_some()));
+    if let Some(tenant) = tenant {
+        params.push(Value::I64(tenant.0));
+    }
+    params.push(Value::I64(revision));
     for (field, value) in fields.iter().zip(&values) {
         if !(field.domain.contains(value) || (field.nullable && matches!(value, Scalar::Null))) {
             return Err(Error::InvalidValue);
@@ -407,8 +410,10 @@ mod tests {
             (Dialect::SqliteHeadless, Value::I64(1)),
         ] {
             let values = entry.try_leaf_scalars().unwrap();
-            let params =
-                bind::<Entry>(Tenant(42), values, Intent::Edit(i64::MAX - 1), dialect).unwrap();
+            let intent = Intent::Edit(i64::MAX - 1);
+            let params = bind::<Entry>(Some(Tenant(42)), values.clone(), intent, dialect).unwrap();
+            let fresh = bind::<Entry>(None, values, intent, dialect).unwrap();
+            assert_eq!(fresh, params[1..]);
             assert_eq!(
                 params,
                 [
@@ -433,7 +438,7 @@ mod tests {
         };
         let check = |entry: &Entry, intent| {
             bind::<Entry>(
-                Tenant(7),
+                None,
                 entry.try_leaf_scalars().unwrap(),
                 intent,
                 Dialect::Postgres,

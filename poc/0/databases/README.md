@@ -23,6 +23,15 @@ let saved = app.scope(todo.save()).await??;
 
 [Add PostgreSQL](tests/providers.rs) and the two providers can compete for the default. The host can choose SQLite, a particular model can prefer PostgreSQL, and a scoped operation can select either.
 
+[Select a partition](tests/containers.rs) to keep the same ID in several places. The example below runs inside the app scope after saving a note under ID 7 in both places.
+
+```rust
+let ordinary = Note::require(7).await?;
+let earlier = partition("archive").scope(Note::require(7)).await??;
+```
+
+The first `?` on the second line checks the scope. The second checks the read. The application can add a market or language independently. The same test runs one branch declaration against a shared table, separate tables and a [database assigned to one customer](../../../families/kor-data-relational/README.md#assign-an-empty-database). The record operations stay the same.
+
 Run the checks from the repository root. The second command makes PostgreSQL available only to a test helper. The last command needs the [disposable PostgreSQL instance](../../../scripts/check_postgres.py).
 
 ```sh

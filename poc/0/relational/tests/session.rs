@@ -9,7 +9,7 @@ use p1_domain::{Country, Todo, TodoId};
 #[test]
 fn file() {
     let dir = p1_relational::scratch().unwrap();
-    let db = p1_relational::sqlite(dir.path());
+    let db = p1_relational::sqlite(dir.path()).with_legacy_tenants();
     block_on(contract(db.clone())).unwrap();
     block_on(async {
         for (column, key) in [(" COLLATE NOCASE", ""), ("", " COLLATE NOCASE")] {
@@ -33,7 +33,7 @@ fn file() {
 #[cfg(feature = "postgres")]
 #[test]
 fn server() {
-    block_on(contract(p1_relational::postgres())).unwrap();
+    block_on(contract(p1_relational::postgres().with_legacy_tenants())).unwrap();
 }
 
 async fn contract(db: Database) -> Result<(), Error> {

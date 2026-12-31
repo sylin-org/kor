@@ -18,7 +18,11 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 fn reopened_records_keep_their_scope_and_revision() -> Test {
     block_on(async {
         let uri = std::env::var("KOR_TEST_MONGODB")?;
-        let todos = || mongodb(uri.clone(), "records").collection::<Todo>();
+        let todos = || {
+            mongodb(uri.clone(), "records")
+                .with_legacy_tenants()
+                .collection::<Todo>()
+        };
         let (id, untitled) = {
             let initial = todos()?;
             assert_eq!(initial.ensure().await?, SchemaChange::Created);
@@ -62,7 +66,11 @@ fn reopened_records_keep_their_scope_and_revision() -> Test {
 fn a_scoped_unique_claim_survives_reopening() -> Test {
     block_on(async {
         let uri = std::env::var("KOR_TEST_MONGODB")?;
-        let clients = || mongodb(uri.clone(), "records").named_collection::<Customer>("clients");
+        let clients = || {
+            mongodb(uri.clone(), "records")
+                .with_legacy_tenants()
+                .named_collection::<Customer>("clients")
+        };
         let (winner, draft) = {
             let initial = clients()?;
             assert_eq!(initial.ensure().await?, SchemaChange::Created);
@@ -92,7 +100,7 @@ struct Notice {
 #[test]
 fn a_private_field_can_choose_the_first_visible_title() -> Test {
     block_on(async {
-        let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "records");
+        let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "records").with_legacy_tenants();
         let notices = db.collection::<Notice>()?;
         notices.ensure().await?;
         let app = App::builder().store(notices).build()?;

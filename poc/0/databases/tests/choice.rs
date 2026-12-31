@@ -73,6 +73,28 @@ fn one_configured_database_needs_no_registration_or_selection() -> Test {
 }
 
 #[test]
+fn a_second_placement_cannot_silently_replace_the_first() -> Test {
+    let dir = p1_relational::scratch()?;
+    let path = dir.path().join("unopened.sqlite");
+    for model in [
+        manage::<Todo>()
+            .place(|_| Placement::Deny)
+            .place(|_| Placement::Default),
+        manage::<Todo>().prefer(AWAY).prefer(HOME),
+    ] {
+        assert!(
+            kor::app!(using = [model])?
+                .with(sqlite(&path).named(HOME))
+                .build()
+                .is_err(),
+            "replaced an earlier placement"
+        );
+    }
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
 fn two_files_need_a_choice_before_the_first_write() -> Test {
     let dir = p1_relational::scratch()?;
     let home = dir.path().join("home.sqlite");

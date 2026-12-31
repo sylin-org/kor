@@ -20,7 +20,7 @@ type Test = Result<(), Box<dyn StdError>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    let db = p1_relational::sqlite(dir.path());
+    let db = p1_relational::sqlite(dir.path()).with_legacy_tenants();
     block_on(contract(db))?;
     dir.close()?;
     Ok(())
@@ -29,7 +29,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres()))
+    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
 }
 
 #[entity]

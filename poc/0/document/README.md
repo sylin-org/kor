@@ -12,7 +12,9 @@ python -B scripts/check_mongodb.py cargo +1.89.0 test --locked --manifest-path p
 python -B scripts/check_mongodb.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-document
 ```
 
-- [Records](tests/records.rs) reuse two independent hosts, two tenants, the same address race, stale edits and permitted key lookups.
+- [Discovery](tests/discovery.rs) uses a direct MongoDB dependency and connection settings to save, edit and read a memo.
+- [Partitions](tests/partitions.rs) reuse one ID in nested collections, inspect native documents and indexes, and exercise shared and separate collections in one host. A branch key remains active in both.
+- [Records](tests/records.rs) use the legacy numeric tenant layout to check two independent hosts, two tenants, the same address race, stale edits and permitted key lookups.
 - [Native commands](tests/native.rs) check the actual filter, sort, limit, projected fields and returned data. A denied projection sends no aggregation command.
 - [Embedded values](tests/embedded.rs) check BSON before and after an edit, missing and null values, required children and a refused partial mapping and an upsert rejected by the model. The projection test inspects the server reply to verify that the private note never reaches the reader.
 - [Catalog drift](tests/catalog.rs) changes a rule argument, removes a required index and disables validation. Each change must stop the incompatible operation.

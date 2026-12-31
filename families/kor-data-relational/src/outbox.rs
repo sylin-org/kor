@@ -21,11 +21,14 @@ pub(crate) fn layout(source: &Layout, dialect: Dialect) -> Result<Layout, Error>
             primary: columns.len() + 1,
         });
     };
-    append(TENANT.into(), native(ColType::I64, dialect)?);
+    if source.has_tenant() {
+        append(TENANT.into(), native(ColType::I64, dialect)?);
+    }
     append("__kor_job".into(), native(ColType::Text, dialect)?);
     append(REVISION.into(), native(ColType::I64, dialect)?);
-    // The tenant is already the first part of the source's primary key.
-    for (i, key) in source.keys().into_iter().skip(1).enumerate() {
+    // Preserve the entire business key after any legacy prefix.
+    let prefix = usize::from(source.has_tenant());
+    for (i, key) in source.keys().into_iter().skip(prefix).enumerate() {
         append(format!("key_{i}"), key.declared.clone());
     }
     Ok(Layout {
@@ -58,7 +61,8 @@ impl<T: HasKey> Outbox<T>
 where
     T::Key: FromRow,
 {
-    /// List all tenants' pending work by tenant, job, revision and key.
+    /// List pending work by job, revision and key within each scope.
+    /// For unscoped tables, `Pending::tenant` keeps its compatibility default.
     /// Reading an entry neither claims it nor marks it complete.
     pub async fn pending(&self) -> Result<Vec<Pending<T::Key>>, Error> {
         if T::Key::WIDTH != T::KEY_FIELDS.len() {
@@ -83,19 +87,29 @@ where
             })
             .await?;
         rows.into_iter()
-            .map(|row| decode::<T>(row, self.db.dialect()))
+            .map(|row| decode::<T>(row, self.db.dialect(), self.work.has_tenant()))
             .collect()
     }
 }
 
-fn decode<T: HasKey>(row: Vec<Value>, dialect: Dialect) -> Result<Pending<T::Key>, Error>
+fn decode<T: HasKey>(
+    row: Vec<Value>,
+    dialect: Dialect,
+    has_tenant: bool,
+) -> Result<Pending<T::Key>, Error>
 where
     T::Key: FromRow,
 {
     let mut row = row.into_iter();
-    let (Some(Value::I64(tenant)), Some(Value::Text(name)), Some(Value::I64(revision))) =
-        (row.next(), row.next(), row.next())
-    else {
+    let tenant = if has_tenant {
+        let Some(Value::I64(id)) = row.next() else {
+            return Err(Error::InvalidValue);
+        };
+        Tenant(id)
+    } else {
+        Tenant::default()
+    };
+    let (Some(Value::Text(name)), Some(Value::I64(revision))) = (row.next(), row.next()) else {
         return Err(Error::InvalidValue);
     };
     if revision <= 0
@@ -118,7 +132,7 @@ where
         return Err(Error::InvalidValue);
     }
     Ok(Pending {
-        tenant: Tenant(tenant),
+        tenant,
         name,
         revision,
         key: decoded,
@@ -144,11 +158,20 @@ mod tests {
         let read = |revision, key: Vec<Value>| {
             let mut row = vec![I64(2), Text("publish".into()), I64(revision)];
             row.extend(key);
-            decode::<Edition>(row, Dialect::SqliteHeadless)
+            decode::<Edition>(row, Dialect::SqliteHeadless, true)
         };
         let language = || Text("pt".into());
         let valid = read(1, vec![language(), I64(3)]).unwrap();
         assert_eq!(valid.key, ("pt".to_owned(), 3));
+        assert_eq!(valid.tenant, Tenant(2));
+        let fresh = vec![Text("publish".into()), I64(1), language(), I64(3)];
+        assert_eq!(
+            decode::<Edition>(fresh.clone(), Dialect::SqliteHeadless, true),
+            Err(Error::InvalidValue)
+        );
+        let unscoped = decode::<Edition>(fresh, Dialect::SqliteHeadless, false).unwrap();
+        assert_eq!(unscoped.key, valid.key);
+        assert_eq!(unscoped.tenant, Tenant::default());
         for (revision, key) in [
             (0, vec![language(), I64(3)]),
             (1, vec![language()]),

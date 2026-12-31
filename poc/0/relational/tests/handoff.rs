@@ -73,9 +73,12 @@ fn handoff(source: &Database, destination: &Database) -> Test<Handoff> {
 fn sqlite_to_postgres_and_back() -> Test {
     let dir = p1_relational::scratch()?;
     block_on(async {
-        let source = p1_relational::sqlite(dir.path());
-        let server = p1_relational::isolated_postgres("round_trip").await?;
-        let destination = kor_data_sqlite::sqlite(dir.path().join("returned.sqlite"));
+        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+        let server = p1_relational::isolated_postgres("round_trip")
+            .await?
+            .with_legacy_tenants();
+        let destination =
+            kor_data_sqlite::sqlite(dir.path().join("returned.sqlite")).with_legacy_tenants();
         let ids = Keys {
             owner: AgentId::fresh(),
             first: TicketId::fresh(),

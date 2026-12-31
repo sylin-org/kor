@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 /// The family's conventional binding. Construction and binding are passive.
 pub trait DatabaseProvider: Send + Sync + 'static {
     type Binding<T: Entity>: Read<T> + Write<T>;
-    fn bind<T: Entity>(&self) -> Result<Self::Binding<T>, Error>;
+    fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, Error>;
     fn provision<T: Entity>(
         binding: &Self::Binding<T>,
+        partition: &Partition,
     ) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
@@ -79,6 +80,7 @@ struct Location {
     name: Store,
     settings: Settings,
     create: bool,
+    owner: Option<(&'static str, String)>,
 }
 
 enum Input {
@@ -88,6 +90,7 @@ enum Input {
     Model {
         slot: Arc<OnceLock<Databases>>,
         preference: Option<Store>,
+        repeated: bool,
         adapters: Vec<&'static str>,
     },
 }
@@ -107,6 +110,7 @@ impl Database {
                 database: None,
             },
             create: false,
+            owner: None,
         }))
     }
 
@@ -129,6 +133,14 @@ impl Database {
     pub fn create_if_missing(mut self) -> Self {
         if let Input::Location(location) = &mut self.0 {
             location.create = true;
+        }
+        self
+    }
+
+    /// Require the selected database to have independent proof of ownership.
+    pub fn dedicated_to(mut self, axis: &'static str, value: impl Into<String>) -> Self {
+        if let Input::Location(location) = &mut self.0 {
+            location.owner = Some((axis, value.into()));
         }
         self
     }
@@ -175,9 +187,13 @@ pub fn module() -> Module {
                 if let Input::Model {
                     slot,
                     preference,
+                    repeated,
                     adapters,
                 } = &part.value.0
                 {
+                    if *repeated {
+                        return Err(Error::AmbiguousStore);
+                    }
                     if adapters.is_empty() || !db.providers.keys().eq(adapters.iter()) {
                         return Err(Error::NoSource);
                     }
@@ -202,8 +218,9 @@ struct Instance {
     priority: i32,
     handle: Box<Handle>,
     create: bool,
+    owner: Option<(&'static str, String)>,
     // Keep one live binding per resource and model for reads and edits.
-    sources: Mutex<HashMap<TypeId, Arc<Handle>>>,
+    sources: Mutex<HashMap<(TypeId, String), Arc<Handle>>>,
 }
 
 #[derive(Default)]
@@ -222,30 +239,36 @@ impl Inventory {
             .ok_or_else(|| Error::UnknownStore(name.clone()))
     }
 
-    fn fallback(&self, preferred: Option<&Store>) -> Result<Route, Error> {
+    fn fallback(&self, preferred: Option<&Store>, partition: &Partition) -> Result<Route, Error> {
         if let Some(model) = preferred {
             return Ok(Route::Model(model.clone()));
         }
         if let Some(host) = &self.default {
             return Ok(Route::Host(host.clone()));
         }
-        match self.active.as_slice() {
-            [] => Err(Error::NoSource),
-            [(name, _)] => Ok(Route::Only(name.clone())),
-            entries => {
-                let (name, winner) = entries
-                    .iter()
-                    .min_by_key(|(_, p)| (std::cmp::Reverse(p.priority), p.provider))
-                    .unwrap();
-                if entries
-                    .iter()
-                    .any(|(other, p)| other != name && p.provider == winner.provider)
-                {
+        let eligible = self.active.iter().filter(|(_, db)| {
+            db.owner
+                .as_ref()
+                .is_none_or(|(axis, value)| partition.get(axis) == Some(value.as_str()))
+        });
+        let (name, winner) = eligible
+            .clone()
+            .min_by_key(|(_, p)| (std::cmp::Reverse(p.priority), p.provider))
+            .ok_or(Error::NoSource)?;
+        let mut only = true;
+        for (other, db) in eligible {
+            if other != name {
+                if db.provider == winner.provider {
                     return Err(Error::AmbiguousStore);
                 }
-                Ok(Route::Elected(name.clone()))
+                only = false;
             }
         }
+        Ok(if only {
+            Route::Only(name.clone())
+        } else {
+            Route::Elected(name.clone())
+        })
     }
 }
 
@@ -285,11 +308,15 @@ impl Databases {
         if location.name.name().trim().is_empty() {
             return Err(Error::AmbiguousStore);
         }
+        if let Some((axis, value)) = &location.owner {
+            crate::provider::ownership(axis, value)?;
+        }
         let instance = Instance {
             provider: provider.id,
             priority: provider.priority,
             handle: (provider.configure)(&location.settings)?,
             create: location.create,
+            owner: location.owner.clone(),
             sources: Mutex::default(),
         };
         let mut locations = self.inventory.write().unwrap();
@@ -346,21 +373,26 @@ impl<T: Entity, D: DatabaseProvider> Offer<T> for Adapter<D> {
     }
 }
 
-type Bind<T> = fn(&Instance) -> Result<Arc<Source<T>>, Error>;
-fn bind<T: Entity, D: DatabaseProvider>(db: &Instance) -> Result<Arc<Source<T>>, Error> {
+type Bind<T> = fn(&Instance, &Partition) -> Result<Arc<Source<T>>, Error>;
+fn bind<T: Entity, D: DatabaseProvider>(
+    db: &Instance,
+    partition: &Partition,
+) -> Result<Arc<Source<T>>, Error> {
     let driver = db.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
-    let binding = Arc::new(driver.bind::<T>()?);
+    let binding = Arc::new(driver.bind::<T>(partition)?);
     let mut source = Source {
         read: binding.clone(),
         write: Some(binding.clone()),
         create: None,
     };
     if db.create {
+        let shape = partition.clone();
         source.create = Some(Provision {
             ready: OnceLock::new(),
             first: kor::Shared::new(move || {
                 let binding = binding.clone();
-                async move { D::provision::<T>(&binding).await }
+                let shape = shape.clone();
+                async move { D::provision::<T>(&binding, &shape).await }
             }),
         });
     }
@@ -395,6 +427,7 @@ pub struct Model<T: HasKey> {
     bind: BTreeMap<&'static str, Bind<T>>,
     preferred: Option<Store>,
     place: Option<Box<Choose>>,
+    repeated: bool,
 }
 
 pub fn manage<T: Entity>() -> Model<T> {
@@ -403,19 +436,20 @@ pub fn manage<T: Entity>() -> Model<T> {
         bind: BTreeMap::new(),
         preferred: None,
         place: None,
+        repeated: false,
     }
 }
 
 impl<T: Entity> Model<T> {
     pub fn prefer(mut self, name: Store) -> Self {
-        self.preferred = Some(name);
+        self.repeated |= self.preferred.replace(name).is_some();
         self
     }
     pub fn place(
         mut self,
         choose: impl Fn(&Partition) -> Placement + Send + Sync + 'static,
     ) -> Self {
-        self.place = Some(Box::new(choose));
+        self.repeated |= self.place.replace(Box::new(choose)).is_some();
         self
     }
     pub fn accept(&mut self, contributor: &impl Offer<T>) {
@@ -426,6 +460,7 @@ impl<T: Entity> Model<T> {
             .with(Database(Input::Model {
                 slot: self.databases.clone(),
                 preference: self.preferred.clone(),
+                repeated: self.repeated,
                 adapters: self.bind.keys().copied().collect(),
             }))
             .require::<Databases>()
@@ -437,34 +472,46 @@ impl<T: Entity> Model<T> {
 impl<T: HasKey> Model<T> {
     pub(super) fn select(
         &self,
-        partition: &Partition,
+        partition: &mut Partition,
         request: Option<Store>,
     ) -> Result<(Arc<Source<T>>, Route), Error> {
         let db = self.databases.get().ok_or(Error::NoSource)?;
         let chosen = decide(self.place.as_deref(), partition, request)?;
         let (route, instance) = {
             let inventory = db.inventory.read().unwrap();
-            let route = chosen.map_or_else(|| inventory.fallback(self.preferred.as_ref()), Ok)?;
+            let route = chosen.map_or_else(
+                || inventory.fallback(self.preferred.as_ref(), partition),
+                Ok,
+            )?;
             let instance = inventory.get(&route.store().ok_or(Error::NoSource)?)?;
             (route, instance)
         };
-        let key = TypeId::of::<T>();
-        let mut sources = instance.sources.lock().unwrap();
-        let source = match sources.get(&key) {
-            Some(existing) => existing
-                .clone()
-                .downcast::<Source<T>>()
-                .map_err(|_| Error::Incompatible)?,
+        if partition.has_tenant() {
+            return Err(Error::Incompatible);
+        }
+        if let Some((axis, value)) = &instance.owner {
+            partition.dedicate(axis, value)?;
+        }
+        let key = (TypeId::of::<T>(), partition.suffix().to_owned());
+        let cached = instance.sources.lock().unwrap().get(&key).cloned();
+        let erased = match cached {
+            Some(source) => source,
             None => {
                 let bind = self
                     .bind
                     .get(instance.provider)
                     .ok_or(Error::Incompatible)?;
-                let source = bind(&instance)?;
-                sources.insert(key, source.clone());
-                source
+                // A family sees only the layout. It must not retain the first
+                // caller's residual field values or run under the cache lock.
+                let source = bind(&instance, &partition.shape())?;
+                let mut sources = instance.sources.lock().unwrap();
+                // Keep a losing binding alive until the lock has been released.
+                sources.entry(key).or_insert_with(|| source.clone()).clone()
             }
         };
+        let source = erased
+            .downcast::<Source<T>>()
+            .map_err(|_| Error::Incompatible)?;
         Ok((source, route))
     }
 }

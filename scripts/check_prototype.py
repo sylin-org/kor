@@ -141,6 +141,12 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("families/kor-data-relational/src/ownership.rs", "if actual == expected",
+         "if !actual.is_empty()", "p1-databases", "containers", "sqlite",
+         "another owner read the dedicated database"),
+        ("families/kor-data-relational/src/mapping.rs", "if partition.is_split(axis)",
+         "if false && partition.is_split(axis)", "p1-databases", "containers", "sqlite",
+         "split a tenant-wide unique key across branches"),
         ("pillars/kor-data/src/databases.rs", "let _ = self.ready.set(lease);",
          "drop(lease);", "p1-databases", "choice", "concurrent_first_uses_provision_once_for_the_binding",
          "recreated missing storage after first use"),
@@ -150,7 +156,7 @@ def mutate(work, mongodb):
         ("families/kor-data-relational/src/limit.rs", "retention.attach(&mut c);", "",
          "p1-partitions", "archive_capacity", "sqlite", "separate writer accepted an archived parent"),
         ("pillars/kor-data/src/provider/managed.rs", "relation.push_mandatory_scope(&active);",
-         "let _ = active;", "p1-partitions", "archive", "sqlite", "archive leaked into a live lookup"),
+         "let _ = active;", "p1-partitions", "archive", "sqlite", "Unsupported"),
         ("families/kor-data-relational/src/write.rs", "AND _old.{revision} < {}{live}",
          "AND _old.{revision} < {}", "p1-partitions", "archive", "sqlite", "upsert wrote a retained record"),
         ("families/kor-data-relational/src/limit.rs", "if retention.children {",
@@ -164,10 +170,10 @@ def mutate(work, mongodb):
             let source = if !tracked && matches!(question.plan().reduction(), linqr::question::Reduction::Rows)
                 && partition.get("branch") == Some("East") {
                 let mut wrong = partition.clone();
-                for (key, value) in Arc::make_mut(&mut wrong.keys) {
+                for (key, value) in Arc::make_mut(&mut wrong.facts) {
                     if *key == "branch" { *value = "West".into(); }
                 }
-                Scope::get::<Sources<T>>().unwrap().select(&wrong).unwrap().0
+                Scope::get::<Sources<T>>().unwrap().select(&mut wrong).unwrap().0
             } else { source };""",
          "p1-partitions", "routes", "sqlite", "projection used another store"),
         ("families/kor-data-relational/src/write.rs", "!Arc::ptr_eq(&db.open, &other.db.open)",
@@ -175,14 +181,14 @@ def mutate(work, mongodb):
          "p1-partitions", "together", "sqlite", "accepted two transaction owners"),
         ("pillars/kor-data/src/route.rs", "if store != other", "if false && store != other",
          "p1-partitions", "routes", "sqlite", "Err(Error::StoreDenied)"),
-        ("families/kor-data-relational/src/mapping.rs", "&& key.len() == 1 + extra.len()", "",
+        ("families/kor-data-relational/src/mapping.rs", "&& key.len() == offset - 1 + extra.len()", "",
          "p1-partitions", "unique", "sqlite", "lost unique key"),
-        ("pillars/kor-data/src/provider.rs", "if !partition.keys.is_empty()", "if false && !partition.keys.is_empty()",
+        ("pillars/kor-data/src/provider.rs", "if !partition.keys.is_empty() ||", "if false && !partition.keys.is_empty() ||",
          "p2-placement", "placement", "restart", "verify exited with"),
         ("families/kor-data-relational/src/execute.rs", "TerminalDemand::Count => vec![ValueType::of(ValueKind::U64, false)]",
          "TerminalDemand::Count => Vec::new()", "p1-relational", "count", "sqlite", "Error: Decode"),
-        ("families/kor-data-relational/src/execute.rs", ".iter().zip(keys) {",
-         ".iter().zip(keys).filter(|_| tracked || matches!(plan.demand, TerminalDemand::Count)) {",
+        ("families/kor-data-relational/src/execute.rs", ".zip(keys)",
+         ".zip(keys).filter(|_| tracked || matches!(plan.demand, TerminalDemand::Count))",
          "p1-partitions", "branches", "sqlite", "scoped projection"),
         ("pillars/kor-data/src/record.rs", "old.partition != partition", "old.partition.tenant != partition.tenant",
          "p1-partitions", "branches", "sqlite", "Err(Error::RouteChanged)"),
@@ -224,7 +230,7 @@ def mutate(work, mongodb):
          "p1-relational", "records", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/provider/managed.rs",
          "if let Some(visible) = visible {", "if let Some(visible) = visible.filter(|_| false) {",
-         "p1-relational", "permit", "sqlite", "left: 1\n right: 2"),
+         "p1-relational", "permit", "sqlite", "Unsupported"),
         ("pillars/kor-data/src/lib.rs",
          ".require::<Operation<F>>()", "",
          "p1-relational", "writer", "check_the_operation_before_opening_the_store",

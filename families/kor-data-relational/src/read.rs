@@ -43,7 +43,7 @@ pub(crate) fn fields<T: HasKey>() -> Result<(Vec<String>, Vec<String>), Error> {
 }
 
 pub(crate) fn lower<T: HasKey>(
-    tenant: i64,
+    tenant: impl Into<Option<i64>>,
     rows: Option<kor_data::provider::Rows>,
     visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
@@ -51,7 +51,12 @@ pub(crate) fn lower<T: HasKey>(
     tracked: bool,
 ) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
     check_aliases::<T>()?;
-    managed::lower(tenant, rows, visible, question, fetch, tracked).map_err(refusal)
+    let (plan, params) =
+        managed::lower(tenant, rows, visible, question, fetch, tracked).map_err(refusal)?;
+    if plan.is_multi_relation() {
+        return Err(Error::Unsupported);
+    }
+    Ok((plan, params))
 }
 
 #[cfg(test)]

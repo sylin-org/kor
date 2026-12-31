@@ -58,21 +58,14 @@ fn live<T: Record>(
         Ok(move || {
             // The last listener drops the reader and its upstream registration.
             let _keep = &connection;
-            let rows =
-                if original.route == crate::Route::Fixed && original.partition.keys.is_empty() {
-                    read()?
-                } else {
-                    // Pin even an empty result to the connected source. The normal
-                    // read path checks the actual selection, including guarded reads.
-                    let scope = kor::Scope::current().map_err(failed)?;
-                    let work = scope.carry(async { read() }).with(original.clone());
-                    let rows = block_on(work).map_err(failed)??;
-                    let now = record::current::<T>().map_err(failed)?;
-                    if !now.same_binding(&original) {
-                        return Err(failed(crate::Error::RouteChanged));
-                    }
-                    rows
-                };
+            // Even a fixed store can change its effective table in scope.
+            let scope = kor::Scope::current().map_err(failed)?;
+            let work = scope.carry(async { read() }).with(original.clone());
+            let rows = block_on(work).map_err(failed)??;
+            let now = record::current::<T>().map_err(failed)?;
+            if !now.same_binding(&original) {
+                return Err(failed(crate::Error::RouteChanged));
+            }
             Ok(rows.into_iter().map(Tracked::into_value).collect())
         })
     })

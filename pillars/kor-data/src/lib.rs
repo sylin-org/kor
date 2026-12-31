@@ -3,6 +3,7 @@
 
 #[cfg(feature = "blob")]
 pub mod blob;
+mod container;
 mod databases;
 mod limit;
 pub mod provider;
@@ -16,6 +17,7 @@ mod watch;
 
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
+pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers};
 pub use databases::{Database, Databases, Model, manage, module};
 pub use kor::{Entity, scope_keys};
 pub use limit::{CountLimit, LimitError};
@@ -153,7 +155,7 @@ impl Manage for AppBuilder {
     #[track_caller]
     fn manage<T: Entity>(self) -> Self {
         let binding = Arc::new(OnceLock::new());
-        retention::install::<T>(self.use_scope_keys::<T>())
+        retention::install::<T>(container::install::<T>(self.use_scope_keys::<T>()))
             .context(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
                 let combined = parts

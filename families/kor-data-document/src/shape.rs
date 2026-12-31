@@ -10,22 +10,28 @@ use linqr::{
     ir::{Scalar, ValueKind},
 };
 
+#[derive(Clone)]
 pub struct Layout {
     pub name: String,
     pub schema: &'static Schema,
     pub fields: Vec<Field>,
     pub keys: Vec<usize>,
+    /// Required physical coordinates in the metadata object, in key order.
+    pub scope: Vec<(String, ValueKind)>,
+    pub(crate) legacy_tenants: bool,
     /// Ordered index paths, starting with the scoped primary key.
     pub unique: Vec<Vec<String>>,
     pub fingerprint: String,
 }
 
+#[derive(Clone)]
 pub struct Field {
     pub name: &'static str,
     pub optional: bool,
     pub shape: Shape,
 }
 
+#[derive(Clone)]
 pub enum Shape {
     Leaf(usize, ValueKind),
     Object(Vec<Field>),
@@ -36,7 +42,7 @@ fn path(c: &ColumnDef) -> String {
 }
 
 impl Layout {
-    pub(crate) fn new<T: Entity>(name: String) -> Result<Self, Error> {
+    fn check_name(name: &str) -> Result<(), Error> {
         if name.is_empty()
             || name.starts_with("__kor_")
             || name.starts_with("system.")
@@ -44,6 +50,11 @@ impl Layout {
         {
             return Err(Error::Schema);
         }
+        Ok(())
+    }
+
+    pub(crate) fn new<T: Entity>(name: String, legacy_tenants: bool) -> Result<Self, Error> {
+        Self::check_name(&name)?;
         managed::fields::<T>().map_err(|_| Error::Schema)?;
         let schema = T::schema();
         if schema.key != T::KEY_FIELDS || schema.key.is_empty() {
@@ -60,9 +71,54 @@ impl Layout {
             insert(&mut fields, column, i, 0)?;
         }
         let keys: Vec<_> = T::KEY_FIELDS.iter().map(|id| usize::from(id.0)).collect();
-        let mut primary = vec!["left.tenant".to_owned()];
-        for &i in &keys {
-            let key = schema.columns.get(i).ok_or(Error::Schema)?;
+        let fingerprint = linqr_store::schema_fingerprint(schema, "kor/document/1", path)
+            .map_err(|_| Error::Schema)?;
+        let mut layout = Self {
+            name,
+            schema,
+            fields,
+            keys,
+            scope: Vec::new(),
+            legacy_tenants,
+            unique: Vec::new(),
+            fingerprint,
+        };
+        if legacy_tenants {
+            layout.scope.push(("tenant".into(), ValueKind::I64));
+        }
+        layout.indexes::<T>()?;
+        Ok(layout)
+    }
+
+    pub(crate) fn scoped<T: linqr::HasKey>(
+        &self,
+        name: String,
+        keys: &[(&'static str, String)],
+    ) -> Result<Self, Error> {
+        Self::check_name(&name)?;
+        let mut layout = self.clone();
+        layout.name = name;
+        for (key, _) in keys {
+            if key.is_empty() || key.contains(['.', '$', '\0']) {
+                return Err(Error::Schema);
+            }
+            // Binary values preserve the exact scope identity, including NUL.
+            layout
+                .scope
+                .push((format!("scope_{key}"), ValueKind::Bytes));
+        }
+        layout.indexes::<T>()?;
+        Ok(layout)
+    }
+
+    fn indexes<T: linqr::HasKey>(&mut self) -> Result<(), Error> {
+        let mut primary: Vec<_> = self
+            .scope
+            .iter()
+            .map(|(name, _)| format!("left.{name}"))
+            .collect();
+        for &i in &self.keys {
+            let key = self.schema.columns.get(i).ok_or(Error::Schema)?;
             if key.nullable {
                 return Err(Error::Unsupported);
             }
@@ -73,21 +129,22 @@ impl Layout {
             if column.nullable {
                 return Err(Error::Unsupported);
             }
-            let index = vec!["left.tenant".to_owned(), path(column)];
+            // Narrower coordinates cannot divide a wider unique claim.
+            let axis = column.note("kor.data", "unique").ok_or(Error::Schema)?;
+            let scoped = format!("scope_{axis}");
+            let mut index: Vec<_> = self
+                .scope
+                .iter()
+                .filter(|(name, _)| name == "tenant" || name == &scoped)
+                .map(|(name, _)| format!("left.{name}"))
+                .collect();
+            index.push(path(column));
             if !unique.contains(&index) {
                 unique.push(index);
             }
         }
-        let fingerprint = linqr_store::schema_fingerprint(schema, "kor/document/1", path)
-            .map_err(|_| Error::Schema)?;
-        Ok(Self {
-            name,
-            schema,
-            fields,
-            keys,
-            unique,
-            fingerprint,
-        })
+        self.unique = unique;
+        Ok(())
     }
 
     pub fn key_path(&self, i: usize) -> String {

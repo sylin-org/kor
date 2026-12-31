@@ -25,7 +25,10 @@ const BLUE: [u8; 4] = [21, 102, 191, 255];
 #[test]
 fn sqlite() -> Test {
     let home = p1_relational::scratch()?;
-    block_on(exercise(p1_relational::sqlite(home.path()), home.path()))?;
+    block_on(exercise(
+        p1_relational::sqlite(home.path()).with_legacy_tenants(),
+        home.path(),
+    ))?;
     home.close()?;
     Ok(())
 }
@@ -34,7 +37,10 @@ fn sqlite() -> Test {
 #[test]
 fn postgres() -> Test {
     let home = p1_relational::scratch()?;
-    block_on(exercise(p1_relational::postgres(), home.path()))?;
+    block_on(exercise(
+        p1_relational::postgres().with_legacy_tenants(),
+        home.path(),
+    ))?;
     home.close()?;
     Ok(())
 }

@@ -147,10 +147,7 @@ fn a_provider_can_take_the_parameters_without_copying_the_pending_bytes() {
     let proposal = Proposal {
         retained: false,
         record: &record,
-        partition: crate::provider::Partition {
-            tenant: Tenant(9),
-            keys: Arc::default(),
-        },
+        partition: crate::provider::Partition::new(Some(Tenant(9)), Vec::new()),
         values: record.try_leaf_scalars().unwrap(),
         intent: Intent::Edit(2),
         policy: &linqr::policy::Policy::new(),
@@ -158,7 +155,7 @@ fn a_provider_can_take_the_parameters_without_copying_the_pending_bytes() {
     let handle = get(proposal.record(), File::F_CONTENT).unwrap();
     let (tenant, values, intent, _) = proposal.into_parts();
     assert!(tenant.keys.is_empty());
-    assert_eq!((tenant.tenant, intent), (Tenant(9), Intent::Edit(2)));
+    assert_eq!((tenant.tenant, intent), (Some(Tenant(9)), Intent::Edit(2)));
     assert_eq!(values, [Scalar::I64(7), handle.version().to_scalar()]);
     let bytes = handle.pending().unwrap();
     handle

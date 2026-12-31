@@ -1,6 +1,6 @@
 //! Native conditional writes and writer requirements share a transaction.
 use crate::{Mongo, catalog, codec, driver};
-use kor_data::{Tenant, provider::Intent};
+use kor_data::provider::Intent;
 use kor_data_document::{Error, Field, Layout, Requirement, Shape};
 use linqr::ir::Scalar;
 use mongodb::bson::{Bson, Document, doc};
@@ -23,13 +23,22 @@ pub(super) fn submit(
     mongo: &Mongo,
     layout: &Layout,
     required: &Requirement,
-    tenant: Tenant,
+    coordinates: &[Scalar],
     intent: Intent,
     values: &[Scalar],
 ) -> Result<i64, Error> {
     let right = object(&layout.fields, values)?;
     let expected = catalog::contract(layout, required)?;
-    let mut filter = doc! {"left.tenant":tenant.0};
+    if coordinates.len() != layout.scope.len() {
+        return Err(Error::Incompatible);
+    }
+    let mut left = Document::new();
+    let mut filter = Document::new();
+    for ((name, _), value) in layout.scope.iter().zip(coordinates) {
+        let value = codec::encode(value)?;
+        filter.insert(format!("left.{name}"), value.clone());
+        left.insert(name, value);
+    }
     for &i in &layout.keys {
         filter.insert(layout.key_path(i), codec::encode(&values[i])?);
     }
@@ -53,7 +62,8 @@ pub(super) fn submit(
             return Err(Error::Incompatible);
         }
         if intent == Intent::Create {
-            let record = doc! {"left":{"tenant":tenant.0,"revision":1_i64},"right":right};
+            left.insert("revision", 1_i64);
+            let record = doc! {"left":left,"right":right};
             records
                 .insert_one(record)
                 .session(&mut session)
@@ -61,8 +71,9 @@ pub(super) fn submit(
                 .map_err(driver)?;
             return Ok(1);
         }
-        let update =
-            doc! {"$set":{"right":right,"left.tenant":tenant.0},"$inc":{"left.revision":1_i64}};
+        // The equality filter supplies the identity on an upsert. An edit
+        // changes the payload and revision without rewriting scope fields.
+        let update = doc! {"$set":{"right":right},"$inc":{"left.revision":1_i64}};
         let saved = records
             .find_one_and_update(filter, update)
             .projection(doc! {"_id":0,"left.revision":1})

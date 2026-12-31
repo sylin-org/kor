@@ -33,6 +33,7 @@ fn child() -> Test {
 }
 
 async fn participant(db: Database, dir: &Path, role: &str) -> Test {
+    let db = db.with_legacy_tenants();
     let fault = env::var("KOR_PREVIEW_FAULT").ok();
     let db = match fault.as_deref() {
         Some("create" | "publish" | "replace") => db.wrap_sessions(Interrupt),

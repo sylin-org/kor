@@ -10,8 +10,8 @@ use linqr::query::SelectShape;
 use linqr::{BoxFuture, Fetch, HasKey, LinqSource, Projected, Queryable, Question};
 use std::marker::PhantomData;
 
+use crate::Error;
 pub use crate::databases::{Adapter, DatabaseProvider as Database, Offer, Settings};
-use crate::{Error, Tenant};
 
 #[cfg(feature = "blob")]
 pub use crate::blob::fields as content_fields;
@@ -107,23 +107,7 @@ pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
     }
 }
 
-/// One complete storage identity. The legacy tenant coordinate remains
-/// independent of any keys contributed for this model.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Partition {
-    pub tenant: Tenant,
-    pub keys: std::sync::Arc<[(&'static str, String)]>,
-}
-
-impl Partition {
-    /// A contributed coordinate as resolved for this operation.
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.keys
-            .iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| value.as_str())
-    }
-}
+pub use crate::container::{Partition, ownership};
 
 /// Membership within one partition. A retained record keeps its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,7 +233,7 @@ pub trait Write<T: HasKey>: Send + Sync + 'static {
         _field: FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, Error> {
-        if !partition.keys.is_empty() {
+        if !partition.keys.is_empty() || partition.has_name() || partition.owner().is_some() {
             return Err(Error::Incompatible);
         }
         match requested {

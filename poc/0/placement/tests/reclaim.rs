@@ -23,7 +23,7 @@ const WAIT: Duration = Duration::from_secs(20);
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
     block_on(exercise(
-        p1_relational::sqlite(dir.path()),
+        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
         &dir.path().join("files"),
     ))?;
     dir.close()?;
@@ -34,7 +34,7 @@ fn sqlite() -> Test {
 #[test]
 fn postgres() -> Test {
     let dir = p1_relational::scratch()?;
-    let db = block_on(p1_relational::isolated_postgres("reclaim"))?;
+    let db = block_on(p1_relational::isolated_postgres("reclaim"))?.with_legacy_tenants();
     block_on(exercise(db, dir.path()))?;
     dir.close()?;
     Ok(())

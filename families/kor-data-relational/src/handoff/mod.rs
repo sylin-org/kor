@@ -100,6 +100,10 @@ impl Handoff {
             return Err(Error::Unsupported);
         }
         if !Arc::ptr_eq(&table.db.open, &self.from.open)
+            || table.db.owner != self.from.owner
+            || self.from.owner != self.to.owner
+            || table.layout.has_tenant() != self.from.legacy_tenants
+            || table.layout.has_tenant() != next.layout.has_tenant()
             || self
                 .bindings
                 .iter()
@@ -109,7 +113,7 @@ impl Handoff {
         }
         let work = next.work_layout()?;
         let int = ValueType::of(ValueKind::I64, false);
-        let mut types = vec![int, int];
+        let mut types = vec![int; table.layout.offset()];
         types.extend(T::schema().columns.iter().map(|c| c.value_type()));
         self.copies.push(CopyTable::new(
             table.layout.clone(),
@@ -117,7 +121,8 @@ impl Handoff {
             types,
         )?);
         if let Some(original) = table.work_layout()? {
-            let mut types = vec![int, ValueType::of(ValueKind::Str, false), int];
+            let mut types = vec![int; usize::from(original.has_tenant())];
+            types.extend([ValueType::of(ValueKind::Str, false), int]);
             types.extend(
                 T::KEY_FIELDS
                     .iter()

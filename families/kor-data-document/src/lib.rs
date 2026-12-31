@@ -3,10 +3,17 @@
 
 mod shape;
 use kor_data::{
-    Entity, Tenant,
-    provider::{Intent, Observation, Proposal, Read, Selection, Write, managed},
+    Entity,
+    provider::{
+        Intent, Observation, Partition, Proposal, Read, ReadScope, Selection, Write, managed,
+        unique_fields,
+    },
 };
-use linqr::{BoxFuture, Fetch, HasKey, Rule, ir::Scalar, policy::Policy};
+use linqr::{
+    BoxFuture, Fetch, HasKey,
+    ir::{ParamId, Scalar},
+    policy::Policy,
+};
 use linqr_store::doc::{DocDialect, DocPipeline, DocVal, DocumentCompiler, DocumentResult};
 pub use shape::{Field, Layout, Shape};
 use std::marker::PhantomData;
@@ -94,50 +101,83 @@ pub trait Provider: Send + Sync + 'static {
         query: &DocPipeline,
         params: &[Scalar],
     ) -> Result<Vec<Vec<Scalar>>, Error>;
+    /// The supplied coordinates follow `layout.scope` in order. Bind them on
+    /// both the stored object and every conditional write.
     fn write(
         &self,
         layout: &Layout,
         required: &Requirement,
-        tenant: Tenant,
+        coordinates: &[Scalar],
         intent: Intent,
         values: &[Scalar],
     ) -> Result<i64, Error>;
 }
 
-pub struct Database<P>(Arc<P>);
+pub struct Database<P> {
+    provider: Arc<P>,
+    legacy_tenants: bool,
+}
 
 impl<P: Provider> kor_data::provider::Database for Database<P> {
     type Binding<T: Entity> = Collection<T, P>;
 
-    fn bind<T: Entity>(&self) -> Result<Self::Binding<T>, kor_data::Error> {
-        Ok(self.collection::<T>()?)
+    fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, kor_data::Error> {
+        let binding = self.collection::<T>()?;
+        binding.resolve(partition)?;
+        Ok(binding)
     }
 
-    async fn provision<T: Entity>(binding: &Self::Binding<T>) -> Result<(), kor_data::Error> {
-        let keys = kor_data::scope_keys::<T>().map_err(kor_data::Error::Scope)?;
-        if keys.names().len() != 0 || kor_data::retains::<T>()? {
+    async fn provision<T: Entity>(
+        binding: &Self::Binding<T>,
+        partition: &Partition,
+    ) -> Result<(), kor_data::Error> {
+        if kor_data::retains::<T>()? {
             return Err(kor_data::Error::Incompatible);
         }
         let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
-        binding.ensure_with(&policy).await?;
+        binding
+            .install(binding.resolve(partition)?, &policy)
+            .await?;
         Ok(())
     }
 }
 
 impl<P: Provider> Database<P> {
     pub fn new(provider: P) -> Self {
-        Self(Arc::new(provider))
+        Self {
+            provider: Arc::new(provider),
+            legacy_tenants: false,
+        }
     }
+
+    /// Open the earlier Prelude layout that requires a numeric tenant on every document.
+    pub fn with_legacy_tenants(mut self) -> Self {
+        self.legacy_tenants = true;
+        self
+    }
+
     pub fn collection<T: Entity>(&self) -> Result<Collection<T, P>, Error> {
-        self.named_collection(linqr_store::doc::collection_name(T::schema()))
+        let schema = T::schema();
+        // LinqR also honors a relational table declaration as the collection fallback.
+        let fixed = schema.note(linqr_store::doc::OWNER, "collection").is_some()
+            || schema.note("relational", "table").is_some();
+        self.map(linqr_store::doc::collection_name(schema), fixed)
     }
     pub fn named_collection<T: Entity>(
         &self,
         name: impl Into<String>,
     ) -> Result<Collection<T, P>, Error> {
+        self.map(name.into(), true)
+    }
+
+    fn map<T: Entity>(&self, name: String, fixed: bool) -> Result<Collection<T, P>, Error> {
+        if name.to_ascii_lowercase().contains("__k_") {
+            return Err(Error::Schema);
+        }
         Ok(Collection {
-            provider: self.0.clone(),
-            layout: Arc::new(Layout::new::<T>(name.into())?),
+            provider: self.provider.clone(),
+            layout: Arc::new(Layout::new::<T>(name, self.legacy_tenants)?),
+            fixed,
             model: PhantomData,
         })
     }
@@ -146,12 +186,33 @@ impl<P: Provider> Database<P> {
 pub struct Collection<T, P> {
     provider: Arc<P>,
     layout: Arc<Layout>,
+    fixed: bool,
     model: PhantomData<fn() -> T>,
 }
 
 impl<T: HasKey, P: Provider> Collection<T, P> {
     pub fn name(&self) -> &str {
         &self.layout.name
+    }
+
+    fn resolve(&self, partition: &Partition) -> Result<Arc<Layout>, kor_data::Error> {
+        if partition.owner().is_some()
+            || (partition.has_tenant() && !self.layout.legacy_tenants)
+            || (self.fixed && !partition.keys.is_empty())
+        {
+            return Err(kor_data::Error::Incompatible);
+        }
+        for field in unique_fields::<T>() {
+            let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
+            if partition.is_split(axis) {
+                return Err(kor_data::Error::Incompatible);
+            }
+        }
+        let name = partition.relation(self.name(), self.fixed)?;
+        if !partition.has_name() && partition.keys.is_empty() {
+            return Ok(self.layout.clone());
+        }
+        Ok(Arc::new(self.layout.scoped::<T>(name, &partition.keys)?))
     }
 
     fn requirement(&self, policy: &Policy<T>) -> Result<Requirement, Error> {
@@ -173,8 +234,15 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
     }
 
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
+        self.install(self.layout.clone(), policy).await
+    }
+
+    async fn install(
+        &self,
+        layout: Arc<Layout>,
+        policy: &Policy<T>,
+    ) -> Result<SchemaChange, Error> {
         let required = self.requirement(policy)?;
-        let layout = self.layout.clone();
         let backend = self.provider.clone();
         blocking::unblock(move || backend.ensure(&layout, &required)).await
     }
@@ -182,24 +250,42 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
 
 fn prepare<T: HasKey>(
     dialect: DocDialect,
-    tenant: Tenant,
-    visible: Option<&Rule<T>>,
+    layout: &Layout,
+    scope: &ReadScope<'_, T>,
     question: &dyn Selection<T>,
     fetch: Fetch,
     tracked: bool,
 ) -> Result<(DocPipeline, Vec<Scalar>), Error> {
-    let (plan, params) = managed::lower(tenant.0, None, visible, question, fetch, tracked)
+    let tenant = layout
+        .legacy_tenants
+        .then_some(scope.partition.tenant.unwrap_or_default().0);
+    let (plan, mut params) = managed::lower(tenant, None, scope.visible, question, fetch, tracked)
         .map_err(|_| Error::Unsupported)?;
-    if plan.is_multi_relation() || plan.mandatory_scope.is_empty() {
+    // A column-only permit can supply an empty rule. Managed lowering owns
+    // the row predicates and rejects invalid rules even when they have no stages.
+    if plan.is_multi_relation() {
         return Err(Error::Unsupported);
     }
-    let compiled = DocumentCompiler::compile_with_dialect(&plan, dialect, false)
+    let mut compiled = DocumentCompiler::compile_with_dialect(&plan, dialect, false)
         .map_err(|_| Error::Unsupported)?;
     if compiled.relation_slots != 1
         || compiled.result != DocumentResult::Projected
         || (tracked && compiled.outputs.len() != T::LEAVES + 1)
     {
         return Err(Error::Unsupported);
+    }
+    // Contributed coordinates delimit the source, before permits, filters and windows.
+    if !scope.partition.keys.is_empty() {
+        let mut fields = Vec::new();
+        let residual = &layout.scope[usize::from(tenant.is_some())..];
+        for ((name, _), (_, value)) in residual.iter().zip(scope.partition.keys.iter()) {
+            let id = ParamId(params.len().try_into().map_err(|_| Error::Unsupported)?);
+            params.push(Scalar::Bytes(value.as_bytes().to_vec()));
+            fields.push((format!("left.{name}").into(), DocVal::Param(id)));
+        }
+        compiled
+            .stages
+            .insert(0, DocVal::Doc(vec![("$match".into(), DocVal::Doc(fields))]));
     }
     for stage in &compiled.stages {
         let DocVal::Doc(entries) = stage else {
@@ -216,26 +302,21 @@ fn prepare<T: HasKey>(
 impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
     fn read(
         &self,
-        scope: &kor_data::provider::ReadScope<'_, T>,
+        scope: &ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        if scope.rows.is_some() || !scope.partition.keys.is_empty() {
+        if scope.rows.is_some() {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
-        let prepared = prepare(
-            P::DIALECT,
-            scope.partition.tenant,
-            scope.visible,
-            question,
-            fetch,
-            tracked,
-        );
-        let layout = self.layout.clone();
+        let prepared = self.resolve(scope.partition).and_then(|layout| {
+            let (query, params) = prepare(P::DIALECT, &layout, scope, question, fetch, tracked)?;
+            Ok((layout, query, params))
+        });
         let backend = self.provider.clone();
         Box::pin(async move {
-            let (query, params) = prepared?;
+            let (layout, query, params) = prepared?;
             let rows = blocking::unblock(move || backend.query(&layout, &query, &params)).await?;
             rows.into_iter()
                 .map(|mut values| {
@@ -264,21 +345,29 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let (partition, values, intent, policy) = proposal.into_parts();
-        if !partition.keys.is_empty() {
-            return Box::pin(async { Err(kor_data::Error::Incompatible) });
-        }
-        let tenant = partition.tenant;
+        let layout = self.resolve(&partition);
         let required = self.requirement(policy);
-        let layout = self.layout.clone();
         let backend = self.provider.clone();
         Box::pin(async move {
+            let layout = layout?;
             let required = required?;
+            let coordinates: Vec<_> = layout
+                .legacy_tenants
+                .then_some(Scalar::I64(partition.tenant.unwrap_or_default().0))
+                .into_iter()
+                .chain(
+                    partition
+                        .keys
+                        .iter()
+                        .map(|(_, value)| Scalar::Bytes(value.as_bytes().to_vec())),
+                )
+                .collect();
             layout.validate(&values)?;
             if matches!(intent,Intent::Edit(n) if !(1..i64::MAX).contains(&n)) {
                 return Err(kor_data::Error::InvalidValue);
             }
             let stamp = blocking::unblock(move || {
-                backend.write(&layout, &required, tenant, intent, &values)
+                backend.write(&layout, &required, &coordinates, intent, &values)
             })
             .await?;
             match intent {

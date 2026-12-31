@@ -40,13 +40,26 @@ fn object(fields: &[Field]) -> Result<Document, Error> {
 }
 
 fn validator(layout: &Layout) -> Result<Document, Error> {
+    let mut required = Vec::new();
+    let mut properties = Document::new();
+    for (name, kind) in &layout.scope {
+        let bson = match kind {
+            ValueKind::I64 => "long",
+            ValueKind::Bytes => "binData",
+            _ => return Err(Error::Unsupported),
+        };
+        required.push(name.as_str());
+        properties.insert(name, doc! { "bsonType": bson });
+    }
+    required.push("revision");
+    properties.insert("revision", doc! {"bsonType":"long","minimum":1_i64});
     Ok(doc! {"$jsonSchema":{
         "bsonType":"object","additionalProperties":false,
         "required":["left","right"],
         "properties":{
             "_id":{"bsonType":"objectId"},
-            "left":{"bsonType":"object","required":["tenant","revision"],"additionalProperties":false,
-                "properties":{"tenant":{"bsonType":"long"},"revision":{"bsonType":"long","minimum":1_i64}}},
+            "left":{"bsonType":"object","required":required,"additionalProperties":false,
+                "properties":properties},
             "right":object(&layout.fields)?
         }
     }})

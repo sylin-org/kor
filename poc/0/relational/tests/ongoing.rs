@@ -15,7 +15,9 @@ type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(|| p1_relational::sqlite(dir.path())))?;
+    block_on(contract(|| {
+        p1_relational::sqlite(dir.path()).with_legacy_tenants()
+    }))?;
     dir.close()?;
     Ok(())
 }
@@ -23,7 +25,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres))
+    block_on(contract(|| p1_relational::postgres().with_legacy_tenants()))
 }
 
 fn reactions(db: &Database) -> Result<Table<Todo>, Error> {
@@ -236,8 +238,10 @@ async fn composite(db: &Database) -> Test {
 fn offline_move_preserves_current_work_and_historical_entries() -> Test {
     let dir = p1_relational::scratch()?;
     block_on(async {
-        let source = p1_relational::sqlite(dir.path());
-        let target = p1_relational::isolated_postgres("ongoing").await?;
+        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+        let target = p1_relational::isolated_postgres("ongoing")
+            .await?
+            .with_legacy_tenants();
         let table = tasks(&source)?;
         table.ensure().await?;
         let id = TodoId::fresh();

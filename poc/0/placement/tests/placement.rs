@@ -27,13 +27,13 @@ fn restart() -> Test {
         #[cfg(feature = "sqlite")]
         block_on(run(
             &phase,
-            p1_relational::sqlite(&root),
+            p1_relational::sqlite(&root).with_legacy_tenants(),
             &root.join("sqlite"),
         ))?;
         #[cfg(feature = "postgres")]
         block_on(run(
             &phase,
-            p1_relational::postgres(),
+            p1_relational::postgres().with_legacy_tenants(),
             &root.join("postgres"),
         ))?;
         fs::write(root.join(phase), [])?;

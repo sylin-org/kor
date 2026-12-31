@@ -221,7 +221,10 @@ pub(super) enum Sources<T: HasKey> {
 }
 
 impl<T: HasKey> Sources<T> {
-    pub(super) fn select(&self, partition: &Partition) -> Result<(Arc<Source<T>>, Route), Error> {
+    pub(super) fn select(
+        &self,
+        partition: &mut Partition,
+    ) -> Result<(Arc<Source<T>>, Route), Error> {
         let requested = Scope::get::<Store>().ok().map(|s| (*s).clone());
         let bindings = match self {
             Self::Configured(model) => return model.select(partition, requested),

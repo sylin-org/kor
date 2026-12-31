@@ -10,6 +10,7 @@ mod handoff;
 mod limit;
 mod mapping;
 mod outbox;
+mod ownership;
 mod reaction;
 mod read;
 #[cfg(feature = "watch")]
@@ -67,26 +68,37 @@ pub trait Session {
     fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, Error>;
 }
 
+type Open = dyn Fn(Option<&str>) -> Result<Box<dyn Session>, Error> + Send + Sync;
 #[derive(Clone)]
 pub struct Database {
     dialect: Dialect,
+    legacy_tenants: bool,
+    owner: Option<Arc<str>>,
     keys_per_query: NonZeroUsize,
     #[cfg(feature = "watch")]
     interval: std::time::Duration,
-    open: Arc<dyn Fn() -> Result<Box<dyn Session>, Error> + Send + Sync>,
+    open: Arc<Open>,
 }
 
 impl kor_data::provider::Database for Database {
     type Binding<T: kor_data::Entity> = Table<T>;
 
-    fn bind<T: kor_data::Entity>(&self) -> Result<Self::Binding<T>, kor_data::Error> {
-        Ok(self.table::<T>()?)
+    fn bind<T: kor_data::Entity>(
+        &self,
+        partition: &kor_data::provider::Partition,
+    ) -> Result<Self::Binding<T>, kor_data::Error> {
+        let mut db = self.clone();
+        db.owner = partition.owner().map(Arc::from);
+        let table = db.table::<T>()?;
+        table.partition_layout(partition, kor_data::retains::<T>()?)?;
+        Ok(table)
     }
 
     async fn provision<T: kor_data::Entity>(
         binding: &Self::Binding<T>,
+        partition: &kor_data::provider::Partition,
     ) -> Result<(), kor_data::Error> {
-        binding.ensure_managed().await?;
+        binding.ensure_partition(partition).await?;
         Ok(())
     }
 }
@@ -98,11 +110,24 @@ impl Database {
     ) -> Self {
         Self {
             dialect,
+            legacy_tenants: false,
+            owner: None,
             keys_per_query: NonZeroUsize::new(128).unwrap(),
             #[cfg(feature = "watch")]
             interval: std::time::Duration::from_secs(1),
-            open: Arc::new(move || Ok(Box::new(open()?))),
+            open: Arc::new(move |owner| {
+                let mut session = open()?;
+                ownership::verify(&mut session, owner, dialect)?;
+                Ok(Box::new(session))
+            }),
         }
+    }
+
+    /// Use the original integer tenant column and tenant-prefixed keys on
+    /// every table mapped by this handle. Existing tables are never rewritten.
+    pub fn with_legacy_tenants(mut self) -> Self {
+        self.legacy_tenants = true;
+        self
     }
 
     /// Limit the number of distinct identities in one data statement.
@@ -119,7 +144,7 @@ impl Database {
         wrap: impl Fn(Box<dyn Session>) -> S + Send + Sync + 'static,
     ) -> Self {
         let open = self.open;
-        self.open = Arc::new(move || Ok(Box::new(wrap(open()?))));
+        self.open = Arc::new(move |owner| Ok(Box::new(wrap(open(owner)?))));
         self
     }
 
@@ -133,7 +158,8 @@ impl Database {
         operation: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
     ) -> Result<R, Error> {
         let open = self.open.clone();
-        blocking::unblock(move || operation(open()?.as_mut())).await
+        let owner = self.owner.clone();
+        blocking::unblock(move || operation(open(owner.as_deref())?.as_mut())).await
     }
 }
 

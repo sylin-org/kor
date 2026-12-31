@@ -22,7 +22,7 @@ impl<T: HasKey> Read<T> for Table<T> {
 
     #[cfg(feature = "blob")]
     fn bind(&self, partition: &Partition, record: &T) -> Result<(), kor_data::Error> {
-        self.bind_content(partition.tenant, record)
+        self.bind_content(partition.tenant.unwrap_or_default(), record)
     }
 
     fn read(
@@ -36,13 +36,15 @@ impl<T: HasKey> Read<T> for Table<T> {
         let retained = scope.rows.is_some();
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0), retained) {
+        let layout = match self.partition_layout(partition, retained) {
             Ok(layout) => layout,
-            Err(error) => return Box::pin(async move { Err(error.into()) }),
+            Err(error) => return Box::pin(async move { Err(error) }),
         };
         let keys = partition.keys.clone();
         let lowered = read::lower(
-            partition.tenant.0,
+            layout
+                .has_tenant()
+                .then_some(partition.tenant.unwrap_or_default().0),
             scope.rows,
             scope.visible,
             question,
@@ -78,9 +80,9 @@ impl<T: HasKey> Read<T> for Table<T> {
         let retained = scope.rows.is_some();
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = match self.scoped_layout(partition.keys.iter().map(|k| k.0), retained) {
+        let layout = match self.partition_layout(partition, retained) {
             Ok(layout) => layout,
-            Err(error) => return Box::pin(async move { Err(error.into()) }),
+            Err(error) => return Box::pin(async move { Err(error) }),
         };
         let statements = keys
             .chunks(limit)
@@ -89,7 +91,9 @@ impl<T: HasKey> Read<T> for Table<T> {
                     .ok_or(Error::InvalidValue)?
                     .all();
                 let (plan, params) = read::lower(
-                    partition.tenant.0,
+                    layout
+                        .has_tenant()
+                        .then_some(partition.tenant.unwrap_or_default().0),
                     scope.rows,
                     scope.visible,
                     &question,
@@ -139,9 +143,6 @@ fn compile<T: HasKey>(
     tracked: bool,
     keys: &[(&'static str, String)],
 ) -> Result<Statement, Error> {
-    if plan.is_multi_relation() || plan.mandatory_scope.is_empty() {
-        return Err(Error::Unsupported);
-    }
     let compiled = compile_relational(plan, dialect, false).map_err(|_| Error::Unsupported)?;
     if compiled.outputs.iter().any(|ty| {
         !matches!(
@@ -182,7 +183,10 @@ fn compile<T: HasKey>(
     // The source relation is already partitioned when LinqR applies the
     // first user stage, even for a window, aggregate or narrow projection.
     let mut filter = String::new();
-    for (column, (_, value)) in layout.columns[T::LEAVES + 2..].iter().zip(keys) {
+    for (column, (_, value)) in layout.columns[T::LEAVES + layout.offset()..]
+        .iter()
+        .zip(keys)
+    {
         let slot = crate::mapping::slot(dialect, params.len());
         filter.push_str(if filter.is_empty() {
             " WHERE "
@@ -224,9 +228,14 @@ fn inputs<T: HasKey>(
         .iter()
         .map(|&i| column_name(&input.schema.columns[i]))
         .collect();
-    let (mut meta, model) = read::fields::<T>()?;
-    let membership = meta.pop().ok_or(Error::Schema)?;
-    let width = meta.len() + model.len();
+    let (meta, model) = read::fields::<T>()?;
+    let [tenant, revision, membership] = meta.as_slice() else {
+        return Err(Error::Schema);
+    };
+    if !layout.has_tenant() && needed.contains(tenant) {
+        return Err(Error::Schema);
+    }
+    let width = layout.offset() + model.len();
     if width + keys + usize::from(layout.retained()) != layout.columns.len() {
         return Err(Error::Schema);
     }
@@ -236,8 +245,17 @@ fn inputs<T: HasKey>(
         || !plan.groups.is_empty()
         || plan.nodes.iter().any(|node| node.can_error());
     let mut fields = Vec::new();
-    for (field, alias) in layout.columns.iter().zip(meta.into_iter().chain(model)) {
-        let source = if field.name == TENANT || needed.contains(&alias) {
+    if nested && !layout.has_tenant() {
+        fields.push(format!("NULL AS {}", quote(tenant)));
+    }
+    let aliases = layout
+        .has_tenant()
+        .then_some(tenant)
+        .into_iter()
+        .chain([revision])
+        .chain(&model);
+    for (field, alias) in layout.columns.iter().zip(aliases) {
+        let source = if field.name == TENANT || needed.contains(alias) {
             if !tracked && field.name == REVISION {
                 return Err(Error::Unsupported);
             }
@@ -247,19 +265,23 @@ fn inputs<T: HasKey>(
         } else {
             continue;
         };
-        fields.push(format!("{source} AS {}", quote(&alias)));
+        fields.push(format!("{source} AS {}", quote(alias)));
     }
-    if needed.contains(&membership) {
+    if needed.contains(membership) {
         if !layout.retained() {
             return Err(Error::Schema);
         }
         fields.push(format!(
             "{} AS {}",
             quote(crate::mapping::ARCHIVED),
-            quote(&membership)
+            quote(membership)
         ));
     } else if nested {
-        fields.push(format!("NULL AS {}", quote(&membership)));
+        fields.push(format!("NULL AS {}", quote(membership)));
+    }
+    // A count or a constant selection still needs one input row per match.
+    if fields.is_empty() {
+        fields.push("1".into());
     }
     Ok(fields.join(", "))
 }
@@ -341,6 +363,38 @@ pub(crate) fn scalar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_count_without_a_tenant_needs_no_stored_values() {
+        use linqr::Queryable;
+        #[derive(Queryable)]
+        struct Entry {
+            #[linqr(key)]
+            id: i64,
+        }
+        let (plan, params) =
+            read::lower(None, None, None, &Entry::plan().count(), Fetch::All, false).unwrap();
+        assert!(plan.mandatory_scope.is_empty());
+        let mut layout = Layout {
+            name: "entries".into(),
+            columns: vec![],
+            unique: vec![],
+        };
+        for (name, primary) in [(REVISION, 0), ("id", 1)] {
+            layout.columns.push(crate::Column {
+                name: name.into(),
+                declared: "INTEGER".into(),
+                nullable: false,
+                primary,
+            });
+        }
+        for dialect in [Dialect::Postgres, Dialect::SqliteHeadless] {
+            let statement = compile::<Entry>(&layout, &plan, &params, dialect, false, &[]).unwrap();
+            assert!(statement.sql.contains(r#"SELECT 1 FROM "entries""#));
+            assert!(!statement.sql.contains("tenant"));
+            assert!(statement.params.is_empty());
+        }
+    }
 
     #[test]
     fn unsigned_projection_text_is_specific_to_postgres() {

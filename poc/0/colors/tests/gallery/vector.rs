@@ -72,8 +72,17 @@ pub(super) async fn search(db: &Database) -> Test {
     let work = artwork(10, "Private", 16)?;
     let point = histogram(&picture("Example", 16)?.open().await?);
     assert_eq!(point.as_slice(), &[0., 0., 0., 0., 1., 0., 0., 0.]);
-    // A UUID allow-list cannot distinguish the same ID in two branches.
-    // A tenant-only index must refuse before returning a distance or replacing a point.
+    // A tenant and UUID alone cannot distinguish two copies in separate catalogs.
+    let unsupported = async || {
+        assert!(matches!(
+            colors.nearest(point, &[work.id], 1).await,
+            Err(kor_data_vector::Error::Unsupported)
+        ));
+        assert!(matches!(
+            colors.put(work.id, point).await,
+            Err(kor_data_vector::Error::Unsupported)
+        ));
+    };
     struct Branch;
     let scoped = App::builder()
         .use_scope_keys::<Artwork>()
@@ -81,20 +90,7 @@ pub(super) async fn search(db: &Database) -> Test {
             "East".into()
         }))
         .build()?;
-    scoped
-        .scope(async {
-            assert!(matches!(
-                colors.nearest(point, &[work.id], 1).await,
-                Err(kor_data_vector::Error::Unsupported)
-            ));
-            assert!(matches!(
-                colors.put(work.id, point).await,
-                Err(kor_data_vector::Error::Unsupported)
-            ));
-        })
-        .with(Branch)
-        .await?;
-    // Equal keys in two catalogs have no common distance.
+    scoped.scope(unsupported()).with(Branch).await?;
     let named = App::builder()
         .stores(
             kor_data::Stores::new()
@@ -109,18 +105,18 @@ pub(super) async fn search(db: &Database) -> Test {
                 .prefer(kor_data::Store::named("gallery")),
         )
         .build()?;
-    named
-        .scope(async {
-            assert!(matches!(
-                colors.nearest(point, &[work.id], 1).await,
-                Err(kor_data_vector::Error::Unsupported)
-            ));
-            assert!(matches!(
-                colors.put(work.id, point).await,
-                Err(kor_data_vector::Error::Unsupported)
-            ));
-        })
-        .await?;
+    named.scope(unsupported()).await?;
+    // A naming contribution can select another container on a later call,
+    // even when this request keeps the base name.
+    let dynamic = App::builder()
+        .store(db.named_table::<Artwork>(CATALOG)?)
+        .with(kor_data::Container::<Artwork>::suffix("market", |_| {
+            Ok(None)
+        }))
+        .build()?;
+    dynamic.scope(unsupported()).await?;
+    app.scope(kor_data::partition("archive").scope(unsupported()))
+        .await??;
     let refused = app.run(|publish: &PublishAndIndex| (publish.0)(&work, point));
     assert!(matches!(refused,
         Err(RunError::Composition(CompositionError::MissingDependency { path }))

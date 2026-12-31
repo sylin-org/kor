@@ -2,7 +2,7 @@
 
 [Law nine](../../VISION.md#open-decisions-in-practice) · [Capability graph](capability-graph.md#from-availability-to-an-operation) · [Evidence and work before M0.4](../plans/delivery.md#review-before-m04)
 
-These are design requirements. The [current Data guide](../../pillars/kor-data/README.md#choose-the-store-for-this-operation) describes the explicit bindings that work in Prelude.
+These requirements guide contributors. Prelude supports [configured databases](../../pillars/kor-data/README.md#use-the-database-i-added) and [partitioning](../../pillars/kor-data/README.md#choose-a-partition). The [placement evidence](../plans/delivery.md#container-and-placement-evidence) describes where providers refuse a request. The tenant registry and History examples describe future consumers.
 
 ## Start with a personal application
 
@@ -10,7 +10,7 @@ These are design requirements. The [current Data guide](../../pillars/kor-data/R
 todo.save().await?;
 ```
 
-With conventional startup, adding `kor-data-mongodb` to the application and supplying any required connection settings should be enough. Data selects the available database and uses the ordinary namespaced collection for `Todo`. No adapter registration in `main.rs`. No tenancy service, implicit tenant zero, membership lookup, tenant field, index component or filter. An ordinary application still gets identity, revisions and any checks it requested.
+For a managed entity, [conventional startup](../../poc/0/document/tests/discovery.rs) finds `kor-data-mongodb` in the application’s direct dependencies. The owner supplies connection settings. Data selects the available database and uses the ordinary namespaced collection for `Todo`. No adapter registration in `main.rs`. No tenancy service, implicit tenant zero, membership lookup, tenant field, index component or filter. An ordinary application still gets identity, revisions and any checks it requested.
 
 Now add a second database. The owner can set the default. Add Tenancy and a verified session can select a different resource. Add History and the previous version can go to an archive partition. The call above stays the same. Each change belongs to the author who made the decision.
 
@@ -25,7 +25,7 @@ Start with the simplest working convention. Open a decision when another author 
 | Who is working, and for whom? | The entry point establishes verified facts. Contributors declare what each subject requires. Core carries those facts for the lifetime of the work. Missing a required fact stops that use. |
 | Which resources could serve? | The capability owner considers installed providers, configured resources and the requested operation. Intersect hard requirements, including grants and existing ownership. An empty intersection is a refusal. |
 | Which eligible resource serves this call? | The owner honors a compatible explicit choice, then resolves preferences and defaults. Two incompatible requirements cannot be settled by registration order. |
-| Which repository and index names apply? | Data collects independent name components. The family orders and encodes them for the physical namespace. The adapter handles native limits. Reject collisions and incompatible fixed mappings. |
+| Which repository and index names apply? | Data orders and encodes independent name components. Each family applies the result and checks the provider’s limits. Reject collisions and incompatible fixed mappings. |
 | Which fields and records participate? | The family maps contributed fields and binds all applicable restrictions. Conjoin scope, membership and the caller's permitted query before user stages. A business invariant sees its full business scope, including relevant rows the caller cannot read. |
 | What else must commit? | Data combines required effects. The family verifies that one owner can commit them together. Durable work can be recorded there. Live notifications follow commit. |
 | What can the caller learn? | The entry point applies its audience and output choices. Diagnostics explain the owner, choice, conflict and remedy within that audience. Keep credentials, raw scope values and inaccessible records private. |
@@ -79,7 +79,7 @@ Preserve the scope of each guarantee. A [tenant-wide unique value](../../poc/0/p
 
 ### Partitioning belongs with Data
 
-Ship partitioning as a built-in contributor using the same naming inputs an outside crate can use. It needs no `.with(partitioning())`. With no active partition it adds nothing. Entering `archive` contributes a suffix to applicable table and collection names. Nesting `2026` can produce `archive.2026`. Replacing or clearing the partition affects only that choice. Leaving the scope restores the previous choice, even on cancellation. Tenant and branch obligations survive.
+Data provides `partition("archive").scope(work)` to applications and [outside contributors](../../poc/0/archive/src/lib.rs). It needs no `.with(partitioning())`. With no active partition it adds nothing. Entering `archive` contributes a suffix to applicable table and collection names. Nesting `2026` selects a child of `archive`. The encoded name distinguishes that path from one component called `archive.2026`. Replacing or clearing the partition affects only that choice. Leaving the scope restores the previous choice, even on cancellation. Tenant and branch obligations survive.
 
 The family derives the table or collection and dependent index names from the resolved components. Keep names stable and distinct under escaping, truncation and provider comparison rules. Provision, query, verify, audit, migrate and retire the same physical objects. An externally fixed name that cannot meet the request must produce a diagnostic before use.
 

@@ -5,10 +5,7 @@ mod catalog;
 mod codec;
 mod write;
 
-use kor_data::{
-    Tenant,
-    provider::{Adapter, Intent, Settings},
-};
+use kor_data::provider::{Adapter, Intent, Settings};
 use kor_data_document::{Database, Error};
 use kor_data_document::{Layout, Provider, Requirement, SchemaChange};
 use linqr::ir::Scalar;
@@ -126,10 +123,10 @@ impl Provider for Mongo {
         &self,
         layout: &Layout,
         required: &Requirement,
-        tenant: Tenant,
+        coordinates: &[Scalar],
         intent: Intent,
         values: &[Scalar],
     ) -> Result<i64, Error> {
-        write::submit(self, layout, required, tenant, intent, values)
+        write::submit(self, layout, required, coordinates, intent, values)
     }
 }

@@ -249,12 +249,11 @@ impl Before {
                 }
                 _ => continue,
             };
-            let mut args = vec![
-                identity[0].clone(),
-                Value::Text(name.clone()),
-                Value::I64(stamp),
-            ];
-            args.extend_from_slice(&identity[1..]);
+            let (prefix, key) = identity.split_at(usize::from(changes.work.has_tenant()));
+            let mut args = Vec::with_capacity(identity.len() + 2);
+            args.extend_from_slice(prefix);
+            args.extend([Value::Text(name.clone()), Value::I64(stamp)]);
+            args.extend_from_slice(key);
             if session.execute(sql, &args)? != 1 {
                 return Err(Error::Incompatible);
             }

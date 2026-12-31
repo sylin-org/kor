@@ -81,17 +81,17 @@ impl Placement {
         }
     }
 
-    fn key(&self, dialect: Dialect, tenant: Tenant, version: Uuid) -> Vec<Value> {
+    fn key(&self, dialect: Dialect, tenant: Option<Tenant>, version: Uuid) -> Vec<Value> {
         let id = version.as_u128();
         let version = match dialect {
             Dialect::Postgres => Value::Uuid(id),
             _ => Value::Bytes(id.to_be_bytes().to_vec()),
         };
-        vec![
-            Value::I64(tenant.0),
-            Value::Text(self.field.clone()),
-            version,
-        ]
+        tenant
+            .map(|id| Value::I64(id.0))
+            .into_iter()
+            .chain([Value::Text(self.field.clone()), version])
+            .collect()
     }
 
     async fn open(
@@ -103,7 +103,7 @@ impl Placement {
     ) -> Result<Arc<[u8]>, Refusal> {
         let table = content_name(&owner.name)?;
         let d = db.dialect();
-        let key = self.key(d, tenant, version);
+        let key = self.key(d, owner.has_tenant().then_some(tenant), version);
         #[cfg(feature = "storage")]
         let access = self.recorded(&db, &table, &key).await?;
         #[cfg(feature = "storage")]
@@ -112,9 +112,13 @@ impl Placement {
         let selected = self.library_id();
         #[cfg(feature = "storage")]
         let access = access.access(&db, &owner.name).await?;
-        let rows = db
-            .run(move |s| s.query(&lookup(&table, d, "library, size, checksum, payload"), &key))
-            .await?;
+        let sql = lookup(
+            &table,
+            d,
+            owner.has_tenant(),
+            "library, size, checksum, payload",
+        );
+        let rows = db.run(move |s| s.query(&sql, &key)).await?;
         let mut rows = rows.into_iter();
         let Some(row) = rows.next() else {
             return Err(Refusal::Unavailable);
@@ -170,14 +174,35 @@ fn content_name(model: &str) -> Result<String, Error> {
     Ok(name)
 }
 
-fn lookup(table: &str, dialect: Dialect, fields: &str) -> String {
+fn key_filter(dialect: Dialect, legacy: bool, start: usize) -> String {
+    legacy
+        .then_some("tenant")
+        .into_iter()
+        .chain(["field", "version"])
+        .enumerate()
+        .map(|(i, name)| format!("{name}={}", slot(dialect, start + i)))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+fn lookup(table: &str, dialect: Dialect, legacy: bool, fields: &str) -> String {
+    let key = key_filter(dialect, legacy, 0);
     format!(
-        "SELECT {fields} FROM {} WHERE tenant={} AND field={} AND version={} AND size >= 0",
-        quote(table),
-        slot(dialect, 0),
-        slot(dialect, 1),
-        slot(dialect, 2)
+        "SELECT {fields} FROM {} WHERE {key} AND size >= 0",
+        quote(table)
     )
+}
+
+#[cfg(feature = "storage")]
+fn owner_match(model: &Layout, field: &str) -> String {
+    let mut link = format!("m.{}=c.version", quote(field));
+    if model.has_tenant() {
+        link.push_str(&format!(
+            " AND m.{}=c.tenant",
+            quote(crate::mapping::TENANT)
+        ));
+    }
+    link
 }
 
 // A naked UUID from a different host or tenant must never resolve by accident.
@@ -206,20 +231,25 @@ impl<T: HasKey> Table<T> {
         }
         use ColType::*;
         let mut columns = Vec::new();
-        for (name, ty, primary) in [
-            ("tenant", I64, 1),
-            ("field", Text, 2),
-            ("version", Uuid, 3),
-            ("library", Bytes, 0),
-            ("size", I64, 0),
-            ("checksum", Bytes, 0),
-            ("payload", Bytes, 0),
-        ] {
+        for (name, ty, key) in self
+            .layout
+            .has_tenant()
+            .then_some(("tenant", I64, true))
+            .into_iter()
+            .chain([
+                ("field", Text, true),
+                ("version", Uuid, true),
+                ("library", Bytes, false),
+                ("size", I64, false),
+                ("checksum", Bytes, false),
+                ("payload", Bytes, false),
+            ])
+        {
             columns.push(Column {
                 name: name.into(),
                 declared: native(ty, self.db.dialect())?,
                 nullable: name == "payload",
-                primary,
+                primary: if key { columns.len() + 1 } else { 0 },
             });
         }
         Ok(Some(Layout {
@@ -380,17 +410,18 @@ impl Content {
     ) -> Result<(), Error> {
         self.layout.verify(session)?;
         let name = &self.layout.name;
+        let legacy = self.owner.has_tenant();
         for Field {
             place,
             value,
             checksum,
         } in &self.fields
         {
-            let mut params = place.key(dialect, tenant, value.version());
+            let mut params = place.key(dialect, legacy.then_some(tenant), value.version());
             let library = place.library_id();
             let Some(bytes) = value.pending() else {
                 // A title edit verifies the reference without reading the payload.
-                let rows = session.query(&lookup(name, dialect, "library"), &params)?;
+                let rows = session.query(&lookup(name, dialect, legacy, "library"), &params)?;
                 if rows != [vec![Value::Bytes(library)]] {
                     return Err(Error::Incompatible);
                 }
@@ -401,6 +432,7 @@ impl Content {
             } else {
                 Value::Null
             };
+            let key_len = params.len();
             params.extend([
                 Value::Bytes(library),
                 Value::I64(i64::try_from(bytes.len()).map_err(|_| Error::InvalidValue)?),
@@ -411,16 +443,23 @@ impl Content {
                 .map(|i| slot(dialect, i))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let columns = self
+                .layout
+                .columns
+                .iter()
+                .map(|c| quote(&c.name))
+                .collect::<Vec<_>>()
+                .join(", ");
             let sql = format!(
-                "INSERT INTO {} (tenant, field, version, library, size, checksum, payload) VALUES ({slots}) ON CONFLICT DO NOTHING",
+                "INSERT INTO {} ({columns}) VALUES ({slots}) ON CONFLICT DO NOTHING",
                 quote(name)
             );
             if session.execute(&sql, &params)? == 0 {
                 let rows = session.query(
-                    &lookup(name, dialect, "library, size, checksum, payload"),
-                    &params[..3],
+                    &lookup(name, dialect, legacy, "library, size, checksum, payload"),
+                    &params[..key_len],
                 )?;
-                if !matches!(rows.as_slice(), [row] if row == &params[3..]) {
+                if !matches!(rows.as_slice(), [row] if row == &params[key_len..]) {
                     return Err(Error::Conflict);
                 }
             }
