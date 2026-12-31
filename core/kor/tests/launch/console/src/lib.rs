@@ -17,14 +17,22 @@ fn render(report: &BootReport) -> String {
     output
 }
 
-pub fn module() -> Module {
-    Module::new().package(kor::package!()).with(Banner(render))
+pub struct Console;
+
+pub fn module() -> Console {
+    Console
+}
+
+impl From<Console> for Module {
+    fn from(_: Console) -> Self {
+        Module::new().package(kor::package!()).with(Banner(render))
+    }
 }
 
 #[test]
 fn an_embedder_can_render_without_starting_the_app() -> Result<(), kor::CompositionError> {
     let app = kor::App::builder()
-        .with(module())
+        .with(Module::from(module()))
         .with(Module::new().with(kor::report::BootSection {
             title: "Queue",
             text: "Ready to import".into(),

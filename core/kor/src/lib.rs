@@ -110,10 +110,18 @@ use watch::Listener;
 /// Direct keys are installed in sorted order. Returns a `Result<AppBuilder, CompositionError>` so the host can supply
 /// additional modules or selections before building. An exclusion such as
 /// `app!(without = ["vendor-kor-mail"])` applies only to this invocation.
+///
+/// `app!(using = [setup])` calls `setup.accept(&contributor)` for every
+/// participating factory result before conversion to [`Module`]. After
+/// discovery, each setup transforms the builder with `setup.install(app)`.
 #[cfg(feature = "discovery")]
 #[macro_export]
 macro_rules! app {
-    ($($args:tt)*) => { $crate::__app!($crate; $($args)*).map(|app| app.describe($crate::package!())) };
+    // Forward each expression as a single token tree, including commas in type arguments.
+    ($($name:ident = [$($value:expr),* $(,)?]),* $(,)?) => {
+        $crate::__app!($crate; $($name = [$($value),*]),*)
+            .map(|app| app.describe($crate::package!()))
+    };
 }
 /// F4 name for a validated application. Prefer [`App`].
 #[doc(hidden)]

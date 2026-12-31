@@ -80,6 +80,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 [M0.3d](../plans/delivery.md#m03d-evidence) removes two dependencies an author used to see. A model can express its rules with [KoR alone](../../poc/0/domain/Cargo.toml). An [outside contributor](../../poc/0/archive/src/lib.rs) supplies the recycle bin methods over Data’s public retention operations. A local edit is distinct from a stale observation. A grouped commit advances the record’s baseline only on success. The [administrative cases](../../poc/0/partitions/tests/archive_bindings.rs) expose the next gap. A writer and an auditor still disagree about which physical mapping to use.
 
+[M0.3e provider choice](../plans/delivery.md#provider-and-resource-evidence) connects direct dependency discovery to that route. A family binds each model to a configured resource. An owner can change available locations without rebuilding the host. The same [entity operations](../../poc/0/databases/README.md) work with either SQL engine and [MongoDB](../../poc/0/document/tests/discovery.rs). Choosing a binding supplies no evidence that its database belongs exclusively to a particular customer.
+
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows show optional contributions to routing and naming. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
 ```mermaid
@@ -88,7 +90,10 @@ flowchart TD
     Contributor["Outside contributor · declare keys for a subject"] --> Parts["F12 · combine declarations"]
     Parts --> Scope
     Scope -.-> Route["Data · bind the actual source"]
-    Stores["Host choices and adapter families"] --> Route
+    Direct["F7.1 · active direct adapters"] --> Inventory["Data · available database kinds and configured locations"]
+    Locations["Owner · add or retire locations"] --> Inventory
+    Inventory --> Route
+    Stores["Explicitly bound stores"] --> Route
     Scope --> Storage["Attachment consumer · select an immutable version"]
     Storage --> Library["Storage · read the bytes"]
     Scope --> Mapping["Family · container, indexes and remaining row constraints"]

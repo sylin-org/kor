@@ -1340,6 +1340,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "p1-databases"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-postgres",
+ "kor-data-sqlite",
+ "p1-relational",
+]
+
+[[package]]
 name = "p1-desk"
 version = "0.0.0"
 dependencies = [

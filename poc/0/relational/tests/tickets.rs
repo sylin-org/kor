@@ -66,7 +66,7 @@ async fn contract(db: Database) -> Test {
         assert_eq!(saved.id, id);
 
         let rows = Ticket::query(|t| t.needs_attention()).all().await?;
-        let [mut edit]: [Tracked<Ticket>; 1] = rows.try_into().ok().expect("one urgent ticket");
+        let [mut edit]: [Tracked<Ticket>; 1] = rows.try_into().expect("one urgent ticket");
         assert_eq!(edit.id, id);
         let urgent = || Ticket::query(|t| t.needs_attention()).select(AttentionItem::project);
         let cards: Vec<AttentionItem> = urgent().all().await?;

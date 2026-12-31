@@ -1,11 +1,28 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use kor_data_relational::{Column, Database, Dialect, Error, Session, Value};
+use kor_data_relational::{Adapter, Column, Database, Dialect, Error, Session, Settings, Value};
 use postgres::error::SqlState;
 use postgres::types::{FromSqlOwned, ToSql, Type};
 use postgres::{Client, NoTls, Row, Statement};
 use uuid::Uuid;
+
+/// Offer PostgreSQL connection strings to the host without opening a connection.
+pub fn module() -> Adapter<Database> {
+    Adapter::new("postgres", 20, |settings: &Settings| {
+        let address = settings.address();
+        let config = address
+            .parse::<postgres::Config>()
+            .map_err(|_| Error::InvalidValue)?;
+        if settings.database().is_some()
+            || address.contains('\0')
+            || (config.get_hosts().is_empty() && config.get_hostaddrs().is_empty())
+        {
+            return Err(Error::InvalidValue.into());
+        }
+        Ok(postgres(address))
+    })
+}
 
 /// Open a fresh, non-TLS connection on the family worker for each operation.
 pub fn postgres(config: impl Into<String>) -> Database {

@@ -11,11 +11,15 @@ const LAB: Archive = Archive::named("lab");
 const FIELD: Archive = Archive::named("field");
 
 impl Inspection {
-    async fn archive(self, preference: Option<Archive>) -> Result<Tracked<Self>, Refused<Self>> {
+    async fn archive(
+        self,
+        preference: Option<Archive>,
+    ) -> Result<Tracked<Self>, Box<Refused<Self>>> {
         copy_blob!(self, signal.bytes, preferring preference)
             .await?
             .save()
             .await
+            .map_err(Box::new)
     }
 }
 

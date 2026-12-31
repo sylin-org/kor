@@ -409,6 +409,16 @@ Prove each dependency separately. No dashboard, identity provider or cluster man
 
 Exercise the common document operations on real MongoDB. Where a family cannot meet a requested capability, verify the refusal and keep positive support open. Show the unscoped, shared and isolated query shapes. [Managed lowering](../../pillars/kor-data/src/provider/managed.rs#L121-L167) currently starts with a tenant predicate. [SQL execution](../../families/kor-data-relational/src/execute.rs#L140-L187) expects mandatory scope and renders a source alias. Bind the actual physical relation and allow a genuinely empty set of restrictions without losing even one required guard. A late-bound name alone cannot meet this test.
 
+###### Provider and resource evidence
+
+Order 1 connects [the direct dependency](../../poc/0/databases/Cargo.toml) to [a save](../../poc/0/databases/tests/choice.rs). Core offers each concrete module to a declaration before erasing its type. Data uses that moment to bind the model to a family. F12 assembles the available providers and owner configuration once. F7 carries a scoped choice. The existing Data pipeline still owns policies, validation and tracked edits. No entry point is published.
+
+[SQLite and PostgreSQL](../../poc/0/databases/tests/providers.rs) elect the same provider in reverse order. An owner, a model and a scope can each make a different choice. [MongoDB](../../poc/0/document/tests/discovery.rs) exercises the same API without SQL. A private helper can compile PostgreSQL without offering it to the application. Ambiguous same-kind locations require a choice. A retired name cannot be reused. A required allocation survives changes to the default.
+
+The [subtraction check](../../scripts/check_prototype.py) keeps the outside hosts and removes later applications. Dropping the successful first-use lease makes a lost table quietly reappear. The outside proof rejects that behavior. The framework that remains consists of typed discovery, family binding and a per-host inventory that feeds existing routing and shared acquisition.
+
+A typed declaration currently needs to accept every direct factory result. Ordinary modules work without special handling. Durable tenant assignment, verified physical isolation and administration across the effective mapping remain separate work. Next check absence, naming and scope before extending administration.
+
 ##### M0.3f · Use one effective mapping everywhere
 
 > Verify and change the rules on the very stores this application writes.

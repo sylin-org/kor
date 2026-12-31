@@ -224,6 +224,14 @@ jobs:
           args=(--manifest-path poc/0/Cargo.toml --locked -p p1-partitions --no-default-features --features postgres)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
+      - name: Discover direct database providers and change a running host's choices
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p1-databases)
+          cargo test "${args[@]}"
+          cargo test "${args[@]}" --features private-postgres
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}" --features postgres
+          python -B scripts/check_postgres.py cargo test "${args[@]}" --features postgres
+          cargo clippy "${args[@]}" --all-features --all-targets -- -D warnings
       - name: Change the selected store while the application is running
         run: python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --locked -p p1-partitions --all-features
       - name: Run both adapters in the same build

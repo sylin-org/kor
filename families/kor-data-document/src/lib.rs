@@ -105,6 +105,25 @@ pub trait Provider: Send + Sync + 'static {
 }
 
 pub struct Database<P>(Arc<P>);
+
+impl<P: Provider> kor_data::provider::Database for Database<P> {
+    type Binding<T: Entity> = Collection<T, P>;
+
+    fn bind<T: Entity>(&self) -> Result<Self::Binding<T>, kor_data::Error> {
+        Ok(self.collection::<T>()?)
+    }
+
+    async fn provision<T: Entity>(binding: &Self::Binding<T>) -> Result<(), kor_data::Error> {
+        let keys = kor_data::scope_keys::<T>().map_err(kor_data::Error::Scope)?;
+        if keys.names().len() != 0 || kor_data::retains::<T>()? {
+            return Err(kor_data::Error::Incompatible);
+        }
+        let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
+        binding.ensure_with(&policy).await?;
+        Ok(())
+    }
+}
+
 impl<P: Provider> Database<P> {
     pub fn new(provider: P) -> Self {
         Self(Arc::new(provider))

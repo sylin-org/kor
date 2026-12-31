@@ -10,6 +10,7 @@ use linqr::query::SelectShape;
 use linqr::{BoxFuture, Fetch, HasKey, LinqSource, Projected, Queryable, Question};
 use std::marker::PhantomData;
 
+pub use crate::databases::{Adapter, DatabaseProvider as Database, Offer, Settings};
 use crate::{Error, Tenant};
 
 #[cfg(feature = "blob")]

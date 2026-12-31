@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{Error, LitStr, Result, Token, bracketed};
 use toml_edit::{Document, Item, TableLike};
@@ -17,35 +17,44 @@ pub(super) fn app(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 struct Options {
     kor: Ident,
     without: BTreeSet<String>,
+    using: Vec<TokenTree>,
 }
 
 impl Parse for Options {
     fn parse(input: ParseStream) -> Result<Self> {
         let kor = input.parse()?;
         input.parse::<Token![;]>()?;
-        let mut options = Self {
-            kor,
-            without: BTreeSet::new(),
-        };
-        if !input.is_empty() {
+        let mut without = BTreeSet::new();
+        let mut using = Vec::new();
+        let mut seen = BTreeSet::new();
+        while !input.is_empty() {
             let key = input.parse::<Ident>()?;
-            if key != "without" {
-                return Err(Error::new(
-                    key.span(),
-                    "expected `without = [\"kor-name\"]`",
-                ));
+            if !seen.insert(key.to_string()) {
+                return Err(Error::new(key.span(), "duplicate discovery option"));
             }
             input.parse::<Token![=]>()?;
             let list;
             bracketed!(list in input);
-            for key in list.parse_terminated(<LitStr as Parse>::parse, Token![,])? {
-                if !options.without.insert(key.value()) {
-                    return Err(Error::new(key.span(), "duplicate contributor name"));
+            if key == "using" {
+                using.extend(list.parse_terminated(<TokenTree as Parse>::parse, Token![,])?);
+            } else if key == "without" {
+                for key in list.parse_terminated(<LitStr as Parse>::parse, Token![,])? {
+                    if !without.insert(key.value()) {
+                        return Err(Error::new(key.span(), "duplicate contributor name"));
+                    }
                 }
+            } else {
+                return Err(Error::new(key.span(), "expected `using` or `without`"));
             }
-            input.parse::<Option<Token![,]>>()?;
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
         }
-        Ok(options)
+        Ok(Self {
+            kor,
+            without,
+            using,
+        })
     }
 }
 
@@ -121,24 +130,35 @@ fn compose(source: &str, args: Options) -> Result<TokenStream> {
         }
     }
     let kor = args.kor;
+    let values = args.using;
+    let setups: Vec<_> = (0..values.len())
+        .map(|i| format_ident!("__kor_setup_{i}", span = Span::mixed_site()))
+        .collect();
     let mut calls = Vec::new();
     for (key, conditions) in entries {
         let path = syn::parse_str::<Ident>(&key.replace('-', "_"))
             .map_err(|_| unsupported(key, "invalid Rust crate name"))?;
         calls.push(quote! {
             #[cfg(any(#(#conditions),*))]
-            let app = app.with_named(#key, #kor::Module::from_dependency(#key, ::#path::module()))?;
+            let app = {
+                let contributor = ::#path::module();
+                #(#setups.accept(&contributor);)*
+                let module = ::core::convert::Into::<#kor::Module>::into(contributor);
+                app.with_named(#key, #kor::Module::from_dependency(#key, module))?
+            };
         });
     }
     Ok(quote!({
         // Make manifest-only edits visible to incremental compilation.
         const _: &[u8] = ::core::include_bytes!(::core::concat!(::core::env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
-        fn compose() -> ::core::result::Result<#kor::AppBuilder, #kor::CompositionError> {
+        // Evaluate outside the closure so `?` and `.await` belong to the caller.
+        let (#(mut #setups,)*) = (#(#values,)*);
+        (move || -> ::core::result::Result<#kor::AppBuilder, #kor::CompositionError> {
             let app = #kor::App::builder();
             #(#calls)*
+            #(let app = #setups.install(app);)*
             ::core::result::Result::Ok(app)
-        }
-        compose()
+        })()
     }))
 }
 
@@ -252,6 +272,13 @@ mod tests {
                 .to_string()
                 .contains("kor_reader")
         );
+    }
+
+    #[test]
+    fn setup_and_exclusions_each_have_one_list() {
+        for duplicates in ["using = [], using = [x]", "without = [], without = []"] {
+            assert!(syn::parse_str::<Options>(&format!("engine; {duplicates}")).is_err());
+        }
     }
 
     #[test]

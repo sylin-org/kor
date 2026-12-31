@@ -131,7 +131,7 @@ kor::main!();
 # fn main() {}
 ```
 
-Add a compatible contributor such as `kor-scan` or `acme-kor-counter` to the application's dependencies. Each exports `pub fn module() -> kor::Module`. KoR lists the modules that loaded on standard error, runs explicit startup work and awaits cleanup. An idle provider stays idle. A command that has finished its work exits.
+Add a compatible contributor such as `kor-scan` or `acme-kor-counter` to the application's dependencies. Each exports a public `module()` that returns a `kor::Module` or a value convertible into one. KoR lists the modules that loaded on standard error, runs explicit startup work and awaits cleanup. An idle provider stays idle. A command that has finished its work exits.
 
 Give your own application a module or a body when it has more to do. A service can await its stop signal inside the body.
 
@@ -190,6 +190,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 - A plain dependency alias opts out. Use `kor::app!(without = ["team-kor-queue"])?` to omit a key from just one host. For a custom Rust library name, supply a Cargo alias that resolves to the library. A matching crate without `module()` fails at compile time.
 - Direct keys are installed in sorted order. They retain their full names for `select::<T>("team-kor-queue")`. The usual ambiguity rules apply. A matching name never elects a provider or publishes an endpoint.
 - Optional features and target `cfg(...)` predicates gate the generated calls. Matching entries under exact target triples or crate-local predicates such as `cfg(test)` require a plain alias or exclusion and explicit composition.
+
+If a feature needs to work with the concrete types returned by `module()`, pass its setup to `kor::app!(using = [queue, dispatch])?`. You can combine `using` and `without`. Setup expressions run once in the caller's scope and can use local values, `?` and `.await`.
+
+For each participating key, KoR calls `module()` once. It passes the result by reference to each setup's `accept` method in list order, then converts the value into a `Module`. After discovery it calls `setup.install(app)` on each setup in the same order. Each call returns the next `AppBuilder`. Rust checks those methods against the active dependencies, including any plain `Module` results. The [console example](tests/launch/tests/discovery.rs) shows two sections sharing one optional contributor.
+
+For explicit composition of a typed contributor, use `app.with(kor::Module::from(vendor::module()))`. Passing the typed value straight to `with` would register the value itself.
 
 ## Run a Rust function
 

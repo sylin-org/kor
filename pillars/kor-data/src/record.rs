@@ -37,6 +37,7 @@ impl Tenant {
 }
 
 pub(crate) struct Source<T: HasKey> {
+    pub create: Option<crate::databases::Provision>,
     pub read: Arc<dyn Read<T>>,
     pub write: Option<Arc<dyn Write<T>>>,
 }
@@ -248,6 +249,9 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         source.read.read_many(&scope, &question, &request.keys)
     };
     Box::pin(async move {
+        if let Some(create) = &source.create {
+            create.ensure().await?;
+        }
         pending
             .await?
             .into_iter()
@@ -257,7 +261,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
                     retained: rows.is_some(),
                     partition: partition.clone(),
                     source: source.clone(),
-                    route,
+                    route: route.clone(),
                 })
             })
             .collect()
@@ -271,6 +275,7 @@ pub enum Error {
     Scope(kor::ScopeError),
     NoSource,
     UnknownStore(Store),
+    UnknownProvider(String),
     AmbiguousStore,
     StoreDenied,
     SplitTransaction,
@@ -299,6 +304,7 @@ impl fmt::Display for Error {
             Self::Access(e) => e.fmt(f),
             Self::Scope(e) => e.fmt(f),
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
+            Self::UnknownProvider(provider) => write!(f,"No direct database adapter supplies {provider:?}."),
             Self::UnknownStore(store) => write!(f, "Bind a store named {:?} for this model or choose a configured store.", store.name()),
             Self::AmbiguousStore => f.write_str("Use distinct nonempty store names and choose one default or placement for this model."),
             Self::StoreDenied => f.write_str("The application does not allow this store for the current scope."),
@@ -551,6 +557,9 @@ async fn commit<T: Record>(
     let (mut receipt, work) = prepare(value, observed, intent, |writer, proposal| {
         Ok(writer.write(proposal))
     })?;
+    if let Some(create) = &receipt.source.create {
+        create.ensure().await?;
+    }
     let revision = work.await?;
     if revision <= receipt.stamp.revision {
         return Err(Error::UnknownCommit);
@@ -603,7 +612,7 @@ impl<T: Record> Tracked<T> {
 
     /// The actual route of the last successful read or save.
     pub fn route(&self) -> Route {
-        self.receipt.stamp.route
+        self.receipt.stamp.route.clone()
     }
 
     #[cfg(feature = "watch")]

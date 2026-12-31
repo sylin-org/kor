@@ -227,7 +227,7 @@ async fn scoped_copy(db: &Database) -> Test {
     let archive = kor_data::Store::named("archive");
     let named = App::builder()
         .stores(kor_data::Stores::new().at(
-            archive,
+            archive.clone(),
             std::sync::Arc::new(db.named_table::<Document>("inline_docs")?),
         ))
         .build()?;

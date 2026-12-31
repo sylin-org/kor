@@ -93,7 +93,7 @@ async fn choices(one: Database, two: Database) -> Test {
     assert_eq!(fixed.run(Todo::route)??, Route::Fixed);
     assert!(matches!(
         fixed.scope(Todo::records().count()).with(MAIN).await?,
-        Err(Error::UnknownStore(MAIN))
+        Err(Error::UnknownStore(name)) if name == MAIN
     ));
     let single = App::builder()
         .stores(Stores::new().at(MAIN, a.clone()))
@@ -150,7 +150,7 @@ async fn choices(one: Database, two: Database) -> Test {
         assert_eq!(Todo::route()?, Route::Model(BACKUP));
         assert!(matches!(
             app.scope(Todo::find(task("none").id)).with(UNKNOWN).await?,
-            Err(Error::UnknownStore(UNKNOWN))
+            Err(Error::UnknownStore(name)) if name == UNKNOWN
         ));
         let Err(refusal) = app.scope(task("proposal").save()).with(VIEW).await? else {
             panic!("read-only store became a writer")

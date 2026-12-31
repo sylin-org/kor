@@ -137,14 +137,13 @@ async fn run(db: Database, directory: &Path, phase: &str) -> Test {
             let result = app
                 .scope(draft(3, "Unconfirmed", UNCONFIRMED).save())
                 .await?;
-            let refused = result.err().expect("commit reply was lost");
+            let refused = result.expect_err("commit reply was lost");
             assert!(matches!(refused.reason, SaveError::UnknownCommit));
             assert_eq!(&*refused.proposal.content.open().await?, UNCONFIRMED);
             let retry = app
                 .scope(refused.proposal.save())
                 .await?
-                .err()
-                .expect("duplicate key");
+                .expect_err("duplicate key");
             assert!(matches!(retry.reason, SaveError::Conflict));
         }
         "recover-inline" => {

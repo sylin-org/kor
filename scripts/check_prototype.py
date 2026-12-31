@@ -141,6 +141,9 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("pillars/kor-data/src/databases.rs", "let _ = self.ready.set(lease);",
+         "drop(lease);", "p1-databases", "choice", "concurrent_first_uses_provision_once_for_the_binding",
+         "recreated missing storage after first use"),
         ("pillars/kor-data/src/record.rs", "return Err(Error::UnsavedChanges);",
          "return Err(Error::Conflict);", "p1-partitions", "archive", "sqlite",
          "Error::UnsavedChanges"),
@@ -282,6 +285,8 @@ def check(work, args):
     pg_only = ("--no-default-features", "--features", "postgres")
     pg_storage = ("--no-default-features", "--features", "postgres,storage")
     check_tree(work, "kor-media", forbidden=("kor", "kor-data", "linqr", *sql, *mongo))
+    check_tree(work, "p1-databases", required=sqlite, forbidden=(*postgres, *mongo, *storage))
+    check_tree(work, "p1-databases", "--features", "private-postgres", required=(*sqlite, *postgres))
     check_tree(work, "p1-domain", required=("kor", "linqr"),
                forbidden=("kor-data", "linqr-stream", *sql, *mongo, *storage))
     check_tree(work, "p1-records", "--no-default-features", forbidden=("p1-completion", *sql, *mongo))
@@ -305,6 +310,8 @@ def check(work, args):
         test(work, package)
     # Separate invocations keep native-copy and file placement from leaking across proofs.
     test(work, "p1-records", "--no-default-features")
+    test(work, "p1-databases")
+    test(work, "p1-databases", "--features", "private-postgres")
     test(work, "p1-branches")
     test(work, "p1-archive")
     check_archive_absent(work)
@@ -314,6 +321,7 @@ def check(work, args):
     test(work, "p2-storage", "--no-default-features")
     test(work, "p2-placement", "--features", "storage")
     if args.postgres:
+        test(work, "p1-databases", "--features", "postgres", provider="postgres")
         test(work, "p1-relational", *pg_only, provider="postgres")
         test(work, "p1-partitions", *pg_only, provider="postgres")
         test(work, "p1-partitions", "--all-features", provider="postgres")

@@ -17,6 +17,7 @@ mod watch;
 mod write;
 
 pub use handoff::Handoff;
+pub use kor_data::provider::{Adapter, Settings};
 pub use limit::{Audit, Related};
 pub use mapping::{SchemaChange, Table};
 pub use outbox::Outbox;
@@ -73,6 +74,21 @@ pub struct Database {
     #[cfg(feature = "watch")]
     interval: std::time::Duration,
     open: Arc<dyn Fn() -> Result<Box<dyn Session>, Error> + Send + Sync>,
+}
+
+impl kor_data::provider::Database for Database {
+    type Binding<T: kor_data::Entity> = Table<T>;
+
+    fn bind<T: kor_data::Entity>(&self) -> Result<Self::Binding<T>, kor_data::Error> {
+        Ok(self.table::<T>()?)
+    }
+
+    async fn provision<T: kor_data::Entity>(
+        binding: &Self::Binding<T>,
+    ) -> Result<(), kor_data::Error> {
+        binding.ensure_managed().await?;
+        Ok(())
+    }
 }
 
 impl Database {

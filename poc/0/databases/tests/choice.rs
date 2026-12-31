@@ -1,0 +1,234 @@
+#![forbid(unsafe_code)]
+
+use futures_executor::block_on;
+use kor::prelude::*;
+use kor_data::{Database, Databases, Error, Manage, Placement, Record, Route, Store, manage};
+use std::path::Path;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+const HOME: Store = Store::named("home");
+const AWAY: Store = Store::named("away");
+
+#[entity]
+struct Todo {
+    title: String,
+}
+
+fn todo(title: &str) -> Todo {
+    new!(Todo {
+        title: title.into()
+    })
+}
+
+fn sqlite(path: &Path) -> Database {
+    Database::new("sqlite", path.to_string_lossy().into_owned()).create_if_missing()
+}
+
+#[test]
+fn one_configured_database_needs_no_registration_or_selection() -> Test {
+    let dir = p1_relational::scratch()?;
+    let path = dir.path().join("todos.sqlite");
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(sqlite(&path))
+        .build()?;
+
+    // With private-postgres the helper can use its own adapter. Our host
+    // still sees only the adapters declared by this application's manifest.
+    #[cfg(feature = "private-postgres")]
+    let _private_factory = p1_relational::postgres;
+    #[cfg(not(feature = "postgres"))]
+    {
+        assert_eq!(app.run(Databases::providers)?, ["sqlite"]);
+        assert!(matches!(
+            app.run(|db: &Databases| db.add(Database::new("postgres", "host=localhost")))?,
+            Err(Error::UnknownProvider(name)) if name == "postgres"
+        ));
+    }
+    let only = Store::named("sqlite");
+    assert_eq!(app.run(Databases::stores)?, std::slice::from_ref(&only));
+    block_on(async {
+        let route = app.scope(async { Todo::route() }).await??;
+        assert_eq!(route, Route::Only(only));
+        let refused = app
+            .scope(todo("Wrong place").save())
+            .with(AWAY)
+            .await?
+            .err()
+            .unwrap();
+        assert!(matches!(refused.reason, Error::UnknownStore(name) if name == AWAY));
+        assert!(!path.exists());
+
+        let saved = app.scope(todo("Ship it").save()).await??;
+        assert!(path.is_file());
+        let reopened = kor::app!(using = [manage::<Todo>()])?
+            .with(Database::new("sqlite", path.to_string_lossy().into_owned()))
+            .build()?;
+        assert_eq!(
+            reopened.scope(Todo::require(saved.id)).await??.title,
+            "Ship it"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn two_files_need_a_choice_before_the_first_write() -> Test {
+    let dir = p1_relational::scratch()?;
+    let home = dir.path().join("home.sqlite");
+    let away = dir.path().join("away.sqlite");
+    for (first, second) in [
+        (sqlite(&home).named(HOME), sqlite(&away).named(AWAY)),
+        (sqlite(&away).named(AWAY), sqlite(&home).named(HOME)),
+    ] {
+        let app = kor::app!(using = [manage::<Todo>()])?
+            .with(first)
+            .with(second)
+            .build()?;
+        assert!(matches!(
+            block_on(app.scope(async { Todo::route() }))?,
+            Err(Error::AmbiguousStore)
+        ));
+        let rejected = block_on(app.scope(todo("Keep me").save()))?.err().unwrap();
+        assert!(matches!(rejected.reason, Error::AmbiguousStore));
+        assert_eq!(rejected.proposal.title, "Keep me");
+        assert!(!home.exists() && !away.exists());
+    }
+    Ok(())
+}
+
+#[entity]
+struct Allocation {
+    owner: String,
+}
+
+#[test]
+fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
+    let dir = p1_relational::scratch()?;
+    let home = dir.path().join("home.sqlite");
+    let preview = dir.path().join("preview.sqlite");
+    let app = kor::app!(
+        using = [
+            manage::<Todo>(),
+            manage::<Allocation>().place(|_| Placement::Require(HOME)),
+        ]
+    )?
+    .with(sqlite(&home).named(HOME))
+    .default_store(HOME)
+    .build()?;
+    block_on(async {
+        let mut original = app.scope(todo("Original").save()).await??;
+        let allocation = new!(Allocation {
+            owner: "Sam".into()
+        });
+        let key = allocation.id;
+        app.scope(allocation.save()).await??;
+        let id = original.id;
+        let name = Store::new(preview.file_stem().unwrap().to_string_lossy());
+        app.run(|db: &Databases| db.add(sqlite(&preview).named(name.clone())))??;
+        assert_eq!(app.run(Databases::stores)?.len(), 2);
+        assert!(!preview.exists());
+
+        // Both files now hold the same key at the same revision.
+        let other = Todo {
+            id,
+            title: "Preview".into(),
+        };
+        app.scope(other.save()).with(name.clone()).await??;
+        app.run(|db: &Databases| db.set_default(name.clone()))??;
+        assert_eq!(app.scope(Todo::require(id)).await??.title, "Preview");
+        assert_eq!(app.scope(Allocation::require(key)).await??.owner, "Sam");
+        assert!(matches!(
+            app.scope(Allocation::find(key)).with(name.clone()).await?,
+            Err(Error::StoreDenied)
+        ));
+        original.title = "Revised".into();
+        assert!(matches!(
+            app.scope(original.save()).await?,
+            Err(Error::RouteChanged)
+        ));
+        assert_eq!(app.scope(Todo::require(id)).await??.title, "Preview");
+        assert_eq!(
+            app.scope(Todo::require(id)).with(HOME).await??.title,
+            "Original"
+        );
+        app.scope(original.save()).with(HOME).await??;
+        // Retirement of the default must not silently move the next operation.
+        app.run(|db: &Databases| db.retire(name.clone()))??;
+        assert_eq!(app.run(Databases::stores)?, [HOME]);
+        assert!(matches!(
+            app.scope(Todo::find(id)).await?,
+            Err(Error::UnknownStore(retired)) if retired == name
+        ));
+        assert!(matches!(
+            app.run(|db: &Databases| db.add(sqlite(&home).named(name.clone())))?,
+            Err(Error::AmbiguousStore)
+        ));
+        app.run(|db: &Databases| db.set_default(HOME))??;
+        assert_eq!(app.scope(Todo::require(id)).await??.title, "Revised");
+        Ok(())
+    })
+}
+
+#[test]
+fn a_bad_change_leaves_the_working_choice_intact() -> Test {
+    let dir = p1_relational::scratch()?;
+    let path = dir.path().join("first.sqlite");
+    assert!(
+        kor::app!(using = [manage::<Todo>().prefer(AWAY)])?
+            .with(sqlite(&path).named(HOME))
+            .build()
+            .is_err()
+    );
+    assert!(
+        kor::app!(using = [manage::<Todo>()])?
+            .with(sqlite(&path).named(HOME))
+            .default_store(AWAY)
+            .build()
+            .is_err()
+    );
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(sqlite(&path).named(HOME))
+        .build()?;
+    app.run(|db: &Databases| {
+        assert!(
+            db.add(Database::new("sqlite", ":memory:").named(AWAY))
+                .is_err()
+        );
+        assert!(db.add(sqlite(&path).named(HOME)).is_err());
+        assert!(db.set_default(AWAY).is_err());
+        assert_eq!(db.stores(), [HOME]);
+    })?;
+    assert!(!path.exists());
+    block_on(app.scope(todo("Intact").save()))??;
+    Ok(())
+}
+
+#[test]
+fn concurrent_first_uses_provision_once_for_the_binding() -> Test {
+    let dir = p1_relational::scratch()?;
+    let path = dir.path().join("original.sqlite");
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(sqlite(&path))
+        .build()?;
+    let start = std::sync::Barrier::new(2);
+    let save = |label| {
+        start.wait();
+        block_on(app.scope(todo(label).save())).unwrap().unwrap().id
+    };
+    let (first, second) = std::thread::scope(|threads| {
+        let first = threads.spawn(|| save("first"));
+        let second = save("second");
+        (first.join().unwrap(), second)
+    });
+    assert_eq!(block_on(app.scope(Todo::require(first)))??.title, "first");
+    assert_eq!(block_on(app.scope(Todo::require(second)))??.title, "second");
+
+    // Losing the table later is a schema error. Do not keep provisioning.
+    std::fs::rename(&path, dir.path().join("backup.sqlite"))?;
+    assert!(
+        block_on(app.scope(Todo::find(first)))?.is_err(),
+        "recreated missing storage after first use"
+    );
+    Ok(())
+}

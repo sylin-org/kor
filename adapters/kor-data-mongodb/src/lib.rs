@@ -5,7 +5,10 @@ mod catalog;
 mod codec;
 mod write;
 
-use kor_data::{Tenant, provider::Intent};
+use kor_data::{
+    Tenant,
+    provider::{Adapter, Intent, Settings},
+};
 use kor_data_document::{Database, Error};
 use kor_data_document::{Layout, Provider, Requirement, SchemaChange};
 use linqr::ir::Scalar;
@@ -15,6 +18,22 @@ use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::sync::Client;
 
 use std::sync::LazyLock;
+
+/// Offer MongoDB to the host. The target database is independent of the URI's auth database.
+pub fn module() -> Adapter<Database<Mongo>> {
+    Adapter::new("mongodb", 10, |settings: &Settings| {
+        let name = settings.database().ok_or(Error::InvalidValue)?;
+        if name.is_empty()
+            || name.len() > 63
+            || name.contains(['\0', '/', '\\', '.', ' ', '"', '$'])
+        {
+            return Err(Error::InvalidValue.into());
+        }
+        mongodb::options::ConnectionString::parse(settings.address())
+            .map_err(|_| Error::InvalidValue)?;
+        Ok(mongodb(settings.address(), name))
+    })
+}
 
 /// Select a database without opening a connection.
 pub fn mongodb(uri: impl Into<String>, name: impl Into<String>) -> Database<Mongo> {

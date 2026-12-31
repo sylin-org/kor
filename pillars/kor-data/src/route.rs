@@ -6,19 +6,23 @@ use crate::{
 };
 use kor::{AppBuilder, Contribution, Entity, Scope, assemble};
 use linqr::HasKey;
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 /// A name for a record store. Supply one on a request with
 /// `app.scope(work).with(store)` to choose explicitly for that work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Store(&'static str);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Store(Cow<'static, str>);
 
 impl Store {
     pub const fn named(name: &'static str) -> Self {
-        Self(name)
+        Self(Cow::Borrowed(name))
     }
-    pub const fn name(self) -> &'static str {
-        self.0
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(Cow::Owned(name.into()))
+    }
+    pub fn name(&self) -> &str {
+        &self.0
     }
 
     /// Choose this store for nested work in the current host. The outer
@@ -29,7 +33,7 @@ impl Store {
 }
 
 /// Application placement for the current partition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {
     Default,
     Prefer(Store),
@@ -38,10 +42,12 @@ pub enum Placement {
 }
 
 /// The winning choice, without membership or connection data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Fixed,
     Only(Store),
+    /// The provider won the conventional election.
+    Elected(Store),
     Host(Store),
     Model(Store),
     Preferred(Store),
@@ -50,20 +56,21 @@ pub enum Route {
 }
 
 impl Route {
-    pub fn store(self) -> Option<Store> {
+    pub fn store(&self) -> Option<Store> {
         match self {
             Self::Fixed => None,
             Self::Only(s)
+            | Self::Elected(s)
             | Self::Host(s)
             | Self::Model(s)
             | Self::Preferred(s)
             | Self::Required(s)
-            | Self::Explicit(s) => Some(s),
+            | Self::Explicit(s) => Some(s.clone()),
         }
     }
 }
 
-type Choose = dyn Fn(&Partition) -> Placement + Send + Sync;
+pub(crate) type Choose = dyn Fn(&Partition) -> Placement + Send + Sync;
 
 /// Approved bindings for a model. Each entry represents one stable source.
 /// Keep shared handles if the host needs to provision them after assembly.
@@ -95,6 +102,7 @@ impl<T: HasKey> Stores<T> {
         self.entries.push((
             name,
             Arc::new(Source {
+                create: None,
                 read: store.clone(),
                 write: Some(store),
             }),
@@ -107,6 +115,7 @@ impl<T: HasKey> Stores<T> {
         self.entries.push((
             name,
             Arc::new(Source {
+                create: None,
                 read: source,
                 write: None,
             }),
@@ -129,16 +138,20 @@ impl<T: HasKey> Stores<T> {
         self
     }
 
-    fn source(&self, name: Store) -> Result<Arc<Source<T>>, Error> {
+    fn source(&self, name: &Store) -> Result<Arc<Source<T>>, Error> {
         self.entries
             .iter()
-            .find(|(key, _)| *key == name)
+            .find(|(key, _)| key == name)
             .map(|(_, source)| source.clone())
-            .ok_or(Error::UnknownStore(name))
+            .ok_or_else(|| Error::UnknownStore(name.clone()))
     }
 
-    fn check(&self, defaults: &[Contribution<'_, HostDefault>]) -> Result<Option<Route>, Error> {
-        if self.repeated || defaults.len() > 1 {
+    fn check(
+        &self,
+        defaults: &[Contribution<'_, crate::Database>],
+    ) -> Result<Option<Route>, Error> {
+        let default = crate::databases::host_default(defaults)?;
+        if self.repeated {
             return Err(Error::AmbiguousStore);
         }
         for (index, (name, _)) in self.entries.iter().enumerate() {
@@ -147,15 +160,14 @@ impl<T: HasKey> Stores<T> {
             }
         }
         let first = self.entries.first().ok_or(Error::NoSource)?;
-        if let Some(name) = self.model {
-            self.source(name)?;
+        if let Some(name) = self.model.clone() {
+            self.source(&name)?;
             Ok(Some(Route::Model(name)))
-        } else if let Some(choice) = defaults.first() {
-            let name = choice.value.0;
-            self.source(name)?;
+        } else if let Some(name) = default {
+            self.source(&name)?;
             Ok(Some(Route::Host(name)))
         } else if self.entries.len() == 1 {
-            Ok(Some(Route::Only(first.0)))
+            Ok(Some(Route::Only(first.0.clone())))
         } else if self.place.is_some() {
             Ok(None)
         } else {
@@ -182,7 +194,7 @@ impl<T: HasKey> Stores<T> {
         builder
             .context(Sources::<T>::Named(slot.clone()))
             .with(assemble(
-                move |defaults: &[Contribution<'_, HostDefault>]| {
+                move |defaults: &[Contribution<'_, crate::Database>]| {
                     let bindings = Arc::new(Bindings {
                         fallback: stores.check(defaults)?,
                         stores: stores.clone(),
@@ -197,8 +209,6 @@ impl<T: HasKey> Stores<T> {
     }
 }
 
-pub(super) struct HostDefault(pub Store);
-
 pub(super) struct Bindings<T: HasKey> {
     stores: Arc<Stores<T>>,
     fallback: Option<Route>,
@@ -206,13 +216,15 @@ pub(super) struct Bindings<T: HasKey> {
 
 pub(super) enum Sources<T: HasKey> {
     Fixed(Arc<Source<T>>),
+    Configured(crate::databases::Model<T>),
     Named(Arc<OnceLock<Arc<Bindings<T>>>>),
 }
 
 impl<T: HasKey> Sources<T> {
     pub(super) fn select(&self, partition: &Partition) -> Result<(Arc<Source<T>>, Route), Error> {
-        let requested = Scope::get::<Store>().ok().map(|s| *s);
+        let requested = Scope::get::<Store>().ok().map(|s| (*s).clone());
         let bindings = match self {
+            Self::Configured(model) => return model.select(partition, requested),
             Self::Named(slot) => slot.get().ok_or(Error::NoSource)?,
             Self::Fixed(source) => {
                 if let Some(name) = requested {
@@ -222,27 +234,34 @@ impl<T: HasKey> Sources<T> {
             }
         };
         let stores = &bindings.stores;
-        let placement = stores
-            .place
-            .as_ref()
-            .map_or(Placement::Default, |choose| choose(partition));
-        let route = match (placement, requested) {
-            (Placement::Deny, _) => return Err(Error::StoreDenied),
-            (Placement::Require(store), Some(other)) if store != other => {
-                return Err(Error::StoreDenied);
-            }
-            (Placement::Require(store), _) => Route::Required(store),
-            (_, Some(store)) => Route::Explicit(store),
-            (Placement::Prefer(store), None) => Route::Preferred(store),
-            (Placement::Default, None) => bindings.fallback.ok_or(Error::AmbiguousStore)?,
-        };
+        let route = decide(stores.place.as_deref(), partition, requested)?
+            .or_else(|| bindings.fallback.clone())
+            .ok_or(Error::AmbiguousStore)?;
         let name = route.store().ok_or(Error::NoSource)?;
-        Ok((stores.source(name)?, route))
+        Ok((stores.source(&name)?, route))
     }
+}
+
+pub(crate) fn decide(
+    choose: Option<&Choose>,
+    partition: &Partition,
+    requested: Option<Store>,
+) -> Result<Option<Route>, Error> {
+    let placement = choose.map_or(Placement::Default, |choose| choose(partition));
+    Ok(Some(match (placement, requested) {
+        (Placement::Deny, _) => return Err(Error::StoreDenied),
+        (Placement::Require(store), Some(other)) if store != other => {
+            return Err(Error::StoreDenied);
+        }
+        (Placement::Require(store), _) => Route::Required(store),
+        (_, Some(store)) => Route::Explicit(store),
+        (Placement::Prefer(store), None) => Route::Preferred(store),
+        (Placement::Default, None) => return Ok(None),
+    }))
 }
 
 /// Can operations on this model choose a named binding? An independent
 /// index that cannot distinguish stores must refuse those subjects.
 pub fn uses_named_stores<T: HasKey>() -> bool {
-    Scope::get::<Sources<T>>().is_ok_and(|sources| matches!(&*sources, Sources::Named(_)))
+    Scope::get::<Sources<T>>().is_ok_and(|sources| !matches!(&*sources, Sources::Fixed(_)))
 }

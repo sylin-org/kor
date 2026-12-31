@@ -1,5 +1,32 @@
 # KoR Data in Prelude
 
+## Use the database I added
+
+Put `kor-data` and the adapter in the application's direct dependencies. Enable `entity` and `discovery` on `kor`. The [outside application](../../poc/0/databases/README.md) supplies a location and gives the host permission to create missing tables.
+
+```rust,ignore
+use kor::prelude::*;
+use kor_data::{Database, Record, manage};
+
+#[entity]
+struct Todo { title: String }
+
+let app = kor::app!(using = [manage::<Todo>()])?
+    .with(Database::new("sqlite", "todos.sqlite").create_if_missing())
+    .build()?;
+
+let todo = new!(Todo { title: "Ship it".into() });
+let saved = app.scope(todo.save()).await??;
+```
+
+A provider describes how to use a location. Adding it alone opens no connection. A PostgreSQL location takes a connection string. [MongoDB](../../poc/0/document/tests/discovery.rs) takes a URI and `.database("owner")`. Use `.named(Store::named("home"))` to identify a location. Otherwise the name is the provider ID. Omit `.create_if_missing()` to require an existing managed schema. Concurrent first uses share provisioning. Subsequent writes still check the installed contract.
+
+[Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. Required placement takes precedence. A conflicting scope fails. Otherwise an explicit scope wins over a contextual preference, `manage::<Todo>().prefer(home)`, then `.default_store(home)` on the host. For an open choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Only configured locations participate.
+
+An owner can inspect `app.run(Databases::providers)?` and `app.run(Databases::stores)?`, then [add a location, set a default or retire a name](../../poc/0/databases/tests/choice.rs). Use `Store::new(name)` for names read at runtime. An operation holds its selected binding through completion. A retired name stays unavailable in that host, even if it was the default. A change of destination refuses a tracked edit. Durable assignments still need their owner's placement contribution.
+
+## Combine rules
+
 An application can collect checks from several authors without asking them to edit the model. A supplier returns an ordinary LinqR `Policy<T>`. The application chooses the models it manages and which declarations to install.
 
 ```rust

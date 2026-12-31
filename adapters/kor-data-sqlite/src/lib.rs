@@ -5,9 +5,24 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kor_data_relational::{Column, Database, Dialect, Error, Session, Value};
+use kor_data_relational::{Adapter, Column, Database, Dialect, Error, Session, Settings, Value};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, ffi, params_from_iter};
+
+/// Offer SQLite files to the host without opening a connection.
+pub fn module() -> Adapter<Database> {
+    Adapter::new("sqlite", 10, |settings: &Settings| {
+        let path = settings.address();
+        if settings.database().is_some()
+            || path.trim().is_empty()
+            || path == ":memory:"
+            || path.contains('\0')
+        {
+            return Err(Error::InvalidValue.into());
+        }
+        Ok(sqlite(path))
+    })
+}
 
 /// Select a file. Each family operation owns one connection until it finishes.
 /// A temporary in-memory database would disappear between operations.

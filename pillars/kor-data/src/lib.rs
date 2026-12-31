@@ -3,6 +3,7 @@
 
 #[cfg(feature = "blob")]
 pub mod blob;
+mod databases;
 mod limit;
 pub mod provider;
 mod query;
@@ -15,6 +16,7 @@ mod watch;
 
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
+pub use databases::{Database, Databases, Model, manage, module};
 pub use kor::{Entity, scope_keys};
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;
@@ -111,7 +113,7 @@ impl<T: HasKey> std::ops::Deref for Rules<T> {
 impl Manage for AppBuilder {
     #[track_caller]
     fn default_store(self, name: Store) -> Self {
-        self.with(route::HostDefault(name))
+        self.with(Database::host(name))
     }
 
     #[track_caller]
@@ -123,6 +125,7 @@ impl Manage for AppBuilder {
     fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self {
         self.manage::<T>()
             .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
+                create: None,
                 read: Arc::new(source),
                 write: None,
             })))
@@ -140,6 +143,7 @@ impl Manage for AppBuilder {
     ) -> Self {
         self.manage::<T>()
             .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
+                create: None,
                 read: store.clone(),
                 write: Some(store),
             })))
