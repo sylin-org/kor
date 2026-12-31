@@ -155,7 +155,7 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 
 | Sub-stage | Scope & exit proof |
 |---|---|
-| **M0.1 · Domain** | Generate the conventional identity before persistence. Exercise explicit business keys, `#[protected]` hints, ordinary business methods and per-instance `Tracked<T>` provenance. Keep the pure build independent of storage. |
+| **[M0.1 · Domain](#m01-domain-evidence)** | Generate the conventional identity before persistence. Exercise explicit business keys, `#[protected]` hints, ordinary business methods and per-instance `Tracked<T>` provenance. Keep the pure build independent of storage. |
 | **M0.2 · Expression** | Keep inherent LinqR rules on values and proxies. Use `ticket.needs_attention()` and `Ticket::query(\|t\| t.needs_attention()).all().await?` across crates. Bind the concrete single-row policy. Compile a `#[view(Ticket)]` with an optional nested path and refuse unapproved disclosure. |
 | **[M0.3a · Scope contributor](#composition-in-m03)** | An outside crate can require a branch. Data and a storage consumer honor it independently. |
 | **M0.3b · Entity routing** | Given those requirements and the chosen stores, bind the right adapter for each concurrent operation in one host. Preserve the identity of the actual source on a tracked edit. |
@@ -164,6 +164,35 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 | **M0.5 · Guarantees** | Execute each attempt in one transaction on the selected adapter. Protect affected parents and decision reads. Check final state in business scope, read stability and active-owner entry. Pin time and IDs for replay. |
 | **M0.6 · Consequences** | Commit required outbox rows with the write, even without listeners. After commit use the foundation's watches to route relevant changes, reauthorize and apply `selection.change`. Run reaction work outside the lock and recheck eligibility and revision before saving the result. |
 | **M0.7 · Explanation** | `kor explain` reads actual bindings and refusals. `kor verify` reports undecidable single-row cases as unknown. `kor diff` distinguishes possible changes from observed changes. Removing the CLI leaves enforcement intact. |
+
+#### M0.1 domain evidence
+
+**What can another author express?** The [support model](../../poc/0/domain/src/support.rs) needs one import, `use kor::prelude::*;`. An [outside caller](../../poc/0/domain/tests/support.rs) can write `ticket.assign(&sam)` before either record is saved. The ordinary method sets the owner and stage. A LinqR collection can filter on that stage. The domain has two [direct dependencies](../../poc/0/domain/Cargo.toml) and needs no application startup.
+
+A second author can ask `Ticket::is_protected(&["description"])` without constructing a ticket. [Nested tests](../../poc/0/domain/tests/embedded.rs) cover an absent parent, a type alias, a renamed column and a field outside the query. [Document tests](../../poc/0/document/tests/embedded.rs) check the parent hint against its declared children and retain the refusal for an incomplete mapping. The marker supplies no authorization.
+
+**What could we remove?** The [Todo](../../poc/0/relational/tests/process.rs) and [capacity](../../poc/0/relational/tests/capacity_process.rs) process tests used to unpack a generated identity and construct its wrapper again. Now `let id: Id<Todo> = text.parse()?;` recovers it. A creator, two competing editors and a final reader each start a separate host against one database. The losing editor retains its proposal. A [composite key](../../poc/0/relational/tests/batch.rs) can be corrected after refusal on the same observation. An independent copy still sees its old revision.
+
+[An application with a supplied string key](../../poc/0/relational/tests/protected.rs) opens the same table with and without the hint on SQLite and PostgreSQL. There is no migration. The app filters on the original address, saves its own mask and restores the original verbatim. No wrapper, extra policy or adapter hook participates. The [subtraction run](../../scripts/check_prototype.py) checks the pure domain dependency tree and deliberately drops a nested hint and the second key comparison.
+
+**What still reaches the author?** LinqR 0.4.1 emits `::linqr` paths, so a re-export alone cannot remove the second dependency. Keep any configurable derive path upstream. A managed application still imports `Record`, binds a table and opens a scope. The relational family needs a representation for enum symbols before the guide's full Ticket can be saved. M0.2 must reuse the predicate on a query proxy, bind the concrete policy and project only approved fields. Assigning in memory makes no claim about live references or capacity at commit.
+
+The domain and the four SQL cases below passed on Rust 1.89.0 and 1.100.1. The MongoDB embedded cases passed on 1.100.1. The reduced build checked ten dependency trees, passed 18 test commands and caught all 14 deliberate faults. We reran the affected suites after improving diagnostics and enum derive handling.
+
+Reproduce the checks from the repository root. The [domain checks](../../poc/0/domain/README.md#run-the-checks) also run with Rust 1.89 and compile for WebAssembly.
+
+```sh
+cargo test --manifest-path poc/0/Cargo.toml --frozen -p p1-domain
+python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --frozen -p p1-relational --all-features --test process --test capacity_process --test batch --test protected
+python -B scripts/check_mongodb.py cargo test --manifest-path poc/0/Cargo.toml --frozen -p p1-document --test embedded
+python -B scripts/check_prototype.py --mutate --postgres --mongodb
+```
+
+#### M0.2 expression handoff
+
+A disposable build of the [support model](../../poc/0/domain/src/support.rs) enabled LinqR 0.4.1’s `policy` feature. We put the two read-only predicates under `#[linqr::rules]` and kept `assign` in a plain implementation. From another crate, `ticket.needs_attention()` and `tickets.query(|t| t.needs_attention())` agreed. Setting its stage to `Assigned` took the high-priority ticket out of the answer. This is the same mechanism KoR already uses for [readiness](../../core/kor/src/compose/plan.rs#L355-L366).
+
+With `#[must("assigned_has_owner")]`, `Ticket::policy()` contained one rule and rejected an assignment missing its owner. Inside `fn generic<T: Queryable>()`, `T::policy()` via `PolicyExt` returned an empty policy for that same Ticket. Keep LinqR’s expression compiler. Bind the rule where the concrete model is known and test the [combined rules](../../pillars/kor-data/src/lib.rs#L124-L137) through a generic save. Include the case where a second contributor repeats a rule. Report a composition error before a write. These results cover a LinqR experiment. The KoR attribute, binding and view checks remain open.
 
 #### Composition in M0.3
 

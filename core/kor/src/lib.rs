@@ -11,6 +11,13 @@ pub use linqr::prelude::LinqSource;
 pub trait Entity: linqr::HasKey {
     const DECLARED_FIELDS: &'static [&'static str];
 
+    /// Whether a field or one of its parents carries `#[protected]`. Use
+    /// Rust field names, including those of embedded values. Empty and
+    /// unknown paths return false. This hint grants or denies no access.
+    fn is_protected(_path: &[&str]) -> bool {
+        false
+    }
+
     /// Declared leaf paths in author order. A persistence mapping can check
     /// completeness even when a value contains a non-queryable field.
     fn declared_paths() -> Vec<Vec<&'static str>> {
@@ -35,7 +42,7 @@ pub mod declared;
 /// Common imports for a domain declaration and its collection queries.
 #[cfg(feature = "entity")]
 pub mod prelude {
-    pub use crate::{Id, LinqSource, entity, new, value};
+    pub use crate::{Entity, Id, LinqSource, entity, new, value};
     pub use linqr::{HasKey, Queryable};
 }
 mod error;

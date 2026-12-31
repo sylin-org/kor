@@ -30,6 +30,22 @@ fn a_fresh_identity_is_available_before_any_write() {
 }
 
 #[test]
+fn generated_keys_round_trip_fresh_and_supplied_ids() {
+    let supplied = TodoId(linqr::Uuid::from_u128(
+        0x550e_8400_e29b_41d4_a716_4466_5544_0000,
+    ));
+    assert_eq!(supplied.to_string(), "550e8400-e29b-41d4-a716-446655440000");
+    for id in [TodoId::fresh(), supplied] {
+        assert_eq!(id.to_string().parse::<TodoId>().unwrap(), id);
+    }
+    for invalid in ["", "not-an-id", "550e8400-e29b-41d4-a716-44665544000z"] {
+        let error = invalid.parse::<TodoId>().unwrap_err();
+        let diagnostic: &dyn std::error::Error = &error;
+        assert!(diagnostic.to_string().contains("TodoId"));
+    }
+}
+
+#[test]
 fn one_rule_filters_rows_and_key_lookups() -> Result<(), linqr::EvalError> {
     let supplied = TodoId(linqr::Uuid::from_u128(42));
     let todos = vec![

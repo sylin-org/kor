@@ -54,6 +54,23 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
                 }
             }
 
+            impl ::core::fmt::Display for #key {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                    ::core::fmt::Display::fmt(&self.0, f)
+                }
+            }
+
+            impl ::core::str::FromStr for #key {
+                type Err = ::linqr::DecodeError;
+
+                fn from_str(text: &str) -> ::core::result::Result<Self, Self::Err> {
+                    ::linqr::Uuid::parse_str(text).map(Self)
+                        .ok_or_else(|| ::linqr::DecodeError::new(
+                            concat!("invalid UUID for ", stringify!(#key))
+                        ))
+                }
+            }
+
             impl ::kor::GeneratedIdentity for #name {
                 fn fresh_id() -> Self::Key {
                     #key::fresh()
@@ -62,7 +79,7 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
         }
     };
 
-    let paths = paths(fields);
+    let (paths, protection) = declarations(fields)?;
     let declared_fields = fields
         .named
         .iter()
@@ -81,43 +98,101 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
 
         impl ::kor::Entity for #name {
             const DECLARED_FIELDS: &'static [&'static str] = &[#(#declared_fields),*];
+            fn is_protected(path: &[&str]) -> bool { (#protection).unwrap_or(false) }
             fn declared_paths() -> ::std::vec::Vec<::std::vec::Vec<&'static str>> { #paths }
         }
     })
 }
 
-fn paths(fields: &syn::FieldsNamed) -> TokenStream {
-    let declarations = fields.named.iter().map(|field| {
+// A hint follows the author's declared path, even when a query skips the
+// field or a provider names it differently. Each value knows its own shape.
+fn declarations(fields: &mut syn::FieldsNamed) -> Result<(TokenStream, TokenStream)> {
+    let mut declarations = Vec::new();
+    let mut arms = Vec::new();
+    for field in &mut fields.named {
+        let mut marked = false;
+        for attr in std::mem::take(&mut field.attrs) {
+            if !attr.path().is_ident("protected") {
+                field.attrs.push(attr);
+            } else if marked || !matches!(attr.meta, Meta::Path(_)) {
+                return Err(Error::new_spanned(attr, "use #[protected] once on a field"));
+            } else {
+                marked = true;
+            }
+        }
         let name = field.ident.as_ref().expect("named field").to_string();
         let name = name.trim_start_matches("r#");
-        let cfg = field.attrs.iter().filter(|a| a.path().is_ident("cfg"));
         let ty = &field.ty;
-        quote! {
+        let cfg = field
+            .attrs
+            .iter()
+            .filter(|a| a.path().is_ident("cfg"))
+            .collect::<Vec<_>>();
+        declarations.push(quote! {
             #(#cfg)*
-            (&&::kor::declared::field::<#ty>()).declare(#name,&mut paths);
-        }
-    });
-    quote! {
+            (&&::kor::declared::field::<#ty>()).declare(#name, &mut paths);
+        });
+        arms.push(quote! {
+            #(#cfg)*
+            [#name, tail @ ..] => {
+                use ::kor::declared::Declare as _;
+                (&&::kor::declared::field::<#ty>()).protection(tail, #marked)
+            }
+        });
+    }
+    let paths = quote! {
         use ::kor::declared::Declare as _;
-        let mut paths=::std::vec::Vec::new();
+        let mut paths = ::std::vec::Vec::new();
         #(#declarations)*
         paths
-    }
+    };
+    let protection = quote!(match path { #(#arms)* _ => ::core::option::Option::None });
+    Ok((paths, protection))
 }
 
-pub(super) fn value(item: ItemStruct) -> Result<TokenStream> {
-    let Fields::Named(fields) = &item.fields else {
+pub(super) fn value(item: syn::Item) -> Result<TokenStream> {
+    if let syn::Item::Enum(item) = item {
+        let mut defaults: Vec<syn::Path> = vec![
+            parse_quote!(Clone),
+            parse_quote!(Copy),
+            parse_quote!(Debug),
+            parse_quote!(PartialEq),
+            parse_quote!(Eq),
+            parse_quote!(::linqr::Queryable),
+        ];
+        for attr in item.attrs.iter().filter(|a| a.path().is_ident("derive")) {
+            let supplied =
+                attr.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)?;
+            defaults.retain(|d| {
+                !supplied
+                    .iter()
+                    .any(|s| s.segments.last().unwrap().ident == d.segments.last().unwrap().ident)
+            });
+        }
+        return Ok(quote! {
+            #[derive(#(#defaults),*)]
+            #item
+        });
+    }
+    let syn::Item::Struct(mut item) = item else {
+        return Err(Error::new_spanned(
+            item,
+            "expected a named struct or a unit enum",
+        ));
+    };
+    let Fields::Named(fields) = &mut item.fields else {
         return Err(Error::new_spanned(
             &item,
             "an embedded value needs named fields",
         ));
     };
-    let paths = paths(fields);
+    let (paths, protection) = declarations(fields)?;
     let name = &item.ident;
     Ok(quote! {
         #[derive(::linqr::Queryable)]
         #item
         impl ::kor::declared::Embedded for #name {
+            fn protection(path: &[&str]) -> ::core::option::Option<bool> { #protection }
             fn paths() -> ::std::vec::Vec<::std::vec::Vec<&'static str>> { #paths }
         }
     })

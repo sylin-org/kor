@@ -6,7 +6,7 @@ mod support;
 use kor::{App, prelude::*};
 use kor_data::{Error, Manage, Record};
 use kor_data_relational::Database;
-use p1_staffing::{Agent, AgentId, Ticket, staffing};
+use p1_staffing::{Agent, Ticket, staffing};
 use std::{fs, path::Path};
 use support::Test;
 
@@ -31,11 +31,11 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
             })
             .save()
             .await?;
-            fs::write(key, agent.id.0.to_string())?;
+            fs::write(key, agent.id.to_string())?;
             return Test::Ok(());
         }
 
-        let id = AgentId(linqr::Uuid::parse_str(&fs::read_to_string(key)?).unwrap());
+        let id: Id<Agent> = fs::read_to_string(key)?.parse()?;
         assert_eq!(Agent::require(id).await?.capacity, 1);
         let rows = Ticket::records().all().await?;
         if role == "observe" {
@@ -43,7 +43,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
             let proposed = |writer: &str| fs::read_to_string(dir.join(format!("{writer}.id")));
             assert_ne!(proposed("north")?, proposed("south")?);
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].id.0.to_string(), proposed(winner)?);
+            assert_eq!(rows[0].id, proposed(winner)?.parse::<Id<Ticket>>()?);
             assert_eq!(rows[0].subject, winner);
             assert_eq!(rows[0].assignee, Some(id));
             assert!(rows[0].assigned);
@@ -59,7 +59,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
             reporter: None
         });
         let ticket_id = draft.id;
-        fs::write(dir.join(format!("{role}.id")), ticket_id.0.to_string())?;
+        fs::write(dir.join(format!("{role}.id")), ticket_id.to_string())?;
         support::ready(dir, role)?;
         match draft.save().await {
             Ok(saved) => {

@@ -677,7 +677,7 @@ P8 exposed two failures that required changes.
 
 [Verification record](../study/p8-author-cost.md#verification-record) · [Removal and fault checks](../../scripts/check_prototype.py)
 
-**Next dependency.** [M0.1](delivery.md#m0-acceptance-cases) can reuse the [generated Todo identity and explicit Country key](../../poc/0/domain/src/lib.rs). Test the full author path, including protected hints and the cost of a pure domain build. Keep the [four stars](#what-p7-hands-to-the-four-stars) in their existing order. Two separately bound hosts do not establish routing in one running application. First establish identity and reusable questions. Then let another contributor require a branch, check the actual source of reads and edits, and compose an independent Archive rule before authorizing publication.
+**Next dependency.** [M0.1](delivery.md#m01-domain-evidence) reused the [generated Todo identity and explicit Country key](../../poc/0/domain/src/lib.rs) to test protected hints and the cost of a pure domain build. The [M0.2 experiment](delivery.md#m02-expression-handoff) identifies where to bind a concrete rule. Keep the [four stars](#what-p7-hands-to-the-four-stars) in their existing order. Two separately bound hosts do not establish routing in one running application. First establish identity and reusable questions. Then let another contributor require a branch, check the actual source of reads and edits, and compose an independent Archive rule before authorizing publication.
 
 ## What to bring to the closing review
 

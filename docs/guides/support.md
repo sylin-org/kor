@@ -68,6 +68,8 @@ Start with two agents and four tickets. The labels `a1`, `a2` and `#41` through 
 
 ### Declare the domain once
 
+These [declarations](../../poc/0/domain/src/support.rs) compile with the `entity` feature and LinqR, without Data. [Assign a ticket](../../poc/0/domain/tests/support.rs) and query its stage in memory. The later SQL examples still need an enum mapping.
+
 ```rust
 use kor::prelude::*;
 
@@ -100,7 +102,9 @@ By default, `#[entity]` adds a public `id` field. The generated types `AgentId` 
 
 `Id<T>` names the entity's key type, `<T as HasKey>::Key`. A field marked `#[key]`, such as `code: String` on a country, replaces the generated ID and keeps its declared type and value. Use a domain newtype if two business keys need to be distinct in Rust.
 
-`Option<Id<Agent>>` declares an optional reference. When present on a live ticket, it must resolve to a live agent in the relationship's authorized scope at commit. Saving the ticket alone before its agent exists fails. A tenant cannot borrow an agent from another tenant. A shared parent, such as a country in a global catalog, needs an explicit scope binding.
+`ticket.assign(&sam)` sets both the stage and the owner in ordinary Rust. A delivery contributor can ask `Ticket::is_protected(&["description"])`. The application still edits, filters and saves a `String`. [Both SQL drivers](../../poc/0/relational/tests/protected.rs) preserve a custom mask and the original value when the author restores it.
+
+The following commit checks are design targets. `Option<Id<Agent>>` declares an optional reference. When present on a live ticket, it must resolve to a live agent in the relationship's authorized scope at commit. Saving the ticket alone before its agent exists fails. A tenant cannot borrow an agent from another tenant. A shared parent, such as a country in a global catalog, needs an explicit scope binding.
 
 ### Put rules and invariants on the domain
 

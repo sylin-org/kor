@@ -105,6 +105,12 @@ def test(work, package, *flags, provider=None, failure=None):
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("core/kor/src/declared.rs", "T::protection(path).map(|child| marked || child)",
+         "T::protection(path).map(|_| marked)",
+         "p1-domain", "embedded", "protection_follows_declared_names_through_optional_values",
+         'Article::is_protected(&["draft", "text"])'),
+        ("pillars/kor-data/src/record.rs", "old.key != key", "old.key.first() != key.first()",
+         "p1-relational", "batch", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/record.rs", "policy.validate(value)",
          "linqr::policy::Policy::<T>::new().validate(value)",
          "p1-relational", "records", "sqlite", "accepted an untitled completed Todo"),
@@ -171,6 +177,8 @@ def check(work, args):
     pg_only = ("--no-default-features", "--features", "postgres")
     pg_storage = ("--no-default-features", "--features", "postgres,storage")
     check_tree(work, "kor-media", forbidden=("kor", "kor-data", "linqr", *sql, *mongo))
+    check_tree(work, "p1-domain", required=("kor", "linqr"),
+               forbidden=("kor-data", "linqr-stream", *sql, *mongo, *storage))
     check_tree(work, "p1-records", "--no-default-features", forbidden=("p1-completion", *sql, *mongo))
     check_tree(work, "p2-storage", required=storage, forbidden=("kor-data", *sql, *mongo))
     check_tree(work, "p1-document", required=mongo, forbidden=sql)

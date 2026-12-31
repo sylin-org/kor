@@ -2,7 +2,7 @@
 
 The same crate can supply the model to a query, a policy author or a host. These tests use in-memory LinqR collections. Building the library needs no running app, driver or store.
 
-Enable `entity` on `kor` and add `linqr` 0.4.1 with default features off. Its derive uses the absolute path `::linqr` in generated code. See the [package](Cargo.toml) and [shared versions](../Cargo.toml) and [the two declarations](src/lib.rs).
+Enable `entity` on `kor` and add `linqr` 0.4.1 with default features off. Its derive uses the absolute path `::linqr` in generated code. See the [package](Cargo.toml) and [shared versions](../Cargo.toml) and [the declarations](src/lib.rs).
 
 ```rust
 use kor::prelude::*;
@@ -100,6 +100,43 @@ struct Customer {
     #[unique]
     #[unique]
     email: String,
+}
+```
+
+## Keep the field ordinary
+
+The [support model](src/support.rs) declares `Stage`, `Agent` and `Ticket`. [An outside caller](tests/support.rs) assigns a ticket before either record reaches a store. A delivery contributor can ask whether the author marked a field, even when a [nested value](tests/embedded.rs) is absent.
+
+```rust
+use kor::prelude::*;
+use p1_domain::support::Ticket;
+
+assert!(Ticket::is_protected(&["description"]));
+assert!(!Ticket::is_protected(&["subject"]));
+```
+
+Mark a field once. The application chooses the replacement text, if any.
+
+```compile_fail
+use kor::prelude::*;
+
+#[entity]
+struct Customer {
+    #[protected]
+    #[protected]
+    email: String,
+}
+```
+
+The marker takes no arguments.
+
+```compile_fail
+use kor::prelude::*;
+
+#[value]
+struct Address {
+    #[protected(mask = "private")]
+    street: String,
 }
 ```
 

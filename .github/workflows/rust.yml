@@ -79,7 +79,7 @@ jobs:
           cargo build --locked -p p1-domain --target wasm32-unknown-unknown
           tree=$(cargo tree --locked -p p1-domain --prefix none)
           echo "$tree"
-          if grep -Eq '^(toml_edit|kor-media|linqr-store|rusqlite|postgres|tokio|futures-executor) ' <<< "$tree"; then exit 1; fi
+          if grep -Eq '^(toml_edit|kor-media|kor-data|kor-storage|linqr-store|linqr-stream|rusqlite|postgres|mongodb|tokio|futures-executor) ' <<< "$tree"; then exit 1; fi
       - name: Check rules and compile queries without a driver
         working-directory: poc/0
         run: |

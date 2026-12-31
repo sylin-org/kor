@@ -21,12 +21,14 @@ struct Draft {
 struct Article {
     id: i64,
     title: String,
+    #[protected]
     draft: Option<Draft>,
 }
 
 #[value]
 struct PartialDraft {
     summary: String,
+    #[protected]
     #[linqr(skip)]
     _notes: String,
 }
@@ -40,11 +42,32 @@ struct PartialArticle {
 #[entity]
 struct WithContent {
     id: i64,
+    #[protected]
     content: kor_data::Blob,
 }
 
 #[test]
+fn a_protected_optional_draft_keeps_its_shape_and_covers_only_declared_children() {
+    #[entity]
+    struct PlainArticle {
+        id: i64,
+        title: String,
+        draft: Option<Draft>,
+    }
+
+    assert!(Article::is_protected(&["draft"]));
+    assert!(Article::is_protected(&["draft", "summary"]));
+    assert!(Article::is_protected(&["draft", "note"]));
+    assert!(!Article::is_protected(&["draft", "unknown"]));
+    assert!(!Article::is_protected(&["title"]));
+    assert!(!PlainArticle::is_protected(&["draft", "summary"]));
+    assert_eq!(Article::schema().columns, PlainArticle::schema().columns);
+}
+
+#[test]
 fn a_version_without_an_owner_for_the_bytes_is_incomplete() -> Test {
+    assert!(WithContent::is_protected(&["content", "bytes"]));
+    assert!(!WithContent::is_protected(&["content", "unknown"]));
     let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "embedded");
     assert!(matches!(
         db.named_collection::<WithContent>("files"),
@@ -55,6 +78,8 @@ fn a_version_without_an_owner_for_the_bytes_is_incomplete() -> Test {
 
 #[test]
 fn an_embedded_value_cannot_silently_drop_a_field() -> Test {
+    assert!(PartialArticle::is_protected(&["draft", "_notes"]));
+    assert!(!PartialArticle::is_protected(&["draft", "summary"]));
     let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "embedded");
     assert!(matches!(
         db.named_collection::<PartialArticle>("partial_articles"),

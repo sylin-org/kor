@@ -6,7 +6,7 @@ mod support;
 use kor::prelude::*;
 use kor_data::{Error, Manage, Record};
 use kor_data_relational::Database;
-use p1_domain::{Todo, TodoId};
+use p1_domain::Todo;
 use std::{fs, path::Path};
 use support::Test;
 
@@ -29,11 +29,11 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
                 done: false
             });
             let saved = draft.save().await?;
-            fs::write(key, saved.id.0.to_string())?;
+            fs::write(key, saved.id.to_string())?;
             return Test::Ok(());
         }
 
-        let id = TodoId(linqr::Uuid::parse_str(&fs::read_to_string(key)?).unwrap());
+        let id: Id<Todo> = fs::read_to_string(key)?.parse()?;
         let mut todo = Todo::require(id).await?;
         assert_eq!(todo.id, id);
         if role == "observe" {

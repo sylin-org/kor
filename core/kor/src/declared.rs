@@ -6,11 +6,24 @@ use std::marker::PhantomData;
 
 pub trait Embedded {
     fn paths() -> Vec<Vec<&'static str>>;
+
+    // None distinguishes an unknown path from an unmarked child of a
+    // protected parent. Handwritten values can supply just their leaves.
+    fn protection(path: &[&str]) -> Option<bool> {
+        Self::paths()
+            .iter()
+            .any(|p| p.starts_with(path))
+            .then_some(false)
+    }
 }
 
 impl<T: Embedded> Embedded for Option<T> {
     fn paths() -> Vec<Vec<&'static str>> {
         T::paths()
+    }
+
+    fn protection(path: &[&str]) -> Option<bool> {
+        T::protection(path)
     }
 }
 
@@ -21,12 +34,21 @@ pub fn field<T>() -> Field<T> {
 }
 
 pub trait Declare {
+    fn protection(self, path: &[&str], marked: bool) -> Option<bool>;
     fn declare(self, name: &'static str, into: &mut Vec<Vec<&'static str>>);
 }
 
 // Method resolution runs at the concrete field declaration. A known
 // value uses both borrows. A scalar needs just one.
 impl<T: Embedded> Declare for &&Field<T> {
+    fn protection(self, path: &[&str], marked: bool) -> Option<bool> {
+        if path.is_empty() {
+            Some(marked)
+        } else {
+            T::protection(path).map(|child| marked || child)
+        }
+    }
+
     fn declare(self, name: &'static str, into: &mut Vec<Vec<&'static str>>) {
         for mut path in T::paths() {
             path.insert(0, name);
@@ -36,6 +58,10 @@ impl<T: Embedded> Declare for &&Field<T> {
 }
 
 impl<T> Declare for &Field<T> {
+    fn protection(self, path: &[&str], marked: bool) -> Option<bool> {
+        path.is_empty().then_some(marked)
+    }
+
     fn declare(self, name: &'static str, into: &mut Vec<Vec<&'static str>>) {
         into.push(vec![name]);
     }

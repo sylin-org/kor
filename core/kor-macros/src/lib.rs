@@ -36,7 +36,7 @@ pub fn entity(
         .into()
 }
 
-/// Describe an embedded value, including any fields excluded from queries.
+/// Describe a unit enum or an embedded value, including fields excluded from queries.
 #[cfg(feature = "entity")]
 #[proc_macro_attribute]
 pub fn value(
@@ -44,7 +44,7 @@ pub fn value(
     input: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
     syn::parse_macro_input!(options as syn::parse::Nothing);
-    let item = syn::parse_macro_input!(input as syn::ItemStruct);
+    let item = syn::parse_macro_input!(input as syn::Item);
     entity::value(item)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()

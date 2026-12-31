@@ -3,6 +3,8 @@
 
 use kor::prelude::*;
 
+pub mod support;
+
 #[entity]
 pub struct Todo {
     pub title: String,

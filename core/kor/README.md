@@ -17,6 +17,8 @@ pub struct Todo {
 
 let todo = new!(Todo { title: "Pack the orders".into(), done: false });
 let id: Id<Todo> = todo.id;
+let text = id.to_string();
+assert_eq!(text.parse::<Id<Todo>>().unwrap(), id);
 let items = vec![todo];
 assert_eq!(items.find(id)?.unwrap().title, "Pack the orders");
 # Ok(())
@@ -49,7 +51,37 @@ pub struct Article {
 }
 ```
 
-`#[value]` makes a named struct queryable without assigning it an identity. Both attributes retain the author's field paths, including [nested fields excluded from queries](../../poc/0/domain/tests/embedded.rs). A family can check that it accounts for every field before offering an editable record. The current relational binding accepts flat records.
+`#[value]` makes a named struct queryable without assigning it an identity. Both attributes retain the author's field paths, including [nested fields excluded from queries](../../poc/0/domain/tests/embedded.rs). A family can check that it accounts for every field before offering an editable record. The relational family handles required embedded values. It still needs a way to distinguish an absent parent from present values with empty children.
+
+Use `#[value]` on a unit enum like [Stage](../../poc/0/domain/src/support.rs) to compare it on a value and in a LinqR collection query. KoR supplies `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Queryable` for that enum. Put `#[value]` above your own `#[derive(...)]` so it can skip traits you already supply. The relational family still needs a mapping for these symbols.
+
+### Mark a field for a delivery contributor
+
+```rust
+# #[cfg(feature = "entity")]
+# {
+use kor::prelude::*;
+
+#[value]
+struct Draft {
+    #[protected]
+    summary: String,
+    approved: bool,
+}
+
+#[entity]
+struct Article {
+    draft: Option<Draft>,
+}
+
+assert!(Article::is_protected(&["draft", "summary"]));
+assert!(!Article::is_protected(&["draft", "approved"]));
+# }
+```
+
+A contributor can pass `&column.path` directly. Use Rust field names, even when a database column has a different name. Mark the parent to include its declared children. Unknown paths return `false`, which says nothing about permission.
+
+The field stays a regular `String`. The hint changes no query, write or schema. A delivery contributor can choose a default presentation. The application can still [supply its own text](../../poc/0/relational/tests/protected.rs).
 
 ## Start an application
 

@@ -139,6 +139,10 @@ async fn contract(db: Database) -> Test {
             assert_eq!(first.title, "Bonjour");
             assert_eq!(english.title, "Hello");
             first.title = "Salut".into();
+            first.language = "en".into();
+            assert!(matches!(first.save().await, Err(Error::KeyChanged)));
+            assert_eq!(Translation::require((1, "en")).await?.title, "Hello");
+            first.language = "fr".into();
             first.save().await?;
             assert_eq!(duplicate.title, "Bonjour");
             duplicate.title = "Bienvenue".into();

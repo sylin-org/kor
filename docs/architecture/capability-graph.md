@@ -31,6 +31,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 | **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and committed transitions have working examples. | An independent Archive contributor changes which tickets count as live. Lookups, pages, direct writes, restores and watches all honor that choice alongside branch isolation. |
 | **EntityController experience** | The [serving study](../study/serving.md) is a proposal. Managing a model today assembles local rules. | Publish a conventional REST resource in one decision. A team can also offer just the triage queue and its assignment action. Web and MCP can each use that operation on their own. |
 
+[M0.1](../plans/delivery.md#m01-domain-evidence) gives the Entity two independent consumers. A [delivery contributor](../../core/kor/README.md#mark-a-field-for-a-delivery-contributor) can inspect a field hint before a host exists. Data uses the complete declared paths to check a mapping. A protected field can be absent from a query, and a queryable field can be protected. Neither fact decides who may see the value.
+
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows apply when the application opts into branch isolation. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
 ```mermaid
@@ -43,13 +45,16 @@ flowchart TD
     Scope -.-> Data["Data pipeline · read and write in scope"]
     Route --> Data
     Rules["Domain rules and independent Archive contributor"] --> Data
-    Questions["LinqR · questions and predicates"] --> Data
+    Declaration["Entity declaration · fields and keys"] --> Questions["LinqR · questions and predicates"]
+    Questions --> Data
+    Declaration -->|complete field paths| Data
     Data --> Entity["Entity · require, query, save"]
     Data --> Changes["Committed changes"]
     Changes --> Watch["Observe the permitted answer on demand"]
     Entity --> Watch
     Entity --> Local["Local application or job"]
     Entity --> Offer["Application · publish selected operations for an audience"]
+    Declaration -->|presentation hints| Offer
     Offer --> Web["Web · REST and client descriptions"]
     Offer --> MCP["MCP · tools"]
     Offer --> Feed["Web · live queue"]

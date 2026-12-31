@@ -9,6 +9,7 @@ That's the experience we're designing for KoR. It also gives the person writing 
 ## What you can try today
 
 - [Run a function](core/kor/README.md#run-a-rust-function), [connect modules](core/kor/README.md#bind-a-consumer) and [ask what would break if you removed one](core/kor/README.md#ask-about-a-change).
+- [Assign a ticket](poc/0/domain/tests/support.rs) before you have a database. [Mark a field](core/kor/README.md#mark-a-field-for-a-delivery-contributor) and keep control of the text you write.
 - [Give a Todo an identity](core/kor/README.md#give-a-model-an-identity). Save it on [SQLite or PostgreSQL](poc/0/relational/README.md) or [MongoDB](poc/0/document/README.md). [Protect the last slot](families/kor-data-relational/README.md#protect-the-last-slot) when two people claim it at once.
 - [Watch a queue](poc/0/live/README.md) and [prepare previews](poc/0/previews/README.md). Close the queue. The worker still has a job to do.
 - [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md), [find similar colors](poc/0/colors/README.md) or [search a caption](poc/0/captions/README.md).
@@ -79,10 +80,11 @@ If you take that relay away, which teams lose their last route? `facts.without("
 
 ## Save the first ticket
 
-With a store configured, the support team starts here.
+You can declare the [support model](poc/0/domain/src/support.rs) and use it in memory today. Saving this particular enum to SQL still needs a relational mapping. For a running example with both drivers, start with [Todo](docs/guides/support.md#save-a-todo).
 
 ```rust
 use kor::prelude::*;
+use kor_data::Record;
 
 #[value]
 pub enum Stage { Triage, Assigned, Resolved }
