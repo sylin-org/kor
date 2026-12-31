@@ -2,7 +2,7 @@
 
 The same crate can supply the model to a query, a policy author or a host. These tests use in-memory LinqR collections. Building the library needs no running app, driver or store.
 
-Enable `entity` on `kor` and add `linqr` 0.4.1 with default features off. Its derive uses the absolute path `::linqr` in generated code. See [Cargo.toml](Cargo.toml) and [the two declarations](src/lib.rs).
+Enable `entity` on `kor` and add `linqr` 0.4.1 with default features off. Its derive uses the absolute path `::linqr` in generated code. See the [package](Cargo.toml) and [shared versions](../Cargo.toml) and [the two declarations](src/lib.rs).
 
 ```rust
 use kor::prelude::*;

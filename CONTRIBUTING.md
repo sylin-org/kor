@@ -90,7 +90,7 @@ rustup run 1.89.0 python -B scripts/check_subtraction.py
 python -B scripts/check_subtraction.py
 ```
 
-Run `cargo test --locked -p kor --features entity` for [identity replay](core/kor/tests/identity.rs). The [outside model crate](poc/0/domain/README.md) has a separate lockfile. In `poc/0/domain` run `cargo +1.89.0 test --locked`, `cargo test --locked` and `cargo build --locked --target wasm32-unknown-unknown`. Run `cargo test --locked -p kor-media` from the root, then add `--no-default-features` to check the pixel operations without PNG.
+Run `cargo test --locked -p kor --features entity` for [identity replay](core/kor/tests/identity.rs). The [model](poc/0/domain/README.md), [rule author](poc/0/completion/README.md) and [record host](poc/0/records/README.md) share a [separate workspace](poc/0/Cargo.toml). Test each package independently to avoid feature unification. In `poc/0/domain` run `cargo +1.89.0 test --locked`, `cargo test --locked` and `cargo build --locked --target wasm32-unknown-unknown`. Run `cargo test --locked -p kor-media` from the root, then add `--no-default-features` to check the pixel operations without PNG.
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.
 

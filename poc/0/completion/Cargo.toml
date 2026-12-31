@@ -1,0 +1,13 @@
+[package]
+name = "p1-completion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+p1-domain.workspace = true
+linqr = { workspace = true, features = ["policy"] }
+
+[lints]
+workspace = true

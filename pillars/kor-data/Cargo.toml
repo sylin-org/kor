@@ -1,0 +1,16 @@
+[package]
+name = "kor-data"
+version = "0.0.0"
+description = "KoR Prelude managed data and application rules"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor = { path = "../../core/kor", default-features = false }
+linqr = { workspace = true, features = ["policy"] }
+
+[lints]
+workspace = true

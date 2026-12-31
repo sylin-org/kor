@@ -70,6 +70,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kor-data"
+version = "0.0.0"
+dependencies = [
+ "kor",
+ "linqr",
+]
+
+[[package]]
 name = "kor-macros"
 version = "0.0.0"
 dependencies = [
@@ -105,11 +113,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "p1-completion"
+version = "0.0.0"
+dependencies = [
+ "linqr",
+ "p1-domain",
+]
+
+[[package]]
 name = "p1-domain"
 version = "0.0.0"
 dependencies = [
  "kor",
  "linqr",
+]
+
+[[package]]
+name = "p1-records"
+version = "0.0.0"
+dependencies = [
+ "kor",
+ "kor-data",
+ "linqr",
+ "p1-completion",
+ "p1-domain",
 ]
 
 [[package]]

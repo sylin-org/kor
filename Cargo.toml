@@ -2,6 +2,7 @@
 members = [
     "core/kor",
     "core/kor-macros",
+    "pillars/kor-data",
     "pillars/kor-media",
 ]
 resolver = "3"
@@ -12,6 +13,9 @@ rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sylin-org/kor"
 publish = false
+
+[workspace.dependencies]
+linqr = { version = "=0.4.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

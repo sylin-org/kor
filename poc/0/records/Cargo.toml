@@ -1,0 +1,20 @@
+[package]
+name = "p1-records"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["completion"]
+completion = ["dep:p1-completion"]
+
+[dependencies]
+kor = { workspace = true, features = ["entity"] }
+kor-data.workspace = true
+linqr = { workspace = true, features = ["policy"] }
+p1-domain.workspace = true
+p1-completion = { workspace = true, optional = true }
+
+[lints]
+workspace = true

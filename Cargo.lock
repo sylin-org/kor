@@ -178,6 +178,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kor-data"
+version = "0.0.0"
+dependencies = [
+ "kor",
+ "linqr",
+]
+
+[[package]]
 name = "kor-macros"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,24 @@
+# P1 · Which application owns a Todo rule?
+
+The [host tests](tests/rules.rs) use the [domain](../domain/README.md), [completion rule](../completion/README.md) and [Data library](../../../pillars/kor-data/README.md) from separate packages. The model and policy author can both build without the Data library.
+
+```rust
+let app = App::builder()
+    .manage::<Todo>()
+    .with(p1_completion::rules()?)
+    .build()?;
+```
+
+A generic check asks for `rules::<T>()` inside the running scope. Another caller asks which existing rows fail. Both use the same combined policy. The two-host test checks the same value concurrently under different rules, then nests one host in the other. A call after its scope ends cannot recover the old binding.
+
+Run from this directory. The second pair removes the completion crate from the build.
+
+```sh
+cargo +1.89.0 test --locked
+cargo test --locked
+cargo +1.89.0 test --locked --no-default-features
+cargo test --locked --no-default-features
+cargo tree --locked --no-default-features
+```
+
+The host has no store at this point. An in-memory audit establishes which predicate was bound. The [provider runs](../../../docs/plans/prototype.md#p1a--an-outside-rule-on-a-real-save) still need to prove enforcement on a real save, including when another process has the old rules.

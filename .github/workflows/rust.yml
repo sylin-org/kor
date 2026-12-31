@@ -81,6 +81,20 @@ jobs:
           tree=$(cargo tree --locked --prefix none)
           echo "$tree"
           if grep -Eq '^(toml_edit|kor-media|linqr-store|rusqlite|postgres|tokio|futures-executor) ' <<< "$tree"; then exit 1; fi
+      - name: Bind an outside rule and remove its author
+        working-directory: poc/0
+        run: |
+          cargo fmt --all -- --check
+          for package in p1-completion p1-records; do
+            cargo +1.89.0 test --locked -p "$package"
+            cargo test --locked -p "$package"
+            cargo clippy --locked -p "$package" --all-targets -- -D warnings
+          done
+          cargo build --locked -p p1-completion --target wasm32-unknown-unknown
+          cargo +1.89.0 test --locked -p p1-records --no-default-features
+          cargo test --locked -p p1-records --no-default-features
+          tree=$(cargo tree --locked -p p1-records --no-default-features --prefix none)
+          if grep -Eq '^p1-completion ' <<< "$tree"; then exit 1; fi
       - name: Exercise Media without a codec or a host
         run: |
           cargo +1.89.0 test --locked -p kor-media --no-default-features
