@@ -25,3 +25,7 @@ python -B scripts/check_postgres.py cargo test --frozen --manifest-path poc/0/Ca
 With `storage` enabled, [the second application](tests/destinations.rs) saves the same picture to two galleries. It changes the host default after restart. Look at `create` for the choices the author makes and `routes` for what each database actually recorded. The [host](../../../families/kor-data-relational/README.md#offer-several-destinations) owns the names. Call `save_to` for an exception or [give several saves a shared default](../../../pillars/kor-media/README.md#choose-a-gallery).
 
 The test interleaves scopes, cancels one, retries a create after an ID conflict and edits an earlier work after restart. A tracked edit can replace content in the original gallery. Moving the work by changing the active scope fails. A missing gallery refuses the save before reading the source payload.
+
+## Reuse a picture
+
+[Two views of one image](recipe.md) shows how to use one decode for a preview and for analysis. The caller can keep either result, replace one branch or finish without saving.

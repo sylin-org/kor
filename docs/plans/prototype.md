@@ -114,7 +114,7 @@ Inspect the actual Cargo dependencies. Preserve the pure domain build with defau
 
 The [Media crate](../../pillars/kor-media/README.md) gives another author `thumbnail(&original, 320)?`. A caller can hand the result to any function that already reads a `DynamicImage`. The [outside tests](../../pillars/kor-media/tests/thumbnail.rs) feed the same source into two sizes and an alpha reader. They check portrait, landscape, empty and already-small inputs. A PNG round trip decodes once, then encodes only the preview. Editing a copy leaves the source alone.
 
-With PNG enabled the package has the same 17 distinct normal and build dependencies as [P0](../study/p0-direct-rust.md). Disabling default features leaves seven including `image`. Both paths work without KoR Core, a store, a host or a pipeline coordinator. The caller still chooses the size, output format and destination. Media owns the fit rule. The tests caught stretching to a square, enlarging a small source, accepting a zero bound and encoding in grayscale. P6 still needs measurements on a reopened image.
+With PNG enabled the package has the same 17 distinct normal and build dependencies as [P0](../study/p0-direct-rust.md). Disabling default features leaves seven including `image`. Both paths work without KoR Core, a store, a host or a pipeline coordinator. The caller still chooses the size, output format and destination. Media owns the fit rule. The tests caught stretching to a square, enlarging a small source, accepting a zero bound and encoding in grayscale. [P6](#p6a-one-decode) repeats the measurement on a reopened image.
 
 ### P1 Data dependencies
 
@@ -385,6 +385,12 @@ An early build without Storage refused an unknown gallery, then silently wrote t
 Run one Media recipe on a supplied image and a reopened image. Run the first with Storage absent. Branch a single decode into a thumbnail and a smaller analysis image. Count opens, decodes, copies and peak memory. Let the caller keep the thumbnail, replace the analysis step or stop before saving.
 
 Start with functions and typed results. Share the decode in Media. Introduce a broader pipeline abstraction only if an independent consumer encounters a problem the existing operations cannot solve.
+
+### P6a one decode
+
+The [caller](../../poc/0/assets/examples/recipe.rs) lends the same decoded image to two functions. The first returns a thumbnail. The caller can replace the second with a crop and can stop before any save. An independent process reopens the saved thumbnail and compares every pixel. No new framework interface was needed.
+
+The [measurements](../../poc/0/assets/recipe.md) cover supplied bytes with Storage absent, an image reopened from SQLite and the same image reopened from a file library. Each case used one decode. Reopened cases used one managed open. The supplied case used none. Peak process working sets ranged from 21.3 to 26.1 MiB on the measured debug builds. The runner estimates copies at explicit buffer conversions. It cannot measure internal codec or driver allocations separately.
 
 ### A real reaction and a live answer
 
