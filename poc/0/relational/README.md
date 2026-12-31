@@ -51,6 +51,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 - [Session checks](tests/session.rs) inspect the catalog, submit a rollback and reopen the store.
 - [Record checks](tests/records.rs) exercise unchanged application code on both engines, including policy upgrades, audit, partition selection, projections, binary data and competing edits.
 - [Restricted reads](tests/permit.rs) reuse the same saved question under different permissions and preserve both the partition and the caller's restriction before a limit.
+- [Ordered lookups](tests/batch.rs) compare one set query with individual key lookups. [Snapshot checks](tests/snapshot.rs) change a price and add a missing one while the read is in progress.
 - [Unique customer addresses](tests/unique.rs) race separate hosts on one tenant and verify independent claims across tenants.
 - [Process checks](tests/process.rs) start a creator, two independent editors and a fresh observer. The loser retries the stale edit after the winner has committed.
 

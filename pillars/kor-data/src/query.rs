@@ -15,11 +15,21 @@ use linqr::{
 use crate::{Error, Record, Row, Tracked};
 
 /// A LinqR source for a managed entity. Building a question starts no work.
-pub struct Records<T: HasKey>(Option<Rule<T>>);
+pub struct Records<T: HasKey> {
+    pub(crate) visible: Option<Rule<T>>,
+    pub(crate) keys: Box<[Rule<T>]>,
+}
 
 impl<T: HasKey> Records<T> {
     pub(crate) fn new() -> Self {
-        Self(None)
+        Self::lookup(Box::default())
+    }
+
+    pub(crate) fn lookup(keys: Box<[Rule<T>]>) -> Self {
+        Self {
+            visible: None,
+            keys,
+        }
     }
 }
 
@@ -46,10 +56,11 @@ impl<T: Record> NarrowScope for Records<T> {
     type OwnedSource = Self;
 
     fn narrow(self, filter: &Rule<T>) -> Self {
-        Self(Some(match self.0 {
+        let visible = Some(match self.visible {
             Some(prior) => prior & filter,
             None => filter.clone(),
-        }))
+        });
+        Self { visible, ..self }
     }
 
     fn into_owned_source(self) -> Self {
@@ -164,7 +175,7 @@ where
     fn answer_async(binding: Q, source: Records<T>, monitor: M) -> Self::Fut {
         let start = Instant::now();
         let rows = crate::fetch::<T, _, Mode::Row>(
-            source.0.as_ref(),
+            &source,
             binding.detach(),
             Fetch::All,
             Mode::TRACKED,
@@ -191,7 +202,7 @@ where
     fn answer_async(binding: Q, source: Records<T>, monitor: M) -> Self::Fut {
         let start = Instant::now();
         let rows = crate::fetch::<T, _, Mode::Row>(
-            source.0.as_ref(),
+            &source,
             binding.detach(),
             Fetch::First,
             Mode::TRACKED,

@@ -1,3 +1,6 @@
+mod lookup;
+pub use lookup::FindMany;
+
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -39,6 +42,11 @@ pub trait Record: HasKey + Send + Sync {
         key: impl KeyArg<Self::Key>,
     ) -> impl Future<Output = Result<Option<Tracked<Self>>, Error>> {
         Self::records().find(key)
+    }
+
+    /// Look up keys together, preserving input order, duplicates and gaps.
+    fn find_many(keys: impl IntoIterator<Item = impl KeyArg<Self::Key>>) -> FindMany<Self> {
+        FindMany::new(keys)
     }
 
     fn require(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Tracked<Self>, Error>> {
@@ -129,7 +137,7 @@ impl<T: HasKey> Row<T> {
 }
 
 pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
-    visible: Option<&linqr::Rule<T>>,
+    request: &Records<T>,
     question: Question<T, K>,
     fetch: Fetch,
     tracked: bool,
@@ -143,7 +151,14 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         Ok(s) => s,
         Err(e) => return Box::pin(async move { Err(e) }),
     };
-    let pending = source.read.read(tenant, visible, &question, fetch, tracked);
+    let visible = request.visible.as_ref();
+    let pending = if request.keys.is_empty() {
+        source.read.read(tenant, visible, &question, fetch, tracked)
+    } else {
+        source
+            .read
+            .read_many(tenant, visible, &question, &request.keys)
+    };
     Box::pin(async move {
         pending
             .await?

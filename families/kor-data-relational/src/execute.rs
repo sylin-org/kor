@@ -37,6 +37,55 @@ impl<T: HasKey> Read<T> for Table<T> {
                 .collect()
         })
     }
+
+    fn read_many(
+        &self,
+        tenant: Tenant,
+        visible: Option<&linqr::Rule<T>>,
+        combined: &dyn Selection<T>,
+        keys: &[linqr::Rule<T>],
+    ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
+        let limit = self.db.keys_per_query.get();
+        if keys.len() <= limit {
+            return self.read(tenant, visible, combined, Fetch::All, true);
+        }
+        let db = self.db.clone();
+        let dialect = db.dialect();
+        let layout = self.layout.clone();
+        let statements = keys
+            .chunks(limit)
+            .map(|chunk| {
+                let question = kor_data::provider::any_key(chunk)
+                    .ok_or(Error::InvalidValue)?
+                    .all();
+                let (plan, params) = read::lower(tenant.0, visible, &question, Fetch::All, true)?;
+                compile::<T>(&layout, &plan, &params, dialect, true)
+            })
+            .collect::<Result<Vec<_>, Error>>();
+        Box::pin(async move {
+            let statements = statements?;
+            let rows = db
+                .snapshot(move |session| {
+                    layout.verify(session)?;
+                    let mut rows = Vec::new();
+                    for statement in statements {
+                        rows.push((
+                            statement.outputs,
+                            session.query(&statement.sql, &statement.params)?,
+                        ));
+                    }
+                    Ok(rows)
+                })
+                .await?;
+            let mut answer = Vec::new();
+            for (outputs, part) in rows {
+                for row in part {
+                    answer.push(observe(row, &outputs, dialect, true)?);
+                }
+            }
+            Ok(answer)
+        })
+    }
 }
 
 struct Statement {

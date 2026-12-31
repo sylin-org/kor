@@ -10,6 +10,7 @@ mod write;
 pub use mapping::{SchemaChange, Table};
 
 pub use linqr_store::sql::{RelationalDialect as Dialect, RelationalValue as Value};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub trait Session {
 #[derive(Clone)]
 pub struct Database {
     dialect: Dialect,
+    keys_per_query: NonZeroUsize,
     open: Arc<dyn Fn() -> Result<Box<dyn Session>, Error> + Send + Sync>,
 }
 
@@ -62,8 +64,27 @@ impl Database {
     ) -> Self {
         Self {
             dialect,
+            keys_per_query: NonZeroUsize::new(128).unwrap(),
             open: Arc::new(move || Ok(Box::new(open()?))),
         }
+    }
+
+    /// Limit the number of distinct identities in one data statement.
+    /// All parts of the lookup still share one read snapshot.
+    pub fn keys_per_query(mut self, limit: NonZeroUsize) -> Self {
+        self.keys_per_query = limit;
+        self
+    }
+
+    /// Decorate the real session at the provider boundary. The wrapper runs
+    /// on the same worker and inherits the original mapping and dialect.
+    pub fn wrap_sessions<S: Session + 'static>(
+        mut self,
+        wrap: impl Fn(Box<dyn Session>) -> S + Send + Sync + 'static,
+    ) -> Self {
+        let open = self.open;
+        self.open = Arc::new(move || Ok(Box::new(wrap(open()?))));
+        self
     }
 
     pub fn dialect(&self) -> Dialect {
@@ -112,6 +133,26 @@ impl Database {
             Dialect::Postgres => "BEGIN ISOLATION LEVEL SERIALIZABLE",
             _ => return Err(Error::Unsupported),
         };
+        self.in_transaction(begin, work).await
+    }
+
+    async fn snapshot<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
+    ) -> Result<R, Error> {
+        let begin = match self.dialect {
+            Dialect::SqliteHeadless => "BEGIN",
+            Dialect::Postgres => "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+            _ => return Err(Error::Unsupported),
+        };
+        self.in_transaction(begin, work).await
+    }
+
+    async fn in_transaction<R: Send + 'static>(
+        &self,
+        begin: &'static str,
+        work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
+    ) -> Result<R, Error> {
         self.run(move |session| {
             session.execute(begin, &[])?;
             match work(session) {

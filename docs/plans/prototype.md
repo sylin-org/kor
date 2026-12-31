@@ -126,7 +126,19 @@ A [single host](../../poc/0/relational/tests/permit.rs) asks for the first issue
 
 The [compiler test](../../families/kor-data-relational/src/read.rs) checks two mandatory predicates and their bound values. Narrowing a source intersects its existing restrictions. Column decisions use LinqR's optional guard. Ordinary reads and writes have no implicit permission check. The caller chooses the boundary. Both engines caught a widened intersection, a missing row restriction on either answer shape and removal of the field classification.
 
-Next, preserve these restrictions across ordered batches and prove that one snapshot covers every position. Still open are the last-slot race between different rows, durable work, offline handoff and the second database family.
+### P1 ordered lookup evidence
+
+[One caller](../../poc/0/relational/tests/batch.rs) asks for composite keys containing borrowed text. The result preserves caller order, duplicate keys and gaps. Saving one occurrence leaves its duplicate stale. LinqR checks both key fields and the complete projection. In the [concurrent read](../../poc/0/relational/tests/snapshot.rs), another connection updates one requested price and creates a missing price after the first data statement. All four positions still reflect the initial snapshot. A fresh read sees both commits.
+
+| Request for four positions and three distinct keys | SQLite 3.55.0 | PostgreSQL 17.12 |
+| --- | --- | --- |
+| One combined predicate | 1 data statement | 1 data statement |
+| At most two keys per query | 2 data statements | 2 data statements |
+| Individual lookups | 3 data statements | 3 data statements |
+
+Each case opened one reader session. Counts exclude catalog checks, transaction commands and driver preparation. Network packets were not measured. SQLite used WAL to let the other connection commit before the reader finished. Both SQL drivers could use the same LinqR translation. A separate provider-specific batch implementation would duplicate it. The family supplies both paths. Each engine caught a skipped permission on either path, a lost duplicate and a split read without its shared snapshot.
+
+Still open are the last-slot race between different rows, durable work, offline handoff and the second database family.
 
 ### P1a · An outside rule on a real save
 

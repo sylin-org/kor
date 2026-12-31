@@ -80,6 +80,18 @@ pub struct Observation {
     pub revision: Option<i64>,
 }
 
+/// Form a balanced disjunction without making an empty lookup match all rows.
+pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
+    match keys {
+        [] => None,
+        [single] => Some(single.clone()),
+        _ => {
+            let (left, right) = keys.split_at(keys.len() / 2);
+            Some(any_key(left)? | any_key(right)?)
+        }
+    }
+}
+
 /// Apply the partition and any mandatory row rule before the first caller
 /// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
@@ -91,6 +103,19 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
         fetch: Fetch,
         tracked: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>>;
+
+    /// One observation per matching identity, in one snapshot. The combined
+    /// question covers every distinct key. A provider that splits the work
+    /// must keep the same scope and snapshot for every part.
+    fn read_many(
+        &self,
+        tenant: Tenant,
+        visible: Option<&linqr::Rule<T>>,
+        combined: &dyn Selection<T>,
+        _keys: &[linqr::Rule<T>],
+    ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
+        self.read(tenant, visible, combined, Fetch::All, true)
+    }
 }
 
 /// The author's write choice, including the full revision for a tracked edit.

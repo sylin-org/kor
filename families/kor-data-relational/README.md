@@ -18,6 +18,12 @@ A required field marked `#[unique]` can occur once per tenant. The database enfo
 
 The [customer check](../../poc/0/relational/tests/unique.rs) runs the same race against both engines. `verify` compares each non-primary unique index with the expected columns. A missing or incompatible constraint requires an explicit schema change. The stored writer contract also records each unique field.
 
+## Read a set of keys
+
+Data asks one LinqR question over the distinct keys and restores positions after the read. The family uses one data statement for up to 128 distinct keys by default. This is a Prelude sizing choice. `db.keys_per_query(limit)` accepts a nonzero limit. A limit of one forces individual statements. Unsupported expressions or parameter counts still return an error.
+
+All parts of a split request run on one worker and one connection, inside a SQLite read transaction or a PostgreSQL read-only repeatable-read transaction. The [snapshot test](../../poc/0/relational/tests/snapshot.rs) uses `wrap_sessions` to put a concurrent write between reads and count data statements while delegating every operation to the real session.
+
 ## Supply a session
 
 Implement `Session` for one native connection and pass its opener and dialect to `Database::new`. The family supplies [mapping](src/mapping.rs), [question translation](src/read.rs), [read execution](src/execute.rs), [conditional writes](src/write.rs) and transaction handling. LinqR and `linqr-store` supply the compiler. The adapters connect directly to their respective driver libraries.

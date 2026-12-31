@@ -121,9 +121,11 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 [Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) depends on both the installed writer requirement and the actual constraint. The [catalog check](../../poc/0/relational/tests/unique.rs) removes the constraint. A current writer sees an incompatible catalog. An old writer whose model matches that weakened catalog still fails the stored requirement. The application supplies only `#[unique]`.
 
-[Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. [Restricted reads](../../pillars/kor-data/README.md#restrict-a-read) now use LinqR's own `under`. The source intersects row rules and the family attaches them to the relationship between the model and its store, before any user stages. The optional `guard` feature lets a caller review column uses before execution. A trusted read still works independently.
+[Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. [Restricted reads](../../pillars/kor-data/README.md#restrict-a-read) now use LinqR's own `under`. The source intersects row rules. The family applies them to each table before any user stages. The optional `guard` feature lets a caller review column uses before execution. A trusted read still works independently.
 
-The remaining batch question is whether one approved selection can serve both an ordered native lookup and individual reads in the same snapshot without losing duplicate keys or inventing missing records.
+[Ordered lookup](../../pillars/kor-data/README.md#look-up-several-keys-together) reused that selection. Data knows which caller positions share a key. The family knows when a lookup must span several statements. Both drivers use the same combined question when it fits. A [second session](../../poc/0/relational/tests/snapshot.rs) can commit between statements without changing any answer in the first snapshot.
+
+A read snapshot alone cannot decide whether another assignment may commit. The next dependency is a rule shared across two models, together with a writer requirement on both sides.
 
 ## App establishes the root scope
 

@@ -7,7 +7,7 @@ mod record;
 
 pub use kor::Entity;
 pub use query::Records;
-pub use record::{Error, Record, Refused, Tenant, Tracked};
+pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};
 
 use std::any::type_name;

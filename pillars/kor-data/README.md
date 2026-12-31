@@ -67,6 +67,12 @@ struct Order { id: i64, units: i64 }
 let _ = Order::query(|o| o.units > 0).distinct().all();
 ```
 
+## Look up several keys together
+
+`Order::find_many([7, 2, 7, 4]).await?` gives one `Option<Tracked<Order>>` per position. Missing and hidden rows both yield `None`. Each copy of order 7 starts with the same revision. Editing one leaves the other intact. After one saves, the other is stale.
+
+A caller can use `Order::find_many(keys).under(&permit).await?` to check the whole question, including use of each key column as a filter. An empty request does no work. An implementation can split a large request only if all parts share one snapshot. The [composite key checks](../../poc/0/relational/tests/batch.rs) include borrowed strings, duplicates and a hidden translation.
+
 ## Restrict a read
 
 A caller can limit a source to a LinqR rule. Only narrower selections can follow. The store applies the rule and the partition before ordering or limiting the result.
