@@ -1,12 +1,16 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+#[cfg(feature = "blob")]
+pub mod blob;
 mod limit;
 pub mod provider;
 mod query;
 mod reaction;
 mod record;
 
+#[cfg(feature = "blob")]
+pub use blob::Blob;
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;

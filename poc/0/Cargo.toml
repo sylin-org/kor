@@ -1,5 +1,5 @@
 [workspace]
-members = ["domain", "completion", "staffing", "records", "questions", "relational", "document", "storage"]
+members = ["domain", "completion", "staffing", "records", "questions", "relational", "document", "storage", "placement"]
 exclude = ["direct"]
 resolver = "3"
 

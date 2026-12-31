@@ -67,6 +67,10 @@ impl<T: HasKey> Table<T> {
     pub(crate) fn local_requirements(&self, policy: &Policy<T>) -> Result<Vec<u8>, Error> {
         let dialect = self.db.dialect;
         let mut bytes = contract::describe(policy, dialect)?;
+        #[cfg(feature = "blob")]
+        for placement in &self.placements {
+            placement.describe(&mut bytes);
+        }
         for r in &self.reactions {
             bytes.extend([0xfd, 1, u8::from(r.transition == Transition::Enter)]);
             contract::segment(&mut bytes, r.name.as_bytes());

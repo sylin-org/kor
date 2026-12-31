@@ -12,6 +12,15 @@ use std::marker::PhantomData;
 
 use crate::{Error, Tenant};
 
+#[cfg(feature = "blob")]
+pub use crate::blob::fields as content_fields;
+
+/// Models without the content feature have no managed binary handles.
+#[cfg(not(feature = "blob"))]
+pub fn content_fields<T: HasKey>() -> Vec<FieldId> {
+    Vec::new()
+}
+
 /// Fields declared individually unique within the selected tenant.
 /// The provider chooses how to enforce this requirement across writers.
 pub fn unique_fields<T: HasKey>() -> impl Iterator<Item = &'static linqr::entity::ColumnDef> {
@@ -98,6 +107,17 @@ pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
 /// Apply the partition and any mandatory row rule before the first caller
 /// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
+    /// Attach readers for this observation's content before it becomes
+    /// editable. A projection never reaches this hook. A provider without
+    /// content support must refuse the model before accepting writes.
+    fn bind(&self, _tenant: Tenant, _record: &T) -> Result<(), Error> {
+        if content_fields::<T>().is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Incompatible)
+        }
+    }
+
     fn read(
         &self,
         tenant: Tenant,
@@ -133,6 +153,7 @@ pub enum Intent {
 /// Only the managed write path can submit this value. The provider can
 /// consume it once without copying binary fields.
 pub struct Proposal<'a, T: HasKey> {
+    pub(crate) record: &'a T,
     pub(crate) tenant: Tenant,
     pub(crate) values: Vec<Scalar>,
     pub(crate) intent: Intent,
@@ -140,6 +161,12 @@ pub struct Proposal<'a, T: HasKey> {
 }
 
 impl<'a, T: HasKey> Proposal<'a, T> {
+    /// Borrow the checked value to capture pending content before consuming
+    /// the scalar parameters with [`Self::into_parts`].
+    pub fn record(&self) -> &T {
+        self.record
+    }
+
     pub fn into_parts(self) -> (Tenant, Vec<Scalar>, Intent, &'a linqr::policy::Policy<T>) {
         (self.tenant, self.values, self.intent, self.policy)
     }

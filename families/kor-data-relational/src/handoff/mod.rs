@@ -95,6 +95,10 @@ impl Handoff {
         next: Table<T>,
         policy: &Policy<T>,
     ) -> Result<(), Error> {
+        // A row copy alone cannot transfer owned content.
+        if !kor_data::provider::content_fields::<T>().is_empty() {
+            return Err(Error::Unsupported);
+        }
         if !Arc::ptr_eq(&table.db.open, &self.from.open)
             || self
                 .bindings

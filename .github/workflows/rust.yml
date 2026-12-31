@@ -132,6 +132,15 @@ jobs:
           done
           tree=$(cargo tree --locked -p kor-storage --edges normal,build --prefix none)
           if grep -Eq '^(kor|kor-storage-file|kor-data|linqr) ' <<< "$tree"; then exit 1; fi
+      - name: Check binary fields with and without Storage
+        working-directory: poc/0
+        run: |
+          tree=$(cargo tree --locked -p p2-placement --prefix none)
+          if grep -Eq '^(kor-storage|kor-storage-file|kor-media|postgres|mongodb) ' <<< "$tree"; then exit 1; fi
+          cargo +1.89.0 test --locked -p p2-placement
+          cargo test --locked -p p2-placement
+          cargo +1.89.0 test --locked -p p2-placement --features storage
+          cargo test --locked -p p2-placement --features storage
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |
@@ -163,6 +172,13 @@ jobs:
           tree=$(cargo tree "${args[@]}" --prefix none)
           grep -q '^kor-data-sqlite ' <<< "$tree"
           grep -q '^kor-data-postgres ' <<< "$tree"
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings
+
+      - name: Restart both layouts on both databases
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p2-placement --all-features)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings

@@ -14,6 +14,8 @@ pub struct Table<T: HasKey> {
     pub(crate) layout: Arc<Layout>,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
     pub(crate) reactions: Vec<crate::reaction::Compiled<T>>,
+    #[cfg(feature = "blob")]
+    pub(crate) placements: Vec<crate::content::Placement>,
     model: PhantomData<fn() -> T>,
 }
 
@@ -87,6 +89,7 @@ impl Database {
         check_name(&name)?;
         if name.eq_ignore_ascii_case("__kor_writers")
             || name.to_ascii_lowercase().starts_with("__kor_work_")
+            || name.to_ascii_lowercase().starts_with("__kor_content_")
         {
             return Err(Error::Schema);
         }
@@ -135,6 +138,16 @@ impl Database {
             unique.push(vec![TENANT.into(), name]);
         }
         unique.sort();
+        let content = kor_data::provider::content_fields::<T>();
+        for id in &content {
+            let column = &columns[2 + usize::from(id.0)];
+            if !cfg!(feature = "blob")
+                || column.primary != 0
+                || unique.iter().any(|key| key.contains(&column.name))
+            {
+                return Err(Error::Unsupported);
+            }
+        }
         Ok(Table {
             db: self.clone(),
             layout: Arc::new(Layout {
@@ -144,6 +157,11 @@ impl Database {
             }),
             limit: None,
             reactions: Vec::new(),
+            #[cfg(feature = "blob")]
+            placements: content
+                .into_iter()
+                .map(crate::content::Placement::inline::<T>)
+                .collect(),
             model: PhantomData,
         })
     }
@@ -184,17 +202,17 @@ impl Layout {
         session: &mut dyn Session,
         dialect: Dialect,
         required: Vec<u8>,
-        work: Option<Layout>,
+        auxiliary: Vec<Layout>,
     ) -> Result<SchemaChange, Error> {
         let missing = session.columns(&self.name)?.is_empty();
         if missing {
             session.execute(&self.create(dialect), &[])?;
-            if let Some(work) = &work {
+            for work in &auxiliary {
                 session.execute(&work.create(dialect), &[])?;
             }
         }
         self.verify(session)?;
-        if let Some(work) = work {
+        for work in auxiliary {
             work.verify(session)?;
         }
         if missing {
@@ -259,6 +277,15 @@ impl Layout {
 }
 
 impl<T: HasKey> Table<T> {
+    pub(crate) fn auxiliary(&self) -> Result<Vec<Layout>, Error> {
+        let work = self.work_layout()?;
+        #[cfg(feature = "blob")]
+        if let Some(content) = self.content_layout()? {
+            return Ok(work.into_iter().chain([content]).collect());
+        }
+        Ok(work.into_iter().collect())
+    }
+
     pub(crate) fn requirements(&self, policy: &Policy<T>) -> Result<Vec<u8>, Error> {
         let mut bytes = self.local_requirements(policy)?;
         if let Some(limit) = &self.limit {
@@ -275,7 +302,16 @@ impl<T: HasKey> Table<T> {
     /// Check a table owned by somebody else. Never issue DDL.
     pub async fn verify(&self) -> Result<(), Error> {
         let layout = self.layout.clone();
-        self.db.run(move |session| layout.verify(session)).await
+        let auxiliary = self.auxiliary()?;
+        self.db
+            .run(move |session| {
+                layout.verify(session)?;
+                for table in auxiliary {
+                    table.verify(session)?;
+                }
+                Ok(())
+            })
+            .await
     }
 
     /// Create a missing table or check the existing one. Never rewrite it.
@@ -291,7 +327,7 @@ impl<T: HasKey> Table<T> {
             return Err(Error::Incompatible);
         }
         let required = self.local_requirements(policy)?;
-        let work = self.work_layout()?;
+        let work = self.auxiliary()?;
         self.db
             .transaction(move |session| layout.ensure(session, dialect, required, work))
             .await

@@ -135,7 +135,7 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [Immutable publication](../plans/prototype.md#p2-copy-evidence) stands alone. A provider that can open a version and conditionally publish a new one inherits streamed copy. The filesystem can replace the transfer within one binding. No part of this operation needs Data or Media.
 
-Field placement can now start with a narrower question. Which operation needs to open the bytes, and which owner can publish a new version? A title projection needs no content reader. A full record edit must preserve its content.
+[One field can use either placement](../plans/prototype.md#p2-placement-evidence). Data owns a binary value and its reader. The relational family can persist it alongside the row in a separate native table, so metadata reads skip the payload. Adding Storage gives the host a field-level choice. The record still owns the revision. An external version can outlive a rejected proposal, so safe cleanup needs evidence of ownership beyond the outcome of an individual save.
 
 ## App establishes the root scope
 

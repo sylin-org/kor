@@ -67,6 +67,31 @@ struct Order { id: i64, units: i64 }
 let _ = Order::query(|o| o.units > 0).distinct().all();
 ```
 
+## Keep binary content with a record
+
+Enable `kor-data/blob` and choose a store that supports [owned content](src/blob.rs). The model stays the same whether the host keeps the bytes in the database or in a separate object store.
+
+```rust
+# #[cfg(feature = "blob")]
+# mod example {
+use kor_data::{Blob, Record};
+
+#[kor::entity]
+struct Document {
+    title: String,
+    content: Blob,
+}
+
+async fn rename(id: DocumentId, title: String) -> Result<(), kor_data::Error> {
+    let mut document = Document::require(id).await?;
+    document.title = title;
+    document.save().await
+}
+# }
+```
+
+Renaming a document leaves its content unopened. To read the observed version in full, use `document.content.open().await?`. To replace it, assign `document.content = Blob::from(bytes)` and save. A concurrent replacement makes an older edit stale even if the title stayed the same.
+
 ## Look up several keys together
 
 `Order::find_many([7, 2, 7, 4]).await?` gives one `Option<Tracked<Order>>` per position. Missing and hidden rows both yield `None`. Each copy of order 7 starts with the same revision. Editing one leaves the other intact. After one saves, the other is stale.
@@ -124,5 +149,7 @@ Adapters that compile LinqR questions can enable `kor-data/store`. [The managed 
 ## Supply a store
 
 Implement [`Read<T>`](src/provider.rs) to answer the supplied question. An editable answer needs one observation of the full row and revision. Implement `Write<T>` separately. Data submits a checked proposal. A provider compares its required contract with the application's and changes the record atomically. Only return the new revision after commit. An uncertain outcome needs reconciliation. See the [relational family](../../families/kor-data-relational/README.md) for an implementation.
+
+For binary content, check the declared paths as well as `provider::content_fields::<T>()` before accepting the model. A version alone cannot preserve the bytes. Use `Proposal::record()` to capture pending bytes before consuming the scalar parameters. Attach each observed version's reader in `Read::bind`. Data calls it once per complete row before duplicating a lookup result. A scalar projection skips this step. Use `Blob::bind_from` with a private origin type when a subsequent write must verify where a handle came from.
 
 For [Cargo discovery](../../core/kor/README.md#choose-what-participates) give the library a plain dependency name such as `data`. This library supplies operations and has no automatic module entry point.

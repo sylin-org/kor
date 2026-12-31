@@ -129,9 +129,12 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
             }
             let id = reserve_id(s, to)?;
             for b in &tables.bindings {
-                let created =
-                    b.target
-                        .ensure(s, to, inactive(IN, id, &b.required), b.work.clone())?;
+                let created = b.target.ensure(
+                    s,
+                    to,
+                    inactive(IN, id, &b.required),
+                    b.work.clone().into_iter().collect(),
+                )?;
                 if created != SchemaChange::Created {
                     return Err(Error::Incompatible);
                 }

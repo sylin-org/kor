@@ -2,6 +2,8 @@
 
 //! KoR Prelude operations shared by the SQL adapters.
 
+#[cfg(feature = "blob")]
+mod content;
 mod contract;
 mod execute;
 mod handoff;

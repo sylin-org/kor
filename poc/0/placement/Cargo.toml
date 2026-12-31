@@ -1,0 +1,25 @@
+[package]
+name = "p2-placement"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+storage = ["kor-data-relational/storage", "dep:kor-storage-file", "dep:kor-storage"]
+postgres = ["p1-relational/postgres"]
+
+[dependencies]
+linqr.workspace = true
+kor = { workspace = true, features = ["entity"] }
+kor-data = { workspace = true, features = ["blob"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
+kor-storage = { path = "../../../pillars/kor-storage", optional = true }
+kor-storage-file = { path = "../../../adapters/kor-storage-file", optional = true }
+
+[dev-dependencies]
+p1-relational = { path = "../relational" }
+futures-executor = "0.3"
+
+[lints]
+workspace = true

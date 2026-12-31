@@ -82,3 +82,16 @@ A worker opens a fresh session on demand. One operation owns the session through
 A managed read places the tenant filter before the caller's window. One data statement retrieves both an editable value and its revision. Scalar projections request only the required columns. Catalog inspection is additional work. Keep the schema stable during reads. The catalog check and data query use separate statements. The current family accepts text, binary values, UUIDs, booleans and integers in the supported signed range. Unsupported shapes fail without an in-memory fallback.
 
 See [the shared checks](../../poc/0/relational/README.md#run-the-checks) and [remaining PoC work](../../docs/plans/prototype.md#p1b--swap-sqlite-and-postgresql).
+
+## Keep a binary field
+
+With the `blob` feature, a [`Blob`](../../pillars/kor-data/src/blob.rs) stays in the database. The `storage` feature adds one choice at the host.
+
+```rust,ignore
+let documents = db.table::<Document>()?;
+let documents = documents.external(|d| d.content, library)?;
+```
+
+Skip the second line for inline content. Both [hosts](../../poc/0/placement/README.md) use the same document and `save`. The model row carries the content version. A companion table keys each immutable version by tenant, field and version. It holds the byte count, placement and either native binary data or a reference to the library version. Inline bytes commit with the row. External publication finishes before the record transaction starts. A duplicate version requires matching bytes. The record still has to win its own revision or create check.
+
+A complete read binds a reader for the observed version. A title projection has no reader. An observed reference can be shared in the same binding, field and tenant. To copy bytes across bindings, explicitly open the source and supply a fresh value. Querying, sorting or indexing the private version is unsupported. The [handoff](src/handoff/mod.rs) also refuses these tables until it can move their content.

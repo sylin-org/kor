@@ -138,6 +138,10 @@ Use the [MongoDB fixture](poc/0/document/README.md#run-the-checks). The driver n
 
 Run the [copy checks](poc/0/storage/README.md) and `cargo test --locked -p kor-storage-file` with and without `--no-default-features`. A real directory is enough. Keep both the caller and provider independent of Data.
 
+### Test a record with binary content
+
+Run the [placement checks](poc/0/placement/README.md#run-the-checks) with the inline host, with Storage and with both engines. Keep the default dependency tree free of Storage. Reuse the same document declaration and run each phase in a fresh process.
+
 ### Other checks
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.

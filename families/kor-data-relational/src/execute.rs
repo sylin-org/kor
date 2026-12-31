@@ -11,6 +11,11 @@ use linqr_store::sql::{bind_relational_params, column_name, compile_relational};
 use std::collections::HashSet;
 
 impl<T: HasKey> Read<T> for Table<T> {
+    #[cfg(feature = "blob")]
+    fn bind(&self, tenant: Tenant, record: &T) -> Result<(), kor_data::Error> {
+        self.bind_content(tenant, record)
+    }
+
     fn read(
         &self,
         tenant: Tenant,

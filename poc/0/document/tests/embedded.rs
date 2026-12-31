@@ -37,6 +37,22 @@ struct PartialArticle {
     draft: Option<PartialDraft>,
 }
 
+#[entity]
+struct WithContent {
+    id: i64,
+    content: kor_data::Blob,
+}
+
+#[test]
+fn a_version_without_an_owner_for_the_bytes_is_incomplete() -> Test {
+    let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "embedded");
+    assert!(matches!(
+        db.named_collection::<WithContent>("files"),
+        Err(Error::Incomplete)
+    ));
+    Ok(())
+}
+
 #[test]
 fn an_embedded_value_cannot_silently_drop_a_field() -> Test {
     let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "embedded");

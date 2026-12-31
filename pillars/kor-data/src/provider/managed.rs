@@ -100,6 +100,20 @@ pub fn lower<T: HasKey>(
     tracked: bool,
 ) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
     let (meta, mut value) = fields::<T>()?;
+    // Runtime-selected fields and saved questions can bypass the typed
+    // proxy. Only the complete observation below may request a version.
+    let content = super::content_fields::<T>();
+    if !content.is_empty() {
+        let mut exposed = false;
+        let mut check = |field, _| exposed |= content.contains(&field);
+        question.plan().visit_columns(!tracked, &mut check);
+        if let Some(rule) = visible {
+            rule.visit_columns(false, check);
+        }
+        if exposed {
+            return Err(Error::Unsupported);
+        }
+    }
     let rule = Meta::try_rule(|m| m.tenant == tenant).map_err(|_| Error::Unsupported)?;
     let scope = Stored::<T>::plan()
         .select(|_| Visible::<Meta>(&meta, PhantomData))
@@ -198,5 +212,44 @@ mod tests {
         assert_eq!(boundaries, [None, Some(2), Some(3), Some(3), None]);
         let (plan, _) = lower(1, None, &Route::plan().find(8), Fetch::First, true).unwrap();
         assert_eq!(plan.output_types().len(), Route::LEAVES + 1);
+    }
+
+    #[cfg(feature = "blob")]
+    #[test]
+    fn only_complete_observations_may_request_a_content_version() {
+        use linqr::{Uuid, capture::Val};
+
+        #[kor::entity]
+        struct Document {
+            id: i64,
+            title: String,
+            content: crate::Blob,
+        }
+
+        let full = Document::plan().all();
+        let (plan, _) = lower(3, None, &full, Fetch::All, true).unwrap();
+        assert_eq!(plan.output_types().len(), Document::LEAVES + 1);
+        let titles = Document::plan().select(|d| d.title).all();
+        let (plan, _) = lower(3, None, &titles, Fetch::All, false).unwrap();
+        assert_eq!(plan.output_types().len(), 1);
+
+        let by_index = Document::plan()
+            .select_fields(&[Document::F_CONTENT])
+            .unwrap()
+            .all();
+        let version = || Val::<Uuid>::field(Document::F_CONTENT);
+        let by_type = Document::plan().select(|_| version()).all();
+        let ordered = Document::plan().order_by(|_| version()).all();
+        let restricted = Document::try_rule(|_| version().is_in([Uuid::NIL])).unwrap();
+        for result in [
+            lower(3, None, &full, Fetch::All, false),
+            lower(3, None, &by_index, Fetch::All, false),
+            lower(3, None, &by_type, Fetch::All, false),
+            lower(3, None, &ordered, Fetch::All, true),
+            lower(3, None, &restricted.all(), Fetch::All, true),
+            lower(3, Some(&restricted), &titles, Fetch::All, false),
+        ] {
+            assert!(matches!(result, Err(Error::Unsupported)));
+        }
     }
 }

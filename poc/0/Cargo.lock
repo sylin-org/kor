@@ -643,6 +643,7 @@ version = "0.0.0"
 dependencies = [
  "blocking",
  "kor-data",
+ "kor-storage",
  "linqr",
  "linqr-store",
 ]
@@ -1022,6 +1023,20 @@ dependencies = [
  "kor-data",
  "linqr",
  "p1-domain",
+]
+
+[[package]]
+name = "p2-placement"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-storage",
+ "kor-storage-file",
+ "linqr",
+ "p1-relational",
 ]
 
 [[package]]

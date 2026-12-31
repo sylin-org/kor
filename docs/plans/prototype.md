@@ -71,7 +71,11 @@ flowchart TD
     Data --> Doc["P1c · Document mapping and MongoDB"]
     Doc --> Cases["Shared saves, scopes, permissions and projections"]
     Common --> Cases
-    Common --> Placement["P2 · Place a document field two ways"]
+    P --> Objects["Storage · Publish immutable versions"]
+    Objects --> Files["Private files and optional native copy"]
+    Common --> Inline["P2 · Keep binary fields in SQL"]
+    Inline --> Placement["Place one field in a file library"]
+    Files --> Placement
     Placement --> Interrupted["P3 · Interrupt across stores"]
     Interrupted --> Asset["P4 · Stored assets and references"]
     Media --> Asset
@@ -111,7 +115,7 @@ This is evidence about the public LinqR 0.4.1 compiler. The experiment still kno
 
 ### P1 managed record evidence
 
-The [outside application](../../poc/0/relational/README.md) can use either adapter through [Data](../../pillars/kor-data/README.md). [Relational](../../families/kor-data-relational/README.md) maps the same complete question onto a stored value and its metadata. It handles an unrelated business key without a second model definition. A field that has no column stops the mapping before DDL. P2 still needs an independent representation for persisted fields outside the query.
+The [outside application](../../poc/0/relational/README.md) can use either adapter through [Data](../../pillars/kor-data/README.md). [Relational](../../families/kor-data-relational/README.md) maps the same complete question onto a stored value and its metadata. It handles an unrelated business key without a second model definition. A field that has no column stops the mapping before DDL. [P2](#p2-placement-evidence) separates the queryable metadata from the bytes.
 
 The [record cases](../../poc/0/relational/tests/records.rs) exercise a new store, a changed policy and an old writer. A changed literal matters even when the SQL shape stays the same. A separate audit finds a violation dating from before the change. A tenant restriction precedes a limit, projections carry no revision, and an unrelated edit preserves a binary field. The [expression cases](../../poc/0/relational/tests/expressions.rs) distinguish UTF-8 byte lengths from character counts. The [process test](../../poc/0/relational/tests/process.rs) forces both editors to read first. The loser keeps the proposal and fails again after the winner commits.
 
@@ -260,6 +264,16 @@ Test the [family default for object copy](../architecture/capability-families.md
 ### P2 copy evidence
 
 [Storage](../../pillars/kor-storage/README.md) takes a reader, a fresh version and a library. The [file provider](../../adapters/kor-storage-file/README.md) supplies the directory identity, the conditional publication and an optional native copy. The [two feature builds](../../poc/0/storage/README.md) use the same caller. On Rust 1.89 and stable the native operation opened zero streams through the provider. Removing the shortcut cost one open per attempt and preserved the bytes, length and collision behavior. An explicit same-binding requirement rejected a reopened directory and a different directory before either side did I/O. The provider tests also inject a read error after a prefix and race two first openers.
+
+### P2 placement evidence
+
+[One document](../../poc/0/placement/src/lib.rs) supplies a title and a `Blob`. The [same test](../../poc/0/placement/tests/placement.rs) starts four processes in succession on file-backed SQLite and PostgreSQL. They create, rename, replace and reopen the document. The title projection, complete metadata read and title edit transfer no payload. An explicit open transfers one payload. A stale content-only replacement fails. The old handle still reads its original version and the caller keeps the rejected proposal.
+
+[The separate retry test](../../poc/0/placement/tests/versions.rs) reuses one logical version with different bytes of equal length. Neither engine replaces the winner. A second create with identical content still conflicts on the record key. A second record can share an observed version in the same binding and tenant. A foreign tenant cannot attach it.
+
+[Run both builds](../../poc/0/placement/README.md#run-the-checks). The inline build has no Storage, Media or PostgreSQL dependency. The external build adds the file library. One writer contract records the chosen placement of each field. A different library fails that contract and cannot open the old bytes. A title projection remains a string. A document driver that cannot preserve a binary field [rejects the mapping](../../poc/0/document/tests/embedded.rs). The relational handoff refuses these tables before it can retire a writer.
+
+The [relational implementation](../../families/kor-data-relational/README.md#keep-a-binary-field) reuses the original revision check for both types of edit. Saving a detached value with bytes may try to publish them again. Reopening the record lets metadata edits carry just its reference. P2 leaves unused external preparations and historical versions in place. P3 must establish who can reclaim them.
 
 ## P3 · Interrupt a save across two stores
 

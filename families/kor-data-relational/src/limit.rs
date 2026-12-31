@@ -105,8 +105,8 @@ impl<P: Record, C: Record> Related<P, C> {
         let bound = self.bound.clone();
         let p = self.parent.requirements(parent)?;
         let c = self.children.requirements(children)?;
-        let parent_work = self.parent.work_layout()?;
-        let child_work = self.children.work_layout()?;
+        let parent_work = self.parent.auxiliary()?;
+        let child_work = self.children.auxiliary()?;
         self.parent
             .db
             .transaction(move |session| {
@@ -139,8 +139,8 @@ impl<P: Record, C: Record> Related<P, C> {
         let old_c = self.children.local_requirements(children)?;
         let p = self.parent.requirements(parent)?;
         let c = self.children.requirements(children)?;
-        let parent_work = self.parent.work_layout()?;
-        let child_work = self.children.work_layout()?;
+        let parent_work = self.parent.auxiliary()?;
+        let child_work = self.children.auxiliary()?;
         self.parent
             .db
             .transaction(move |session| {

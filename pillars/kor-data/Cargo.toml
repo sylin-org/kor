@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
+blob = ["kor/entity"]
 store = ["dep:linqr-store"]
 guard = ["linqr/guard"]
 

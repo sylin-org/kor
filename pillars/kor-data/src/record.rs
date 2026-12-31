@@ -129,8 +129,10 @@ impl<T: HasKey> Row<T> {
                     .ok_or(Error::Decode)
             })
             .collect::<Result<_, _>>()?;
+        let value = decode(self.data.values)?;
+        self.source.read.bind(self.tenant, &value)?;
         Ok(Tracked {
-            value: decode(self.data.values)?,
+            value,
             receipt: Receipt {
                 revision,
                 tenant: self.tenant,
@@ -217,7 +219,9 @@ impl fmt::Display for Error {
             Self::Conflict => {
                 f.write_str("The write conflicted. Read the current record before retrying.")
             }
-            Self::Incompatible => f.write_str("The store requires a different write contract."),
+            Self::Incompatible => {
+                f.write_str("The model and store disagree. Check the mapping and installed rules.")
+            }
             Self::UnknownCommit => {
                 f.write_str("The commit result is unknown. Reconcile before retrying.")
             }
@@ -313,6 +317,7 @@ async fn commit<T: Record>(
     })?;
     let revision = writer
         .write(Proposal {
+            record: value,
             tenant,
             values,
             intent,

@@ -1,0 +1,178 @@
+#![forbid(unsafe_code)]
+
+mod observe;
+
+use futures_executor::block_on;
+use kor::{App, prelude::*};
+use kor_data::{Error, Manage, Record, Tenant};
+use kor_data_relational::{Database, Table};
+use observe::Reads;
+use p2_placement::{Document, DocumentId};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+const ORIGINAL: &[u8] = b"original\0\xff";
+const REPLACEMENT: &[u8] = b"replaced\xff\0";
+const TENANT: Tenant = Tenant(19);
+
+#[test]
+fn restart() -> Test {
+    if let Some(root) = env::var_os("KOR_PLACEMENT_DIR") {
+        let root = PathBuf::from(root);
+        let phase = env::var("KOR_PLACEMENT_PHASE")?;
+        block_on(run(
+            &phase,
+            p1_relational::sqlite(&root),
+            &root.join("sqlite"),
+        ))?;
+        #[cfg(feature = "postgres")]
+        block_on(run(
+            &phase,
+            p1_relational::postgres(),
+            &root.join("postgres"),
+        ))?;
+        fs::write(root.join(phase), [])?;
+        return Ok(());
+    }
+
+    let dir = p1_relational::scratch()?;
+    for phase in ["create", "rename", "replace", "verify"] {
+        let status = Command::new(env::current_exe()?)
+            .args(["--exact", "restart", "--nocapture"])
+            .env("KOR_PLACEMENT_DIR", dir.path())
+            .env("KOR_PLACEMENT_PHASE", phase)
+            .status()?;
+        assert!(status.success(), "{phase} exited with {status}");
+        assert!(dir.path().join(phase).is_file());
+    }
+    dir.close()?;
+    Ok(())
+}
+
+async fn run(phase: &str, db: Database, _directory: &Path) -> Test {
+    let reads = Reads::default();
+    let inline = reads.database(&db).named_table::<Document>("inline_docs")?;
+    exercise(phase, inline, &reads).await?;
+
+    #[cfg(feature = "storage")]
+    {
+        let mut activity = Reads::default();
+        let files = activity.files(_directory).await?;
+        let table = activity
+            .database(&db)
+            .named_table::<Document>("file_docs")?
+            .external(|d| d.content, files.clone())?;
+        exercise(phase, table, &activity).await?;
+        if phase == "verify" {
+            let other = kor_storage_file::open(_directory.join("other")).await?;
+            wrong_binding(
+                db.named_table::<Document>("file_docs")?
+                    .external(|d| d.content, other)?,
+            )
+            .await?;
+            wrong_binding(db.named_table::<Document>("file_docs")?).await?;
+            wrong_binding(
+                db.named_table::<Document>("inline_docs")?
+                    .external(|d| d.content, files)?,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
+    if phase == "create" {
+        table.ensure().await?;
+    }
+    let app = App::builder().store(table).build()?;
+    app.scope(async {
+        match phase {
+            "create" => {
+                let saved = new!(Document {
+                    title: "Draft".into(),
+                    content: ORIGINAL.into()
+                })
+                .save()
+                .await?;
+                let duplicate = Document {
+                    id: saved.id,
+                    title: "Collision".into(),
+                    content: REPLACEMENT.into(),
+                };
+                let refused = duplicate.save().await.err().unwrap();
+                assert!(matches!(refused.reason, Error::Conflict));
+                assert_eq!(&*refused.proposal.content.open().await?, REPLACEMENT);
+            }
+            "rename" => {
+                let titles: Vec<String> = Document::query(|d| d.title == "Draft")
+                    .select(|d| d.title)
+                    .all()
+                    .await?;
+                assert_eq!(titles, ["Draft"]);
+                reads.expect(0);
+                let mut draft = Document::query(|d| d.title == "Draft")
+                    .first()
+                    .await?
+                    .unwrap();
+                reads.expect(0);
+                draft.title = "Filed".into();
+                draft.save().await?;
+                reads.expect(0);
+                assert_eq!(&*draft.content.open().await?, ORIGINAL);
+                reads.expect(1);
+            }
+            "replace" => {
+                let row = Document::query(|d| d.title == "Filed")
+                    .first()
+                    .await?
+                    .unwrap();
+                let mut rows = Document::find_many([row.id, DocumentId::fresh(), row.id]).await?;
+                let [Some(first), None, Some(stale)] = rows.as_mut_slice() else {
+                    panic!("expected two independent observations and one missing key");
+                };
+                reads.expect(0);
+                first.content = REPLACEMENT.into();
+                first.save().await?;
+                // A content-only write invalidates the other observation of the same title.
+                assert_eq!(first.title, stale.title);
+                stale.content = b"proposal".as_slice().into();
+                assert!(matches!(stale.save().await, Err(Error::Conflict)));
+                assert_eq!(&*stale.content.open().await?, b"proposal");
+                assert_eq!(&*row.content.open().await?, ORIGINAL);
+            }
+            "verify" => {
+                let rows = Document::records().all().await?;
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].title, "Filed");
+                reads.expect(0);
+                assert_eq!(&*rows[0].content.open().await?, REPLACEMENT);
+                reads.expect(1);
+            }
+            _ => panic!("unknown phase {phase}"),
+        }
+        Test::Ok(())
+    })
+    .with(TENANT)
+    .await?
+}
+
+#[cfg(feature = "storage")]
+async fn wrong_binding(table: Table<Document>) -> Test {
+    assert!(table.ensure().await.is_err());
+    let app = App::builder().store(table).build()?;
+    app.scope(async {
+        let mut row = Document::query(|d| d.title == "Filed")
+            .first()
+            .await?
+            .unwrap();
+        assert!(matches!(row.content.open().await, Err(Error::RouteChanged)));
+        row.title = "Wrong binding".into();
+        assert!(row.save().await.is_err());
+        Test::Ok(())
+    })
+    .with(TENANT)
+    .await?
+}

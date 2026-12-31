@@ -1,0 +1,90 @@
+# PoC 0 / P2 · One document, two places for the bytes
+
+The [document](src/lib.rs) has a title and a binary field. A writer can replace the bytes, edit the title independently and open the version it read. The host chooses where the bytes live.
+
+```rust
+use kor::{App, prelude::*};
+use kor_data::{Manage, Record};
+use kor_data_relational::Database;
+use p2_placement::Document;
+
+async fn save(db: Database) -> Result<(), Box<dyn std::error::Error>> {
+    let documents = db.table::<Document>()?;
+    documents.ensure().await?;
+    let app = App::builder().store(documents).build()?;
+
+    app.scope(async {
+        let draft = new!(Document {
+            title: "Notes".into(),
+            content: vec![0, 1, 255].into(),
+        }).save().await?;
+        let mut document = Document::require(draft.id).await?;
+        document.title = "Minutes".into();
+        document.save().await?;
+        assert_eq!(&*document.content.open().await?, &[0, 1, 255]);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }).await??;
+    Ok(())
+}
+```
+
+For a file library, enable `storage` and change the host's table declaration. Use a dedicated directory and retain its identity file when moving it.
+
+```rust
+# #[cfg(feature = "storage")]
+# async fn bind(db: kor_data_relational::Database, directory: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+# use p2_placement::Document;
+let library = kor_storage_file::open(directory).await?;
+let documents = db.table::<Document>()?.external(|d| d.content, library)?;
+# documents.ensure().await?;
+# Ok(())
+# }
+```
+
+The [tests](tests/placement.rs) restart the application between creation, a title edit, a content replacement and the final read. The [observers](tests/observe/mod.rs) delegate to real database sessions and files. They check that a title query and edit leave the payload alone. An explicit `content.open()` reads the observed version.
+
+A projected title is an ordinary string. Only a complete observation can save an edit.
+
+```compile_fail,E0599
+use kor::prelude::*;
+use kor_data::Record;
+use p2_placement::Document;
+
+async fn edit_projection() -> Result<(), kor_data::Error> {
+    let title = Document::query(|d| d.title == "Notes")
+        .select(|d| d.title).first().await?.unwrap();
+    title.save().await?;
+    Ok(())
+}
+```
+
+## What the host supplies
+
+Both placements use `kor` with `entity`, LinqR, and `kor-data` and `kor-data-relational` with `blob`. Choose the [SQLite](../../../adapters/kor-data-sqlite/README.md) or [PostgreSQL](../../../adapters/kor-data-postgres/README.md) adapter. The database records the document's title, identity and revision, the tenant and an immutable content version.
+
+| Host choice | Where the bytes live | Additional dependencies |
+| --- | --- | --- |
+| Inline | A companion table in the same database. A save commits the bytes and record together. | None |
+| External | A file library selected for `Document::content`. The database retains the reference. | `kor-data-relational/storage`, `kor-storage` and `kor-storage-file` |
+
+The [test package](Cargo.toml) reuses [P1's temporary databases](../relational/src/lib.rs) and uses `futures-executor` to run the hosts. A new process opens each binding for each step. Changing the binding can leave titles readable while preventing content access and writes. A failed external save can leave an unreferenced object. [P3](../../../docs/plans/prototype.md#p3--interrupt-a-save-across-two-stores) covers recovery across stores.
+
+## Run the checks
+
+From the repository root, run SQLite alone first. Inspect its dependency tree before enabling the file library.
+
+```sh
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --no-default-features
+cargo tree --locked --manifest-path poc/0/Cargo.toml -p p2-placement --no-default-features
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --features storage
+```
+
+For PostgreSQL, cache the image once. The [helper](../../../scripts/check_postgres.py) creates a fresh server for each command. Both commands also run SQLite.
+
+```sh
+docker pull postgres:17-alpine
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --features postgres
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --all-features
+```
+
+Run each test command with `cargo +1.89.0 test` as well. [Reused IDs](tests/versions.rs) exercise equal-length content collisions, duplicate creates and a change of tenant.

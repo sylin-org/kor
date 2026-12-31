@@ -18,6 +18,7 @@ pub(crate) fn describe<T: HasKey>(policy: &Policy<T>, dialect: Dialect) -> Resul
     let layout = schema_fingerprint(T::schema(), "kor/relational/1", column_name)
         .map_err(|_| Error::Schema)?;
     let required = policy.passing();
+    check_fields(&required)?;
     let (plan, params) =
         lower_to_physical(None, &required, Fetch::All).map_err(|_| Error::Unsupported)?;
     let compiled = compile_relational(&plan, dialect, false).map_err(|_| Error::Unsupported)?;
@@ -145,10 +146,23 @@ pub(crate) fn change(
     Ok(())
 }
 
+fn check_fields<T: HasKey>(rule: &linqr::Rule<T>) -> Result<(), Error> {
+    let content = kor_data::provider::content_fields::<T>();
+    if !content.is_empty() {
+        let mut opaque = false;
+        rule.visit_columns(false, |id, _| opaque |= content.contains(&id));
+        if opaque {
+            return Err(Error::Unsupported);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn predicate<T: HasKey>(
     rule: &linqr::Rule<T>,
     dialect: Dialect,
 ) -> Result<(linqr_store::sql::ChunkList, Vec<Value>), Error> {
+    check_fields(rule)?;
     let (chunks, recipes, params) = linqr_store::sql::compile_relational_where(
         rule,
         dialect,

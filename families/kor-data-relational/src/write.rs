@@ -10,6 +10,8 @@ use linqr_store::sql::{check_relational_scalar, scalar_to_relational};
 
 impl<T: HasKey> Write<T> for Table<T> {
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
+        #[cfg(feature = "blob")]
+        let content = self.content(proposal.record());
         let (tenant, values, intent, policy) = proposal.into_parts();
         let db = self.db.clone();
         let dialect = db.dialect();
@@ -22,6 +24,8 @@ impl<T: HasKey> Write<T> for Table<T> {
             let changes = changes?;
             let params = bind::<T>(tenant, values, intent, dialect)?;
             let sql = statement(&layout, intent, dialect);
+            #[cfg(feature = "blob")]
+            let content = crate::content::prepare(content?, tenant).await?;
             db.transaction(move |session| {
                 layout.verify(session)?;
                 contract::check(session, dialect, &layout.name, &description)?;
@@ -36,6 +40,10 @@ impl<T: HasKey> Write<T> for Table<T> {
                 let stamp = revision(&rows, intent)?;
                 if let (Some(limit), Some(parent)) = (limit, affected) {
                     limit.check(session, tenant, parent)?;
+                }
+                #[cfg(feature = "blob")]
+                if let Some(content) = content {
+                    content.commit(session, dialect, tenant)?;
                 }
                 if let Some(prior) = prior {
                     prior.reconcile(session, stamp)?;
