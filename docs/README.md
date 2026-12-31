@@ -43,7 +43,7 @@ The [seven founding laws](../VISION.md#seven-founding-laws) guide the design. Th
 
 ## Development sequence
 
-[F11.1](plans/foundation.md#f111-verification) lets one constructor declare the inputs shared by several roles. See [how contributors fit together](architecture/capability-graph.md#how-contributors-fit-together) and [what each feature costs](architecture/capability-graph.md#what-each-feature-costs). [F12.0](plans/foundation.md#f120--find-the-first-missing-capability) starts with the public API an external author has today.
+[F11.1](plans/foundation.md#f111-verification) lets one constructor declare the inputs shared by several roles. See [how contributors fit together](architecture/capability-graph.md#how-contributors-fit-together) and [what each feature costs](architecture/capability-graph.md#what-each-feature-costs). [F12.0](plans/foundation.md#f120-verification) records what a [separate command host](../core/kor/tests/extensions/Cargo.toml) achieved with the public API and which decisions must come earlier.
 
 1. [Application foundation, F0 to F12](plans/foundation.md). Progress in [horizontal capability waves](plans/foundation.md#capability-waves). Follow the [F0 dependency graph](plans/f0-root-scope.md#dependency-graph) from an empty host and reusable definitions to independent installations, reconcile nested addressing and scoped async resources, test [demand-driven watches](plans/foundation.md#watch-acceptance-cases), and prove cross-contributor connectors before introducing pillars.
 2. [PoC 0](plans/prototype.md). Challenge the foundation with independent frameworks and [compare SQLite and PostgreSQL](plans/prototype.md#p1b--swap-sqlite-and-postgresql).

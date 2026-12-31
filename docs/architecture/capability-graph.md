@@ -92,7 +92,7 @@ flowchart LR
 | Explain an application's choices | Detached LinqR rows and an optional reader | Can the host explain a selected fallback and its consequences without rendering a report? |
 | React to a change | Each watch keeps its own filter over a source | Can another author reuse the source without changing the publisher? |
 
-The last four questions guide [F12.0](../plans/foundation.md#f120--find-the-first-missing-capability). Start with the public contracts. Keep target-specific interpretation with the contributor that defines it.
+[F12.0](../plans/foundation.md#f120-verification) exercised the existing public contracts. The [regional key and path](../../core/kor/tests/extensions/tests/context.rs) require no new scope machinery. The host and command target both need information before installation. In F12.1 the host needs the actual selections, while the target needs the visible declarations in its own branch. The target owns the meaning of a conflict.
 
 ## App establishes the root scope
 

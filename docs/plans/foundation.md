@@ -6,7 +6,7 @@
 
 Start with the application the author wants to run. Add an independently published capability and ask what had to change in `main.rs`. One Cargo declaration should usually suffice. An embedded host should be able to choose a smaller set. Both hosts must be able to explain what loaded and keep a question about it open only while someone wants the answer.
 
-**[F11.1 implemented](#f111-verification) · [F12.0 next](#f120--find-the-first-missing-capability).** The F0 through F11 checkpoint is `f311e01`. After the [contributor review](../study/f11-contributor-review.md), an author can declare the inputs for several roles in [one constructor](../../core/kor/README.md#publish-a-contributor).
+[F12.0](#f120-verification) tested the public API in a [separate workspace](../../core/kor/tests/extensions/Cargo.toml). [F12.1](#f121--close-only-demonstrated-gaps) is next. An application can already pass typed facts to independent consumers. Two decisions need to happen earlier, before installation callbacks run.
 
 ## Capability waves
 
@@ -559,6 +559,18 @@ Start outside Core. Use the public API as it stands. For each case, record what 
 | Extend a subject owned by another crate | Install a target twice. Give one installation two local extensions and the other zero. Try ordinary values, `values::<T>()`, `Vec<&T>`, a function returning an immutable result and startup retention. | A vector needs at least one source. An empty iterator can be valid. Startup runs later than build. Identify which case needs earlier validation or publication, which extension supplied each input, and whether removing one leaves its sibling intact. |
 
 Reverse declaration order. Preserve explicit choices. Reject conflicting contributions with both origins when the target's rules require uniqueness. Let the target define meaningful order, including cases where order matters. Compare removal against a rebuilt host. `explain().without(...)` follows selected routes. `if_removed(...)` rechecks requirements. Neither executes the contributor's Rust to predict its meaning.
+
+### F12.0 verification
+
+The command host depends on [one target](../../core/kor/tests/extensions/commands/src/lib.rs). The [indexer](../../core/kor/tests/extensions/indexer/src/lib.rs) and [archive](../../core/kor/tests/extensions/archive/src/lib.rs) each offer one command. Neither imports the other. All four packages use F11.1 unchanged.
+
+- [Region](../../core/kor/tests/extensions/tests/context.rs) travelled from the host, a nested installation and a request to both authors. The key `east:record:42` and path `east/records/42.json` survived a suspension while a second app used `west`. Cancellation ran cleanup in the request's region. `requiring::<Region>()` rejected a missing fact before polling the body. Only the operation needs to know that requirement. Keep `Scope` as it is.
+- [Host choices](../../core/kor/tests/extensions/tests/choices.rs) worked with ordinary typed inputs. A preview required `Development`. A local worker required `AllowLocal`. Neither supplied `DurableQueue`. Missing support stopped build before the installation callback sent a message. A selected acquisition presented a different problem. `bind` correctly refused the fallible route. Its structured selection was available only after that message had been sent.
+- [Command assembly](../../core/kor/tests/extensions/tests/assembly.rs) worked at the root with `values::<Command>()`, even for zero commands. A nested consumer could gather private commands with `Vec<&Command>`. Installing it in an empty sibling failed because that parameter promises at least one item. Two conflicting commands produced both origins at startup, after the installation callback. The target needs its own view of the visible declarations, including the empty set, before installation.
+
+All ten checks passed on Rust 1.89.0 and stable 1.100.1 with reporting both on and off. Both configurations compiled for WebAssembly. The tests caught four changes in a disposable copy. One ignored the development requirement, one replaced the request region, one erased the second origin and one chose a default by registration order.
+
+The next checks should demonstrate a host inspecting the actual choices once and a target publishing a checked result from local declarations. Leave the meaning of each choice to its author.
 
 ### F12.1 · Close only demonstrated gaps
 

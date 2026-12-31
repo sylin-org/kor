@@ -52,7 +52,7 @@ RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --all-features --no-deps
 cargo audit
 ```
 
-The [independent host](core/kor/tests/regions/Cargo.toml) checks what separate contributors can build through the public API. It has its own workspace and lockfile. Run its checks separately.
+Run the following checks for both the [regional host](core/kor/tests/regions/Cargo.toml) and the [command host](core/kor/tests/extensions/Cargo.toml). Each has a separate workspace and lockfile. Set `manifest=core/kor/tests/extensions/Cargo.toml` for the second run. Its optional feature turns on reporting.
 
 ```sh
 manifest=core/kor/tests/regions/Cargo.toml
