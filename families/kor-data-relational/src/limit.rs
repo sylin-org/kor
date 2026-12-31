@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use kor_data::{CountLimit, Entity, Record, Tenant, provider::Intent};
 use linqr::policy::Policy;
-use linqr_store::sql::{bind_relational_params, compile_relational_where};
 
 use crate::mapping::{Layout, TENANT, quote, slot};
 use crate::{Database, Dialect, Error, SchemaChange, Session, Table, Value, contract};
@@ -104,11 +103,17 @@ impl<P: Record, C: Record> Related<P, C> {
         let bound = self.bound.clone();
         let p = self.parent.requirements(parent)?;
         let c = self.children.requirements(children)?;
+        let parent_work = self.parent.work_layout()?;
+        let child_work = self.children.work_layout()?;
         self.parent
             .db
             .transaction(move |session| {
-                let first = bound.parent.ensure(session, bound.dialect, p)?;
-                let second = bound.children.ensure(session, bound.dialect, c)?;
+                let first = bound
+                    .parent
+                    .ensure(session, bound.dialect, p, parent_work)?;
+                let second = bound
+                    .children
+                    .ensure(session, bound.dialect, c, child_work)?;
                 if first != second {
                     // A missing half of an installed pair needs deliberate repair.
                     return Err(Error::Incompatible);
@@ -128,15 +133,20 @@ impl<P: Record, C: Record> Related<P, C> {
     pub async fn adopt_with(&self, parent: &Policy<P>, children: &Policy<C>) -> Result<(), Error> {
         let bound = self.bound.clone();
         let dialect = bound.dialect;
-        let old_p = contract::describe(parent, dialect)?;
-        let old_c = contract::describe(children, dialect)?;
+        let old_p = self.parent.local_requirements(parent)?;
+        let old_c = self.children.local_requirements(children)?;
         let p = self.parent.requirements(parent)?;
         let c = self.children.requirements(children)?;
+        let parent_work = self.parent.work_layout()?;
+        let child_work = self.children.work_layout()?;
         self.parent
             .db
             .transaction(move |session| {
                 bound.parent.verify(session)?;
                 bound.children.verify(session)?;
+                for work in [parent_work, child_work].into_iter().flatten() {
+                    work.verify(session)?;
+                }
                 contract::change(session, dialect, &bound.parent.name, old_p, p)?;
                 contract::change(session, dialect, &bound.children.name, old_c, c)?;
                 bound.audit(session, None)?.require()
@@ -165,12 +175,8 @@ impl Bound {
         rule: CountLimit<P, C>,
     ) -> Result<Self, Error> {
         let dialect = p.db.dialect;
-        let (chunks, recipes, params) =
-            compile_relational_where(rule.rows(), dialect, linqr_store::StorageError::unsupported)
-                .map_err(|_| Error::Unsupported)?;
+        let (chunks, values) = contract::predicate(rule.rows(), dialect)?;
         let predicate = chunks.render(dialect.capabilities().placeholder_style);
-        let values =
-            bind_relational_params(&recipes, &params, dialect).map_err(|_| Error::Unsupported)?;
         // Two leading physical columns hold the tenant and revision.
         let key = 2 + usize::from(P::KEY_FIELDS[0].0);
         let capacity = 2 + usize::from(rule.capacity().0);
@@ -245,21 +251,7 @@ impl Bound {
                 .collect::<Vec<_>>()
                 .join(", ");
             let mut keys = Vec::new();
-            let filter = layout
-                .columns
-                .iter()
-                .enumerate()
-                .filter(|(_, col)| col.primary != 0)
-                .map(|(i, col)| {
-                    keys.push(params[i].clone());
-                    format!(
-                        "{} = {}",
-                        quote(&col.name),
-                        slot(self.dialect, keys.len() - 1)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" AND ");
+            let filter = layout.key_filter(self.dialect, params, &mut keys);
             let sql = format!(
                 "SELECT {selected} FROM {} WHERE {filter}",
                 quote(&layout.name)

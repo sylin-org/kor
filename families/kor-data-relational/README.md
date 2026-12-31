@@ -39,6 +39,23 @@ The [host](../../poc/0/relational/tests/capacity_process.rs) selects one real da
 
 For existing, independently managed tables, `roster.audit().await?` counts missing owners and owners over capacity across all tenants. `roster.adopt().await?` checks both old writer contracts, replaces them and repeats the audit in one transaction. A refusal rolls back both changes. Use `ensure_with` or `adopt_with` to preserve local rules on each model. Old applications cannot keep writing through the earlier managed bindings. Direct SQL outside KoR needs its own coordination.
 
+## Commit work with the record
+
+```rust,ignore
+let todos = db.table::<Todo>()?
+    .with(on_enter("reminder", Todo::pending()))?
+    .with(on_exit("completed", Todo::pending()))?;
+todos.ensure().await?;
+let work = todos.outbox()?;
+let app = App::builder().store(todos).build()?;
+```
+
+Ordinary saves now record required work in the same transaction, even with zero listeners. [The family](src/reaction.rs) compares membership before and after the write. A create begins outside every condition. An upsert checks for an existing row. The predicates share a scoped statement for each image. If enqueueing fails the record stays unchanged.
+
+[`work.pending().await?`](src/outbox.rs) reads every tenant's pending requests for this binding. Keep this administrative reader at the host. It never claims, executes or acknowledges a request. An ordinary table without reactions creates no work table and issues no membership reads.
+
+This version installs reactions on a fresh table. Changing the required names, transitions or bound arguments calls for an explicit migration. Registration order is immaterial. The family reserves the `__kor_work_` prefix. The combined name must fit 63 bytes. Preserve the existing requests when moving a table.
+
 ## Supply a session
 
 Implement `Session` for one native connection and pass its opener and dialect to `Database::new`. The family supplies [mapping](src/mapping.rs), [question translation](src/read.rs), [read execution](src/execute.rs), [conditional writes](src/write.rs) and transaction handling. LinqR and `linqr-store` supply the compiler. The adapters connect directly to their respective driver libraries.

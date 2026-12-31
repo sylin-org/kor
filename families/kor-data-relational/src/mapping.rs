@@ -6,20 +6,21 @@ use linqr::entity::ColType;
 use linqr::{HasKey, policy::Policy};
 use linqr_store::sql::{column_name, table_name};
 
-use crate::{Column, Database, Dialect, Error, Session};
+use crate::{Column, Database, Dialect, Error, Session, Value};
 
 /// A table choice for one model. Construction does not open the store.
 pub struct Table<T> {
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
+    pub(crate) reactions: Vec<crate::reaction::Compiled>,
     model: PhantomData<fn() -> T>,
 }
 
 pub(crate) struct Layout {
     pub name: String,
     pub columns: Vec<Column>,
-    unique: Vec<Vec<String>>,
+    pub(crate) unique: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn native(ty: ColType, dialect: Dialect) -> Result<String, Error> {
+pub(crate) fn native(ty: ColType, dialect: Dialect) -> Result<String, Error> {
     use ColType::*;
     use Dialect::{Postgres, SqliteHeadless};
     Ok(match (ty, dialect) {
@@ -83,7 +84,9 @@ impl Database {
         crate::read::fields::<T>()?;
         let name = name.into();
         check_name(&name)?;
-        if name.eq_ignore_ascii_case("__kor_writers") {
+        if name.eq_ignore_ascii_case("__kor_writers")
+            || name.to_ascii_lowercase().starts_with("__kor_work_")
+        {
             return Err(Error::Schema);
         }
         let mut columns = Vec::new();
@@ -139,6 +142,7 @@ impl Database {
                 unique,
             }),
             limit: None,
+            reactions: Vec::new(),
             model: PhantomData,
         })
     }
@@ -151,26 +155,57 @@ impl Layout {
         keys
     }
 
+    /// Bind the full identity in primary key order, after any predicate arguments.
+    pub(crate) fn key_filter(
+        &self,
+        dialect: Dialect,
+        proposal: &[Value],
+        params: &mut Vec<Value>,
+    ) -> String {
+        let mut keys = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.primary != 0)
+            .collect::<Vec<_>>();
+        keys.sort_by_key(|(_, c)| c.primary);
+        keys.into_iter()
+            .map(|(i, c)| {
+                params.push(proposal[i].clone());
+                format!("{} = {}", quote(&c.name), slot(dialect, params.len() - 1))
+            })
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    }
+
     pub(crate) fn ensure(
         &self,
         session: &mut dyn Session,
         dialect: Dialect,
         required: Vec<u8>,
+        work: Option<Layout>,
     ) -> Result<SchemaChange, Error> {
         let missing = session.columns(&self.name)?.is_empty();
         if missing {
             session.execute(&self.create(dialect), &[])?;
-            contract::install(session, dialect, &self.name, required)?;
-        } else {
-            self.verify(session)?;
-            contract::check(session, dialect, &self.name, &required)?;
-            return Ok(SchemaChange::Unchanged);
+            if let Some(work) = &work {
+                session.execute(&work.create(dialect), &[])?;
+            }
         }
         self.verify(session)?;
-        Ok(SchemaChange::Created)
+        if let Some(work) = work {
+            work.verify(session)?;
+        }
+        if missing {
+            contract::install(session, dialect, &self.name, required)?;
+            Ok(SchemaChange::Created)
+        } else {
+            contract::check(session, dialect, &self.name, &required)?;
+            Ok(SchemaChange::Unchanged)
+        }
     }
 
-    fn create(&self, dialect: Dialect) -> String {
+    pub(crate) fn create(&self, dialect: Dialect) -> String {
         let fields = self
             .columns
             .iter()
@@ -224,7 +259,7 @@ impl Layout {
 
 impl<T: HasKey> Table<T> {
     pub(crate) fn requirements(&self, policy: &Policy<T>) -> Result<Vec<u8>, Error> {
-        let mut bytes = contract::describe(policy, self.db.dialect)?;
+        let mut bytes = self.local_requirements(policy)?;
         if let Some(limit) = &self.limit {
             limit.attach(&self.layout, &mut bytes);
         }
@@ -254,9 +289,10 @@ impl<T: HasKey> Table<T> {
         if self.limit.is_some() {
             return Err(Error::Incompatible);
         }
-        let required = contract::describe(policy, dialect)?;
+        let required = self.local_requirements(policy)?;
+        let work = self.work_layout()?;
         self.db
-            .transaction(move |session| layout.ensure(session, dialect, required))
+            .transaction(move |session| layout.ensure(session, dialect, required, work))
             .await
     }
 

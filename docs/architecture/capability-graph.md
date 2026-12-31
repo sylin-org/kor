@@ -127,7 +127,9 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 [Competing assignments](../plans/prototype.md#p1-related-write-evidence) depend on an inspectable rule over two models. Data captures the relationship, child predicate and parent limit. The family uses those inputs for a tenant-wide count inside each affected write and for a whole-store audit. Both writer contracts include both table names and the bound rule. Removing the relationship from a fresh host leaves individual record saves intact. An older host cannot skip an installed requirement.
 
-A durable reaction needs another decision at that same commit. Which changes created work, and what must a new process be able to recover? Establish that before moving a store with outstanding work. An in-memory watch has a different owner and lifetime.
+[Durable work](../plans/prototype.md#p1-durable-transition-evidence) depends on the stored before and after images, an inspectable condition and a recipient. The same transaction commits the resulting revision and its requests. The first durable consumer is the configured obligation itself. A live observer can come and go independently.
+
+The [offline handoff](../plans/prototype.md#switching-with-existing-records) must now account for the writer requirements on both sides of a relationship, outstanding requests and the exact revisions they refer to. Replaying ordinary saves could cause a second notification.
 
 ## App establishes the root scope
 

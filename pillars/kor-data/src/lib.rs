@@ -4,11 +4,13 @@
 mod limit;
 pub mod provider;
 mod query;
+mod reaction;
 mod record;
 
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;
+pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit};
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};
 

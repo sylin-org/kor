@@ -6,11 +6,14 @@ mod contract;
 mod execute;
 mod limit;
 mod mapping;
+mod outbox;
+mod reaction;
 mod read;
 mod write;
 
 pub use limit::{Audit, Related};
 pub use mapping::{SchemaChange, Table};
+pub use outbox::Outbox;
 
 pub use linqr_store::sql::{RelationalDialect as Dialect, RelationalValue as Value};
 use std::num::NonZeroUsize;

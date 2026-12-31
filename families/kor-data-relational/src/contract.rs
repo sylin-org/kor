@@ -137,3 +137,18 @@ pub(crate) fn change(
     }
     Ok(())
 }
+
+pub(crate) fn predicate<T: HasKey>(
+    rule: &linqr::Rule<T>,
+    dialect: Dialect,
+) -> Result<(linqr_store::sql::ChunkList, Vec<Value>), Error> {
+    let (chunks, recipes, params) = linqr_store::sql::compile_relational_where(
+        rule,
+        dialect,
+        linqr_store::StorageError::unsupported,
+    )
+    .map_err(|_| Error::Unsupported)?;
+    let values =
+        bind_relational_params(&recipes, &params, dialect).map_err(|_| Error::Unsupported)?;
+    Ok((chunks, values))
+}

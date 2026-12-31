@@ -216,6 +216,8 @@ pub struct DraftReply {
 }
 ```
 
+[The running example](../../poc/0/relational/tests/reactions.rs) uses `on_enter("reminder", Todo::pending())`. A fresh host can read the resulting work. The draft worker below is a design example.
+
 The team adds `#[protected] pub draft: Option<DraftReply>` to `Ticket` and binds `prepare_reply` to `#[on_enter(Self::needs_attention)]`. If the ticket has no draft, the worker sends the description from an authorized snapshot to the model route the team chose. The team marks the draft because it can repeat customer details. The hint by itself neither sends text to a model nor selects a provider.
 
 KoR compares the original committed row with the final proposal. Each consumer uses that pair differently.

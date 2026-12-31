@@ -16,8 +16,10 @@ impl<T: HasKey> Write<T> for Table<T> {
         let layout = self.layout.clone();
         let description = self.requirements(policy);
         let limit = self.limit.clone();
+        let changes = self.changes();
         Box::pin(async move {
             let description = description?;
+            let changes = changes?;
             let params = bind::<T>(tenant, values, intent, dialect)?;
             let sql = statement(&layout, intent, dialect);
             db.transaction(move |session| {
@@ -27,10 +29,16 @@ impl<T: HasKey> Write<T> for Table<T> {
                     Some(limit) => limit.affected(session, &layout, &params, intent)?,
                     None => None,
                 };
+                let prior = changes
+                    .map(|work| work.before(session, &layout, dialect, &params, intent))
+                    .transpose()?;
                 let rows = session.query(&sql, &params)?;
                 let stamp = revision(&rows, intent)?;
                 if let (Some(limit), Some(parent)) = (limit, affected) {
                     limit.check(session, tenant, parent)?;
+                }
+                if let Some(prior) = prior {
+                    prior.reconcile(session, stamp)?;
                 }
                 Ok(stamp)
             })

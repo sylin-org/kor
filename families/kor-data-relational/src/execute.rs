@@ -214,7 +214,11 @@ fn observe(
     Ok(Observation { values, revision })
 }
 
-fn scalar(value: Value, ty: ValueType, dialect: Dialect) -> Result<Scalar, kor_data::Error> {
+pub(crate) fn scalar(
+    value: Value,
+    ty: ValueType,
+    dialect: Dialect,
+) -> Result<Scalar, kor_data::Error> {
     use kor_data::Error::Decode;
     Ok(match (ty.kind, value) {
         (_, Value::Null) if ty.nullable => Scalar::Null,

@@ -106,6 +106,17 @@ The first argument selects the tickets to count. The second chooses the relation
 
 The current declaration accepts one scalar parent key, an optional reference and a `u64` capacity. A separate rule can require an assignee. [Bind the pair](../../families/kor-data-relational/README.md#protect-the-last-slot) once at the host. An ordinary save then checks the same limit as an explicit replacement.
 
+## Request work when a record changes
+
+```rust,ignore
+let remind = on_enter("reminder", Todo::pending());
+let complete = on_exit("completed", Todo::pending());
+```
+
+[Declare a reaction](src/reaction.rs) wherever the application decides what work is required. The name identifies one recipient on this model. Reuse a saved LinqR rule. A new pending Todo generates a reminder. Renaming it generates nothing. Finishing it generates a completion request. Reopening it generates a new reminder.
+
+The [relational family](../../families/kor-data-relational/README.md#commit-work-with-the-record) records the tenant, typed key, recipient and resulting revision. No worker needs to be running at commit. The current proof covers single-record creates, edits and replacements. It stops at reading the durable requests.
+
 ## Supply a store
 
 Implement [`Read<T>`](src/provider.rs) to answer the supplied question. An editable answer needs one observation of the full row and revision. Implement `Write<T>` separately. Data submits a checked proposal. A provider compares its required contract with the application's and changes the record atomically. Only return the new revision after commit. An uncertain outcome needs reconciliation. See the [relational family](../../families/kor-data-relational/README.md) for an implementation.

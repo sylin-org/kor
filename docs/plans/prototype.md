@@ -148,7 +148,15 @@ Each case opened one reader session. Counts exclude catalog checks, transaction 
 
 Both engines caught six deliberate faults. Removing the bound or the tenant join accepted invalid writes. Skipping the audit or ignoring a captured argument admitted an invalid contract. Omitting predicate dependencies missed a change, and counting every edit charged unrelated work to the writer.
 
-The proof covers one upper bound, a single-column parent key and optional references. The domain does not yet have deletion, restore, shift checks or a multi-record command. Still open are durable work, offline handoff and the second database family.
+The proof covers one upper bound, a single-column parent key and optional references. The domain does not yet have deletion, restore, shift checks or a multi-record command. Offline handoff and the second database family remain open.
+
+### P1 durable transition evidence
+
+[Two reactions](../../poc/0/relational/tests/reactions.rs) use the same pending condition. Across six revisions of one Todo, a fresh host read requests for revisions 1, 3 and 5. A tenant reusing the key had its own request for revision 1. Stale saves, renames and same-answer replacements left no requests. Both adapters also preserved a composite key with non-ASCII text and an integer close to its upper bound.
+
+[The process test](../../poc/0/relational/tests/reaction_process.rs) returned an error after a real work insert. Both the ticket and work rolled back. Two processes then raced for a single slot. A third found one assigned ticket and just its revision 2 notification. No worker or live subscription participated.
+
+This establishes durable requests on a single managed write. A command with successive intermediate edits still needs final-state reconciliation. Claiming work, rechecking eligibility, publishing a result and surviving a worker crash remain [P6 work](#a-real-reaction-and-a-live-answer).
 
 ### P1a · An outside rule on a real save
 
