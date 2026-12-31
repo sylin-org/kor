@@ -179,8 +179,8 @@ fn compile<T: HasKey>(
     Ok(Statement {
         sql,
         params,
-        // LinqR describes projected columns. COUNT returns a native scalar
-        // instead, with no projected columns in the compiled shape.
+        // LinqR lists row, group and aggregate outputs. Count and Exists
+        // leave that list empty. The terminal determines the scalar shape.
         outputs: match plan.demand {
             TerminalDemand::Count => vec![ValueType::of(ValueKind::U64, false)],
             _ => compiled.outputs,
