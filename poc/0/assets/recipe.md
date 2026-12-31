@@ -1,6 +1,6 @@
 # P6a · Use two views of one image
 
-The [recipe](examples/recipe.rs) borrows decoded pixels. The caller chooses the second view and decides whether to keep the first.
+The [recipe](src/lib.rs) borrows decoded pixels. The caller chooses the second view and decides whether to keep the first.
 
 ```rust
 let original = png::decode(bytes)?;
@@ -9,7 +9,7 @@ let picture = Picture::encode("Thumbnail", &views.preview)?;
 let work = picture.save().await?;
 ```
 
-Pass `detail` instead of `overview` to inspect the center at its original resolution. Stop after `recipe` to use both images in memory. Only the last line needs a catalog.
+In the [example](examples/recipe.rs), pass `detail` instead of `overview` to inspect the center at its original resolution. Stop after `recipe` to use both images in memory. Only the last line needs a catalog.
 
 Run from the repository root.
 

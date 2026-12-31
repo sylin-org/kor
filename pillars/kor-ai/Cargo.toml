@@ -1,0 +1,17 @@
+[package]
+name = "kor-ai"
+version = "0.0.0"
+description = "Typed answers and text embeddings for KoR Prelude"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+linqr.workspace = true
+schemars = { version = "1.2.3", default-features = false, features = ["std"] }
+serde = "1"
+
+[lints]
+workspace = true

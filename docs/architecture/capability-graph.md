@@ -153,6 +153,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [An independently searchable record](../plans/prototype.md#p6c-independent-search-evidence) needs a stable key, a declared comparison, the active partition and the permitted candidates. Data can supply the candidates and reopen ranked IDs. The vector family uses the same tenant without inheriting record writes. Two PostgreSQL bindings share a driver and server. They have separate sessions and no common transaction owner.
 
+[Searching captions](../plans/prototype.md#p6d-local-inference-evidence) joins two independent inputs. A structured answer supplies drawing instructions or a description. An embedding maps chosen text to a fixed dimension. The application decides which fields count, what the text refers to and when to update the index. A typed reply can still misdescribe the world. Neither AI operation owns an artwork, a store or a search.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.

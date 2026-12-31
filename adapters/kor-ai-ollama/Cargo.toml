@@ -1,0 +1,21 @@
+[package]
+name = "kor-ai-ollama"
+version = "0.0.0"
+description = "Local Ollama answers and embeddings for KoR Prelude"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor-ai = { path = "../../pillars/kor-ai" }
+base64 = "=0.23.1"
+blocking = "1.7"
+schemars = { version = "=1.2.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "=3.6.0", default-features = false, features = ["json"] }
+
+[lints]
+workspace = true

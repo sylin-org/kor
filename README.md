@@ -11,7 +11,7 @@ That's the experience we're designing for KoR. It also gives the person writing 
 - [Run a function](core/kor/README.md#run-a-rust-function), [connect modules](core/kor/README.md#bind-a-consumer) and [ask what would break if you removed one](core/kor/README.md#ask-about-a-change).
 - [Give a Todo an identity](core/kor/README.md#give-a-model-an-identity). Save it on [SQLite or PostgreSQL](poc/0/relational/README.md) or [MongoDB](poc/0/document/README.md). [Protect the last slot](families/kor-data-relational/README.md#protect-the-last-slot) when two people claim it at once.
 - [Watch a queue](poc/0/live/README.md) and [prepare previews](poc/0/previews/README.md). Close the queue. The worker still has a job to do.
-- [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md) or [find similar colors](poc/0/colors/README.md).
+- [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md), [find similar colors](poc/0/colors/README.md) or [search a caption](poc/0/captions/README.md).
 
 These are working Prelude experiments. The support story below also shows proposed syntax for domain methods, reporting and serving an application.
 

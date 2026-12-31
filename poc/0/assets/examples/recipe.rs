@@ -11,20 +11,7 @@ use kor_media::library::{Artwork, Picture};
 use kor_media::{GenericImageView, Image, ImageError, RgbaImage, png, thumbnail};
 use std::{env, fs, io::Write, path::Path, sync::Arc};
 
-struct Views {
-    preview: Image,
-    sample: Image,
-}
-
-fn recipe(
-    original: &Image,
-    analyze: impl FnOnce(&Image) -> Result<Image, ImageError>,
-) -> Result<Views, ImageError> {
-    Ok(Views {
-        preview: thumbnail(original, 320)?,
-        sample: analyze(original)?,
-    })
-}
+use p4_assets::{Views, recipe};
 
 fn overview(original: &Image) -> Result<Image, ImageError> {
     thumbnail(original, 64)

@@ -150,7 +150,7 @@ Run the [asset tests](poc/0/assets/README.md) and `cargo test --locked -p kor-me
 
 Use `python -B scripts/measure_recipe.py --storage` to repeat the [image measurements](poc/0/assets/recipe.md). Run the [standalone attachment](poc/0/attachments/README.md) before adding the [preview worker](poc/0/previews/README.md) and [live answer](poc/0/live/README.md). Both consumers use the attachment rule. Removing one must leave the other operable.
 
-Run the [gallery](poc/0/colors/README.md#run-the-two-configurations) once on stock PostgreSQL and once with `--vector`. Only the second run should need pgvector. Compare its results with direct distances over the same permitted pictures.
+Run the [gallery](poc/0/colors/README.md#run-the-two-configurations) once on stock PostgreSQL and once with `--vector`. Only the second run should need pgvector. Compare its results with direct distances over the same permitted pictures. The [caption exercise](poc/0/captions/README.md#run-locally) also needs two local models. Record model failures and missed searches separately.
 
 ### Other checks
 

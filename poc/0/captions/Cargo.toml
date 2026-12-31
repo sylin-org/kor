@@ -1,0 +1,26 @@
+[package]
+name = "p6-captions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor = { workspace = true, features = ["entity"] }
+kor-ai = { path = "../../../pillars/kor-ai" }
+kor-ai-ollama = { path = "../../../adapters/kor-ai-ollama" }
+kor-data = { workspace = true, features = ["blob", "guard"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
+kor-data-vector = { path = "../../../families/kor-data-vector" }
+kor-data-pgvector = { path = "../../../adapters/kor-data-pgvector" }
+kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
+p1-relational = { path = "../relational", default-features = false, features = ["postgres"] }
+p6-illustrator = { path = "../illustrator" }
+p4-assets = { path = "../assets" }
+futures-executor = "0.3"
+linqr.workspace = true
+schemars = { version = "=1.2.3", default-features = false, features = ["std", "derive"] }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

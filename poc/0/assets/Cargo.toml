@@ -10,6 +10,7 @@ storage = ["kor-data-relational/storage", "dep:kor-storage-file"]
 postgres = ["p1-relational/postgres"]
 
 [dependencies]
+kor-media = { path = "../../../pillars/kor-media", default-features = false }
 kor-storage-file = { path = "../../../adapters/kor-storage-file", optional = true }
 
 [dev-dependencies]

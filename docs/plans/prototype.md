@@ -101,6 +101,14 @@ flowchart TD
     Vector --> PgVector["PostgreSQL vector adapter"]
     PgVector --> Color
     PG --> Color
+    AI["Structured answers and embeddings"] --> Local["Ollama on loopback"]
+    Media --> Draw["Draw an icon"]
+    AI --> Draw
+    Draw --> Captions["P6d · Search selected text"]
+    Recipe --> Captions
+    Local --> Captions
+    PgVector --> Captions
+    Asset --> Captions
 ```
 
 ## P1 · Separate the two small beginnings
@@ -430,7 +438,11 @@ The application demonstrates lag after both a create and a replacement by inspec
 
 ### Follow-up with real inference
 
-The [SnapVault exercise](../study/contributor-sovereignty.md#an-image-can-travel-through-the-same-contributor-twice) extends the proof when inference is in scope. Run the same recipe on an actual generated image without Storage. Obtain a typed description from a real model, embed selected text and retrieve the original by ID. Record the model and route, failed calls and indexing lag. Leave that claim open until the whole path runs. Direct image embeddings and retrieval quality require separate evidence.
+The [SnapVault exercise](../study/contributor-sovereignty.md#an-image-can-travel-through-the-same-contributor-twice) extends the proof when inference is in scope. Run the same recipe on an actual generated image without Storage. Obtain a typed description from a real model, embed selected text and retrieve the original by ID. Record the model and route, failed calls and indexing lag. Direct image embeddings and retrieval quality require separate evidence.
+
+### P6d local inference evidence
+
+The [caption application](../../poc/0/captions/README.md) ran two local models against real images drawn from generated instructions. Both originals reopened byte for byte through permitted IDs on a fresh host. Each save preceded its index entry. A truncated answer, an unavailable model and a wrong dimension failed separately. A valid but unintended color also produced a missed search. The application improved its drawing vocabulary without changing the [AI roles](../../pillars/kor-ai/README.md) or [connector](../../adapters/kor-ai-ollama/README.md).
 
 ## P7 · Give the public surface to outsiders
 
