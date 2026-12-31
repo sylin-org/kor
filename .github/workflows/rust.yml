@@ -85,7 +85,7 @@ jobs:
         working-directory: poc/0
         run: |
           cargo fmt --all -- --check
-          for package in p1-completion p1-records; do
+          for package in p1-completion p1-records p1-questions; do
             cargo +1.89.0 test --locked -p "$package"
             cargo test --locked -p "$package"
             cargo clippy --locked -p "$package" --all-targets -- -D warnings

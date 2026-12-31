@@ -113,6 +113,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "linqr-store"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a8cf3ff4616506e7391fcf44ffcc702a94c9fd0dcf8cbc168dc156204f2aed9e"
+dependencies = [
+ "linqr",
+ "linqr-store-macros",
+]
+
+[[package]]
+name = "linqr-store-macros"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cbb3b068df9397a500003511ce207b2dfe62fb2a6e752b700348304c469e7325"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
 name = "p1-completion"
 version = "0.0.0"
 dependencies = [
@@ -126,6 +147,15 @@ version = "0.0.0"
 dependencies = [
  "kor",
  "linqr",
+]
+
+[[package]]
+name = "p1-questions"
+version = "0.0.0"
+dependencies = [
+ "linqr",
+ "linqr-store",
+ "p1-domain",
 ]
 
 [[package]]
