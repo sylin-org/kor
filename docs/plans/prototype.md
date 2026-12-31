@@ -85,6 +85,12 @@ Run both branches after P0. They should build independently.
 
 Inspect the actual Cargo dependencies. Preserve the pure domain build with defaults off on `wasm32-unknown-unknown` and `unsafe_code = "forbid"` in KoR crates. Keep driver dependencies behind their adapters and consumer vocabulary out of LinqR. Explain every shared dependency that remains.
 
+### P1 Media verification
+
+The [Media crate](../../pillars/kor-media/README.md) gives another author `thumbnail(&original, 320)?`. A caller can hand the result to any function that already reads a `DynamicImage`. The [outside tests](../../pillars/kor-media/tests/thumbnail.rs) feed the same source into two sizes and an alpha reader. They check portrait, landscape, empty and already-small inputs. A PNG round trip decodes once, then encodes only the preview. Editing a copy leaves the source alone.
+
+With PNG enabled the package has the same 17 distinct normal and build dependencies as [P0](../study/p0-direct-rust.md). Disabling default features leaves seven including `image`. Both paths work without KoR Core, a store, a host or a pipeline coordinator. The caller still chooses the size, output format and destination. Media owns the fit rule. P6 still needs measurements on a reopened image.
+
 ### P1a · An outside rule on a real save
 
 Use the [Todo surface](../guides/support.md#save-a-todo) unchanged. Show the host setup for a file-backed SQLite store and a PostgreSQL database. Verify that collection queries and database queries use the same predicate. Close the process between the first save and the read. Two independent writers load the same version. Only the first edit can commit.

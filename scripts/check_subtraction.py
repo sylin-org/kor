@@ -1,6 +1,7 @@
 """Run the same independent program as optional parts of KoR disappear."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -36,6 +37,8 @@ def check(work):
     shutil.copyfile(ROOT / "core/kor/README.md", work / "core/kor/README.md")
     shutil.copyfile(ROOT / "Cargo.lock", work / "Cargo.lock")
     workspace = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    # Path dependencies include the two copied packages. Leave other pillars out.
+    workspace = re.sub(r"(?m)^members = \[[^\]]*\]", "", workspace, count=1)
     (work / "Cargo.toml").write_text(workspace + MANIFEST, encoding="utf-8")
     (work / "src").mkdir()
     shutil.copyfile(PROGRAM, work / "src/main.rs")

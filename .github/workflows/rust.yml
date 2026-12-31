@@ -69,6 +69,13 @@ jobs:
               cargo build --locked --workspace --all-features --target wasm32-unknown-unknown
             )
           done
+      - name: Exercise Media without a codec or a host
+        run: |
+          cargo +1.89.0 test --locked -p kor-media --no-default-features
+          cargo test --locked -p kor-media --no-default-features
+          tree=$(cargo tree --locked -p kor-media --no-default-features --edges normal,build --prefix none)
+          echo "$tree"
+          if grep -Eq '^(kor|linqr|png) ' <<< "$tree"; then exit 1; fi
       - name: Keep the direct PoC 0 comparisons independent
         working-directory: poc/0/direct
         run: |

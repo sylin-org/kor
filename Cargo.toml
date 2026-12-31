@@ -1,5 +1,9 @@
 [workspace]
-members = ["core/kor", "core/kor-macros"]
+members = [
+    "core/kor",
+    "core/kor-macros",
+    "pillars/kor-media",
+]
 resolver = "3"
 
 [workspace.package]
