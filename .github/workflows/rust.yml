@@ -224,6 +224,8 @@ jobs:
           args=(--manifest-path poc/0/Cargo.toml --locked -p p1-partitions --no-default-features --features postgres)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
+      - name: Change the selected store while the application is running
+        run: python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --locked -p p1-partitions --all-features
       - name: Run both adapters in the same build
         run: |
           args=(--manifest-path poc/0/Cargo.toml --locked -p p1-relational --all-features)

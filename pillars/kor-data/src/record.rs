@@ -1,5 +1,7 @@
 mod lookup;
+mod together;
 pub use lookup::FindMany;
+pub use together::{Edit, save_together};
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
@@ -12,7 +14,7 @@ use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
-use crate::{AccessError, Records, rules};
+use crate::{AccessError, Records, Route, Store, route::Sources, rules};
 
 /// The built-in tenant coordinate. An operation can also require
 /// contributed keys as part of its full [`Partition`].
@@ -36,23 +38,44 @@ pub(crate) struct Source<T: HasKey> {
     pub write: Option<Arc<dyn Write<T>>>,
 }
 
-pub(super) fn current<T: HasKey>() -> Result<(Arc<Source<T>>, Partition), Error> {
-    let source = Scope::get::<Source<T>>().map_err(|_| Error::NoSource)?;
+pub(super) struct Selected<T: HasKey> {
+    pub source: Arc<Source<T>>,
+    pub partition: Partition,
+    pub route: Route,
+}
+
+#[cfg(feature = "watch")]
+impl<T: HasKey> Selected<T> {
+    pub fn same_binding(&self, other: &Self) -> bool {
+        self.partition == other.partition && Arc::ptr_eq(&self.source, &other.source)
+    }
+}
+
+pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
+    let sources = Scope::get::<Sources<T>>().map_err(|_| Error::NoSource)?;
     let keys = crate::scope_keys::<T>()
         .and_then(|keys| keys.current())
         .map_err(Error::Scope)?;
-    let tenant = Tenant::current().map_err(Error::Scope)?;
-    Ok((
+    let partition = Partition {
+        tenant: Tenant::current().map_err(Error::Scope)?,
+        keys: keys.into(),
+    };
+    let (source, route) = sources.select(&partition)?;
+    Ok(Selected {
         source,
-        Partition {
-            tenant,
-            keys: keys.into(),
-        },
-    ))
+        partition,
+        route,
+    })
 }
 
 /// Operations available on a managed model.
 pub trait Record: HasKey + Send + Sync {
+    /// Explain the choice in this scope without touching a provider.
+    /// A later operation makes its own choice.
+    fn route() -> Result<Route, Error> {
+        current::<Self>().map(|selected| selected.route)
+    }
+
     fn records() -> Records<Self> {
         Records::new()
     }
@@ -129,6 +152,7 @@ impl<T: HasKey> DerefMut for Tracked<T> {
 
 pub(crate) struct Row<T: HasKey> {
     data: Observation,
+    route: Route,
     partition: Partition,
     source: Arc<Source<T>>,
 }
@@ -166,6 +190,7 @@ impl<T: HasKey> Row<T> {
                 revision,
                 partition: self.partition,
                 source: self.source,
+                route: self.route,
                 key,
             },
         })
@@ -187,10 +212,18 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
     decode: fn(Row<T>) -> Result<R, Error>,
 ) -> BoxFuture<'static, Result<Vec<R>, Error>> {
     // LinqR's Dispatch enters here on first poll, in the caller's scope.
-    let (source, partition) = match rules::<T>()
+    let Selected {
+        source,
+        partition,
+        route,
+    } = match rules::<T>()
         .map_err(Error::Access)
         .and_then(|_| current::<T>())
     {
+        #[cfg(feature = "watch")]
+        Ok(s) if Scope::get::<Arc<Selected<T>>>().is_ok_and(|pinned| !s.same_binding(&pinned)) => {
+            return Box::pin(async { Err(Error::RouteChanged) });
+        }
         Ok(s) => s,
         Err(e) => return Box::pin(async move { Err(e) }),
     };
@@ -213,6 +246,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
                     data,
                     partition: partition.clone(),
                     source: source.clone(),
+                    route,
                 })
             })
             .collect()
@@ -225,6 +259,10 @@ pub enum Error {
     Access(AccessError),
     Scope(kor::ScopeError),
     NoSource,
+    UnknownStore(Store),
+    AmbiguousStore,
+    StoreDenied,
+    SplitTransaction,
     ReadOnly,
     KeyChanged,
     RouteChanged,
@@ -247,10 +285,14 @@ impl fmt::Display for Error {
             Self::Access(e) => e.fmt(f),
             Self::Scope(e) => e.fmt(f),
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
+            Self::UnknownStore(store) => write!(f, "Bind a store named {:?} for this model or choose a configured store.", store.name()),
+            Self::AmbiguousStore => f.write_str("Use distinct nonempty store names and choose one default or placement for this model."),
+            Self::StoreDenied => f.write_str("The application does not allow this store for the current scope."),
+            Self::SplitTransaction => f.write_str("Save these edits together through one transaction owner."),
             Self::ReadOnly => f.write_str("This binding only supports reads."),
             Self::KeyChanged => f.write_str("An observed identity cannot change on save."),
             Self::RouteChanged => {
-                f.write_str("Edit the record in the same store and partition that supplied it.")
+                f.write_str("The store or partition changed. Retry in the original scope or start a fresh read.")
             }
             #[cfg(feature = "blob")]
             Self::MissingDestination(name) => write!(
@@ -321,20 +363,28 @@ impl<T> std::error::Error for Refused<T> {
 }
 
 struct Receipt<T: HasKey> {
+    route: Route,
     revision: i64,
     partition: Partition,
     source: Arc<Source<T>>,
     key: Vec<Scalar>,
 }
 
-async fn commit<T: Record>(
+// Single and grouped edits must use identical routing, validation and key checks.
+// Only the selected writer receives the checked proposal.
+fn prepare<T: Record, R>(
     value: &T,
     observed: Option<&Receipt<T>>,
     intent: Intent,
-) -> Result<Receipt<T>, Error> {
+    submit: impl FnOnce(&dyn Write<T>, Proposal<'_, T>) -> Result<R, Error>,
+) -> Result<(Receipt<T>, R), Error> {
     use linqr::policy::Rejected;
     let policy = rules::<T>().map_err(Error::Access)?;
-    let (source, partition) = current::<T>()?;
+    let Selected {
+        source,
+        partition,
+        route,
+    } = current::<T>()?;
     if let Some(old) = observed
         && (old.partition != partition || !Arc::ptr_eq(&old.source, &source))
     {
@@ -362,24 +412,42 @@ async fn commit<T: Record>(
         }
         Rejected::Evaluation { .. } => Error::InvalidValue,
     })?;
-    let revision = writer
-        .write(Proposal {
+    let work = submit(
+        writer.as_ref(),
+        Proposal {
             record: value,
             partition: partition.clone(),
             values,
             intent,
             policy: &policy,
-        })
-        .await?;
-    if revision <= 0 || observed.is_some_and(|old| revision <= old.revision) {
+        },
+    )?;
+    Ok((
+        Receipt {
+            revision: observed.map_or(0, |old| old.revision),
+            partition,
+            source,
+            route,
+            key,
+        },
+        work,
+    ))
+}
+
+async fn commit<T: Record>(
+    value: &T,
+    observed: Option<&Receipt<T>>,
+    intent: Intent,
+) -> Result<Receipt<T>, Error> {
+    let (mut receipt, work) = prepare(value, observed, intent, |writer, proposal| {
+        Ok(writer.write(proposal))
+    })?;
+    let revision = work.await?;
+    if revision <= receipt.revision {
         return Err(Error::UnknownCommit);
     }
-    Ok(Receipt {
-        revision,
-        partition,
-        source,
-        key,
-    })
+    receipt.revision = revision;
+    Ok(receipt)
 }
 
 async fn detached<T: Record>(value: T, intent: Intent) -> Result<Tracked<T>, Refused<T>> {
@@ -393,6 +461,11 @@ async fn detached<T: Record>(value: T, intent: Intent) -> Result<Tracked<T>, Ref
 }
 
 impl<T: Record> Tracked<T> {
+    /// The actual route of the last successful read or save.
+    pub fn route(&self) -> Route {
+        self.receipt.route
+    }
+
     #[cfg(feature = "watch")]
     pub(super) fn into_value(self) -> T {
         self.value

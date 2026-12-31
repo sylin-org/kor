@@ -72,6 +72,7 @@ impl<T: Record> FindMany<T> {
                     value: row.value.duplicate(),
                     receipt: Receipt {
                         key: receipt.key.clone(),
+                        route: receipt.route,
                         source: receipt.source.clone(),
                         revision: receipt.revision,
                         partition: receipt.partition.clone(),

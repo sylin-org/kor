@@ -1,18 +1,21 @@
 //! Each write compares and advances the revision in the modifying statement.
 
 use crate::mapping::{Layout, REVISION, quote};
-use crate::{Dialect, Error, Table, Value, contract};
+use crate::{Database, Dialect, Error, Session, Table, Value, contract};
 use kor_data::Tenant;
-use kor_data::provider::{Intent, Proposal, Write};
+use kor_data::provider::{Intent, Partition, Proposal, StagedWrite, Write};
 use linqr::ir::Scalar;
+use linqr::policy::Policy;
 use linqr::{BoxFuture, HasKey};
 use linqr_store::sql::{check_relational_scalar, scalar_to_relational};
+use std::any::Any;
+use std::sync::Arc;
 
 impl<T: HasKey> Write<T> for Table<T> {
     #[cfg(feature = "storage")]
     fn destination(
         &self,
-        partition: &kor_data::provider::Partition,
+        partition: &Partition,
         field: linqr::ir::FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, kor_data::Error> {
@@ -20,46 +23,57 @@ impl<T: HasKey> Write<T> for Table<T> {
         self.destination_for(field, requested)
     }
 
+    fn stage(&self, proposal: Proposal<'_, T>) -> Result<Box<dyn StagedWrite>, kor_data::Error> {
+        let (partition, values, intent, policy) = proposal.into_parts();
+        // A group needs final-state checks and coordinated publication before
+        // it can include relationships, durable reactions or external content.
+        if !matches!(intent, Intent::Edit(_))
+            || self.limit.is_some()
+            || !self.reactions.is_empty()
+            || !kor_data::provider::content_fields::<T>().is_empty()
+        {
+            return Err(kor_data::Error::Incompatible);
+        }
+        Ok(Box::new(StagedEdit {
+            db: self.db.clone(),
+            edit: self.prepare_write(&partition, values, intent, policy)?,
+        }))
+    }
+
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
         #[cfg(feature = "blob")]
         let record = proposal.record();
         let (partition, values, intent, policy) = proposal.into_parts();
+        #[cfg(feature = "blob")]
         let tenant = partition.tenant;
         #[cfg(feature = "blob")]
         let content = self.content(record, intent);
         let db = self.db.clone();
         let dialect = db.dialect();
-        let layout = self.scoped_layout(partition.keys.iter().map(|key| key.0));
-        let description = self.requirements(policy);
+        let prepared = self.prepare_write(&partition, values, intent, policy);
         let limit = self.limit.clone();
         let changes = self.changes();
         Box::pin(async move {
-            let layout = layout?;
-            let description = description?;
+            let write = prepared?;
             let changes = changes?;
-            let mut params = bind::<T>(tenant, values, intent, dialect)?;
-            params.extend(
-                partition
-                    .keys
-                    .iter()
-                    .map(|(_, v)| Value::Bytes(v.as_bytes().to_vec())),
-            );
-            let sql = statement(&layout, intent, dialect);
             #[cfg(feature = "blob")]
-            let content = crate::content::prepare(content?, tenant, &db, intent, &params).await?;
+            let content =
+                crate::content::prepare(content?, tenant, &db, intent, &write.params).await?;
             let result = db
                 .transaction(move |session| {
-                    layout.verify(session)?;
-                    contract::check(session, dialect, &layout.name, &description)?;
+                    write.verify(session, dialect)?;
                     let affected = match &limit {
-                        Some(limit) => limit.affected(session, &layout, &params, intent)?,
+                        Some(limit) => {
+                            limit.affected(session, &write.layout, &write.params, intent)?
+                        }
                         None => None,
                     };
                     let prior = changes
-                        .map(|work| work.before(session, &layout, dialect, &params, intent))
+                        .map(|work| {
+                            work.before(session, &write.layout, dialect, &write.params, intent)
+                        })
                         .transpose()?;
-                    let rows = session.query(&sql, &params)?;
-                    let stamp = revision(&rows, intent)?;
+                    let stamp = write.execute(session)?;
                     if let (Some(limit), Some(parent)) = (limit, affected) {
                         limit.check(session, &partition, parent)?;
                     }
@@ -81,6 +95,97 @@ impl<T: HasKey> Write<T> for Table<T> {
             #[cfg(feature = "blob")]
             let result = result.0;
             Ok(result)
+        })
+    }
+}
+
+// Keep only owned SQL inputs once the policy and model have been checked.
+// This lets one transaction apply edits to different types of record.
+struct Prepared {
+    layout: Arc<Layout>,
+    description: Vec<u8>,
+    intent: Intent,
+    sql: String,
+    params: Vec<Value>,
+}
+
+impl<T: HasKey> Table<T> {
+    fn prepare_write(
+        &self,
+        partition: &Partition,
+        values: Vec<Scalar>,
+        intent: Intent,
+        policy: &Policy<T>,
+    ) -> Result<Prepared, Error> {
+        let layout = self.scoped_layout(partition.keys.iter().map(|key| key.0))?;
+        let description = self.requirements(policy)?;
+        let mut params = bind::<T>(partition.tenant, values, intent, self.db.dialect())?;
+        params.extend(
+            partition
+                .keys
+                .iter()
+                .map(|(_, v)| Value::Bytes(v.as_bytes().to_vec())),
+        );
+        Ok(Prepared {
+            sql: statement(&layout, intent, self.db.dialect()),
+            layout,
+            description,
+            intent,
+            params,
+        })
+    }
+}
+
+impl Prepared {
+    fn verify(&self, session: &mut dyn Session, dialect: Dialect) -> Result<(), Error> {
+        self.layout.verify(session)?;
+        contract::check(session, dialect, &self.layout.name, &self.description)
+    }
+
+    fn execute(&self, session: &mut dyn Session) -> Result<i64, Error> {
+        let rows = session.query(&self.sql, &self.params)?;
+        revision(&rows, self.intent)
+    }
+}
+
+struct StagedEdit {
+    db: Database,
+    edit: Prepared,
+}
+
+impl StagedWrite for StagedEdit {
+    fn commit(
+        self: Box<Self>,
+        rest: Vec<Box<dyn StagedWrite>>,
+    ) -> BoxFuture<'static, Result<Vec<i64>, kor_data::Error>> {
+        Box::pin(async move {
+            let Self { db, edit } = *self;
+            let mut edits = Vec::with_capacity(rest.len() + 1);
+            edits.push(edit);
+            // Verify the family and the exact connection factory of every
+            // participant before opening even the first session.
+            for next in rest {
+                let erased: Box<dyn Any + Send> = next;
+                let other = erased
+                    .downcast::<Self>()
+                    .map_err(|_| kor_data::Error::SplitTransaction)?;
+                if !Arc::ptr_eq(&db.open, &other.db.open) {
+                    return Err(kor_data::Error::SplitTransaction);
+                }
+                edits.push(other.edit);
+            }
+            let dialect = db.dialect();
+            db.transaction(move |session| {
+                edits
+                    .into_iter()
+                    .map(|edit| {
+                        edit.verify(session, dialect)?;
+                        edit.execute(session)
+                    })
+                    .collect::<Result<Vec<_>, Error>>()
+            })
+            .await
+            .map_err(Into::into)
         })
     }
 }

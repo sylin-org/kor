@@ -79,6 +79,49 @@ The host in the [branch example](../../poc/0/partitions/README.md) installs `bra
 
 Store authors receive a [`Partition`](src/provider.rs) containing the legacy tenant plus each declared key and value. `Read::read`, `read_many` and `bind` take it by reference. A writer offering binary copies receives it through `destination`. `Proposal::into_parts` passes it to the writer. Check destination support before opening a blob for copying. Refuse unsupported keys before provider I/O. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
 
+## Choose the store for this operation
+
+Keep `.store(table)` when the model lives in one place. When the application has a choice, give each approved binding a name. A [support desk](../../poc/0/partitions/README.md#choose-the-database) uses the same ticket queries on SQLite and PostgreSQL at the same time.
+
+```rust,ignore
+use kor_data::{Manage, Placement, Store, Stores};
+
+const LOCAL: Store = Store::named("local");
+const REMOTE: Store = Store::named("remote");
+
+let tickets = Stores::new()
+    .at(LOCAL, local.clone())
+    .at(REMOTE, remote.clone())
+    .place(|p| match p.get("branch") {
+        Some("West") => Placement::Require(REMOTE),
+        Some("East") => Placement::Prefer(LOCAL),
+        _ => Placement::Deny,
+    });
+let app = App::builder()
+    .with(branches::<Ticket>())
+    .stores(tickets)
+    .build()?;
+```
+
+The shared tables here are `Arc<Table<Ticket>>`. The host provisions each one with `app.scope(table.ensure_managed()).await??`. A name describes one stable binding for the life of the application. The host controls how a new operation chooses between those bindings. A provider that privately redirects its own connection factory behind a binding defeats the identity check.
+
+- Supply `.default_store(LOCAL)` on the host or `.prefer(REMOTE)` on a model. The model wins. A single named binding supplies its own default. Duplicate names, conflicting defaults and missing fixed choices fail at build. A callback may supply the only decision. Returning `Placement::Default` without an applicable fallback then fails at execution.
+- `place` runs against the resolved partition. `Prefer` overrides the default. Choose explicitly with `app.scope(work).with(REMOTE)` or, inside the application, `REMOTE.scope(work).await??`. An explicit choice wins over a preference. `Require` accepts only that store. `Deny` refuses the operation. Supply only a choice the application intends to grant. A name is no proof of authority.
+- An explicit choice applies to **every record operation** in its scope. A fixed unnamed binding cannot satisfy a name. An unknown store, denied placement or write to a `.read_only(...)` binding fails without fallback. A set containing a read-only store cannot meet an unconditional [writer requirement](#declare-a-write).
+- `Ticket::route()?` explains the current choice without opening a connection. `ticket.route()` reports the choice behind a tracked read or successful save. A new reason for choosing the same binding is fine. A different binding or partition rejects a tracked edit with `Error::RouteChanged`. The caller retains the proposal. Selecting a store copies no records and has no effect on the [placement of a blob](../../poc/0/placement/README.md).
+
+## Save edits together
+
+```rust,ignore
+agent.capacity += 1;
+ticket.subject = "Approved".into();
+kor_data::save_together([&mut agent, &mut ticket]).await?;
+```
+
+All edits must belong to one transaction owner. A [real two-model command](../../poc/0/partitions/tests/together.rs) uses a single SQL transaction. If the second edit conflicts, the first rolls back and both proposals stay editable. Reconcile an unknown commit before retrying. An interrupted caller cannot recall a submission already on a database worker.
+
+The same model rules, key checks and original receipt checks apply to ordinary and grouped saves. Grouped edits currently support plain tracked records on both SQL adapters. A writer may refuse staging. A table with managed content, a relationship limit or durable reactions needs additional coordination and refuses the group. For a provider, [stage](src/provider.rs) prepares each checked edit without effects. One family checks **all** transaction owners before opening a session and returns revisions in submission order after commit. No caller sees a provisional revision.
+
 ## Declare a write
 
 If a host promises to offer `restock`, it can check the store before accepting work. Pass the function itself so the error names the operation. The declaration never calls the function.
@@ -106,7 +149,7 @@ let host = App::builder().with(inventory).manage::<Order>();
 assert!(host.build().is_err()); // Rules alone cannot save an order.
 ```
 
-Supply `.store(table)` in place of `.manage::<Order>()`. A read-only source or a second writer fails the check. A host that needs the same table after building can pass `.store_shared(table.clone())` with an `Arc`. It can then [check the table against the assembled rules](../../poc/0/studio/README.md#open-an-approved-catalog).
+Supply `.store(table)` in place of `.manage::<Order>()`. A read-only source or a second independent registration fails the check. A single `.stores(...)` registration can offer several choices if each one supports writes. A host that needs the same table after building can pass `.store_shared(table.clone())` with an `Arc`. It can then [check the table against the assembled rules](../../poc/0/studio/README.md#open-an-approved-catalog).
 
 Keep ordinary calls to `restock` when the host makes no startup promise. KoR has no way to read the body of a future. For a choice made later, [give only the option that saves a writer requirement](../../poc/0/studio/tests/hosts/choice.rs) with `requires_writer`. In either case the check establishes that the host supplied a writer. The store still checks the actual write.
 
@@ -259,6 +302,8 @@ Use `.when` for a change in membership. The [attachment](../../poc/0/attachments
 Import `WatchQuery` for `.watch()` on an existing query. A guarded source keeps its permit through every read. Pair revocable grants with `.allowed_by(&access)`. Call `access.revoke()` to stop delivery, including for an in-flight read or an already materialized baseline. Changing a column rule alone takes effect only when the query runs again. [The desk](../../poc/0/live/README.md) shares a query across listeners while giving each a separate view. A local projection needs full read permission and only changes what the listener compares. An observed answer is keyed by identity. A sort and limit on the original query affect membership. `current()` lists the members in key order.
 
 Declaring and refining a watch performs no read. Its first listener waits for the baseline. Keep handlers short. A read provider opts in by implementing `Read::observe`. It must arrange signals before the initial read, support synchronous completion on the sampling thread and release the connection when its guard drops. One-shot providers refuse live answers.
+
+A [live answer](../../poc/0/live/tests/queue.rs) belongs to the source and partition that supplied its baseline. If the next read selects another binding, or placement changes while a refresh is pending, the watch stops with a source error. Start a new watch to get the new baseline. A change of database sends no synthetic exit events. A placement callback does not signal a watch on its own. A polling provider detects the change on refresh.
 
 ## Map a managed query
 

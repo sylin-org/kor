@@ -105,6 +105,26 @@ def test(work, package, *flags, provider=None, failure=None):
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("pillars/kor-data/src/record.rs", "!Arc::ptr_eq(&old.source, &source)", "false",
+         "p1-partitions", "choices", "sqlite", "same partition let B take A's edit"),
+        # Only projections go to the wrong store. Retain the original SQL
+        # partition, so an ordinary key lookup and even the branch are correct.
+        ("pillars/kor-data/src/record.rs", "let visible = request.visible.as_ref();",
+         """let visible = request.visible.as_ref();
+            let source = if !tracked && matches!(question.plan().reduction(), linqr::question::Reduction::Rows)
+                && partition.get("branch") == Some("East") {
+                let mut wrong = partition.clone();
+                for (key, value) in Arc::make_mut(&mut wrong.keys) {
+                    if *key == "branch" { *value = "West".into(); }
+                }
+                Scope::get::<Sources<T>>().unwrap().select(&wrong).unwrap().0
+            } else { source };""",
+         "p1-partitions", "routes", "sqlite", "projection used another store"),
+        ("families/kor-data-relational/src/write.rs", "!Arc::ptr_eq(&db.open, &other.db.open)",
+         "db.dialect() != other.db.dialect()",
+         "p1-partitions", "together", "sqlite", "accepted two transaction owners"),
+        ("pillars/kor-data/src/route.rs", "if store != other", "if false && store != other",
+         "p1-partitions", "routes", "sqlite", "Err(Error::StoreDenied)"),
         ("families/kor-data-relational/src/mapping.rs", "&& key.len() == 1 + extra.len()", "",
          "p1-partitions", "unique", "sqlite", "lost unique key"),
         ("pillars/kor-data/src/provider.rs", "if !partition.keys.is_empty()", "if false && !partition.keys.is_empty()",
@@ -219,6 +239,8 @@ def check(work, args):
     check_tree(work, "p1-library", required=("kor", "kor-storage"), forbidden=("kor-data", "p1-branches", *sql, *mongo))
     check_tree(work, "p1-partitions", "--no-default-features", "--features", "sqlite",
                required=(*sqlite, "p1-branches"), forbidden=(*storage, "p1-library", *postgres, *mongo))
+    check_tree(work, "p1-partitions", *pg_only,
+               required=(*postgres, "p1-branches"), forbidden=(*storage, "p1-library", *sqlite, *mongo))
     check_tree(work, "p2-storage", required=storage, forbidden=("kor-data", *sql, *mongo))
     check_tree(work, "p1-document", required=mongo, forbidden=sql)
     for package in ("p1-relational", "p2-placement"):
@@ -240,6 +262,7 @@ def check(work, args):
     if args.postgres:
         test(work, "p1-relational", *pg_only, provider="postgres")
         test(work, "p1-partitions", *pg_only, provider="postgres")
+        test(work, "p1-partitions", "--all-features", provider="postgres")
         test(work, "p2-placement", *pg_only, provider="postgres")
         test(work, "p2-placement", *pg_storage, provider="postgres")
         test(work, "p1-relational", "--all-features", provider="postgres")

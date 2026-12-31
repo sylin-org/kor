@@ -26,8 +26,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 | Capability | What works in Prelude | What the next author should be able to add |
 | --- | --- | --- |
-| **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries, tracked edits and [interchangeable relational stores](capability-families.md#what-counts-as-swappable). A host installs a source for the model. | Give two branches different stores in one running app. Data chooses the actual binding for each operation. Keep the simple one-store path. |
-| **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership for a subject. [Data and an attachment consumer](../../poc/0/partitions/README.md) read the same keys. Both branches share one SQL table. | Let a host use the same established facts to choose the database for an operation. |
+| **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries, tracked edits and [interchangeable relational stores](capability-families.md#what-counts-as-swappable). A [running app](../../poc/0/partitions/tests/routes.rs) can choose a source for each operation. | Reconcile commands that read several records and retry on the same owner. |
+| **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership for a subject. [Data and an attachment consumer](../../poc/0/partitions/README.md) read the same keys. The host can use the same keys to choose a database or share one table. | Keep the branch and grant in force when a caller opens the recycle bin. |
 | **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and committed transitions have working examples. | An independent Archive contributor changes which tickets count as live. Lookups, pages, direct writes, restores and watches all honor that choice alongside branch isolation. |
 | **EntityController experience** | The [serving study](../study/serving.md) is a proposal. Managing a model today assembles local rules. | Publish a conventional REST resource in one decision. A team can also offer just the triage queue and its assignment action. Web and MCP can each use that operation on their own. |
 
@@ -37,7 +37,7 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 [M0.3a](../plans/delivery.md#m03a-scope-evidence) connects [F7](#what-travels-with-the-work) and [F12](#which-connections-can-an-author-reuse). A contributor declares a [scope key](../../core/kor/README.md#share-a-subjects-scope) for a subject. Consumers can inspect the names at build time. Each operation needs a value for every declared key. The relational family applies them before a count or projection. The library consumer uses them to look up a version. A job can still use the shared catalog without any of those facts.
 
-[M0.3b](../plans/delivery.md#m03b--choose-the-source-for-this-operation) needs a separate answer to “which store?” A ticket ID, revision and branch all matched in two SQLite files. Switching files underneath one provider let an edit cross between them. The choice of store has to reach the tracked record.
+[M0.3b](../plans/delivery.md#m03b-routing-evidence) separates three questions. A [partition](../../pillars/kor-data/src/provider.rs) identifies the scope inside a store. A [route](../../pillars/kor-data/README.md#choose-the-store-for-this-operation) selects the binding for a read or write. The tracked record remembers that binding. For a [grouped save](../../pillars/kor-data/README.md#save-edits-together), distinct bindings can share a transaction only if their family can submit the entire group to the same owner.
 
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows apply when the application opts into branch isolation. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
@@ -52,6 +52,9 @@ flowchart TD
     Storage --> Library["Storage · read the bytes"]
     Scope --> Data["Data pipeline · read and write in scope"]
     Route --> Data
+    Route --> Receipt["Tracked record · retain the actual source and partition"]
+    Receipt --> Edits["Data · check proposed edits"]
+    Edits --> Owner["Family · verify one transaction owner before submission"]
     Declaration["Entity declaration · fields and keys"] --> Questions["LinqR · questions and predicates"]
     Declaration -->|model checks| Rules["Data · combine rules for this host"]
     Parts -->|installed checks| Rules

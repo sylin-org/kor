@@ -14,6 +14,8 @@ use std::sync::Arc;
 /// subsequent `watch.select(...)` chooses which changes matter to a listener.
 /// The underlying query must still permit reading the complete record.
 /// Sorting and limits affect membership. Observations list members in key order.
+/// A change of store or partition ends the subscription. Start a new watch
+/// for a fresh baseline in the new location.
 pub trait WatchQuery<T: Record> {
     fn watch(self) -> Watch<T, T::Key>;
 }
@@ -50,13 +52,28 @@ fn live<T: Record>(
 ) -> Watch<T, T::Key> {
     let read = Arc::new(read);
     Source::connect(T::key, move |signal| {
-        let (source, _) = record::current::<T>().map_err(failed)?;
-        let connection = source.read.observe(signal)?;
+        let original = Arc::new(record::current::<T>().map_err(failed)?);
+        let connection = original.source.read.observe(signal)?;
         let read = read.clone();
         Ok(move || {
             // The last listener drops the reader and its upstream registration.
             let _keep = &connection;
-            Ok(read()?.into_iter().map(Tracked::into_value).collect())
+            let rows =
+                if original.route == crate::Route::Fixed && original.partition.keys.is_empty() {
+                    read()?
+                } else {
+                    // Pin even an empty result to the connected source. The normal
+                    // read path checks the actual selection, including guarded reads.
+                    let scope = kor::Scope::current().map_err(failed)?;
+                    let work = scope.carry(async { read() }).with(original.clone());
+                    let rows = block_on(work).map_err(failed)??;
+                    let now = record::current::<T>().map_err(failed)?;
+                    if !now.same_binding(&original) {
+                        return Err(failed(crate::Error::RouteChanged));
+                    }
+                    rows
+                };
+            Ok(rows.into_iter().map(Tracked::into_value).collect())
         })
     })
     .matching(Rule::empty())

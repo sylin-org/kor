@@ -140,7 +140,7 @@ At each stage give an outside contributor the same request from the other side. 
 
 Use the [P7.1 results](prototype.md#p71-results) whenever a delivery example composes work. Keep a named intermediate when it owns a proposed edit, a committed identity or a result the caller will reuse. Keep the [explicit call](../study/2026-12-31-intent/async-pipelines.md#use-todays-types-as-the-control) alongside a proposed shortcut until the same resource use, visible results and recovery have been demonstrated.
 
-- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L385-L393) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
+- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L474-L484) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
 - **M1 and M2 · Reads and transfer.** Preserve the source's ability to apply permits, filtering, ordering, projection and limits before fetching records. Never replace native or streamed transfers with whole-object materialization just to use a common verb.
 - **M3 · Generation and search.** Let a caller use a supplied image without model access. For generated content, expose who selects the model, approves disclosure, names a result and chooses indexed fields. Interrupt between independent effects. A Rust future cannot supply a durable receipt or determine whether a lost response is safe to retry.
 - **M4 through M6 · Evidence.** Explain declared and observed work separately. Remove optional contributors, repeat the direct path and measure the cost of a second author implementing the same vocabulary. Include diagnostic quality, imports, allocation and extra I/O in the comparison.
@@ -158,7 +158,7 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 | **[M0.1 · Domain](#m01-domain-evidence)** | Generate the conventional identity before persistence. Exercise explicit business keys, `#[protected]` hints, ordinary business methods and per-instance `Tracked<T>` provenance. Keep the pure build independent of storage. |
 | **[M0.2 · Expression](#m02-expression-evidence)** | Keep inherent LinqR rules on values and proxies. Use `ticket.needs_attention()` and `Ticket::query(\|t\| t.needs_attention()).all().await?` across crates. Bind the concrete single-row policy. Compile a `#[view(Ticket)]` with an optional nested path and refuse unapproved disclosure. |
 | **[M0.3a · Scope contributor](#m03a-scope-evidence)** | An outside crate can require a branch. Data and a storage consumer honor it independently. |
-| **M0.3b · Entity routing** | Given those requirements and the chosen stores, bind the right adapter for each concurrent operation in one host. Preserve the identity of the actual source on a tracked edit. |
+| **[M0.3b · Entity routing](#m03b-routing-evidence)** | Given those requirements and the chosen stores, bind the right adapter for each concurrent operation in one host. Preserve the identity of the actual source on a tracked edit. |
 | **M0.3c · Data pipeline** | Combine the bound source, scope, domain rules and an independent Archive contribution. Carry the read and write cases through M0.4–M0.7. |
 | **M0.4 · Persistence** | Exercise both KoR relational adapters through one mapping and save contract. Read complete values and revisions in one snapshot. Expose committed observations only and recover proposals on refusal. Reject indivisible work across different transaction owners, even on the same engine. |
 | **M0.5 · Guarantees** | Execute each attempt in one transaction on the selected adapter. Protect affected parents and decision reads. Check final state in business scope, read stability and active-owner entry. Pin time and IDs for replay. |
@@ -221,7 +221,7 @@ python -B scripts/check_prototype.py --mutate --postgres --mongodb
 
 #### Composition in M0.3
 
-**Acceptance plan.** [P7.3](prototype.md#p73-results) checked one fixed writer per model in two concurrent hosts. A deferred choice selects an operation. It leaves each host’s store in place. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [today's single binding](../../pillars/kor-data/src/lib.rs#L95-L121) as the control. Use real stores provisioned by the host.
+**Acceptance plan.** [P7.3](prototype.md#p73-results) checked one fixed writer per model in two concurrent hosts. A deferred choice selects an operation. It leaves each host’s store in place. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [today's single binding](../../pillars/kor-data/src/lib.rs) as the control. Use real stores provisioned by the host.
 
 Use the same typed composition with `app.with(domain)` and the F7.1 convention. Bind policies and enforced relationships independently of publication. Install the staffing relationship once. Derive the required contracts for both writers. Reject missing or ambiguous fixed owners at build. Check decisions that depend on a call when the relevant facts are available.
 
@@ -231,7 +231,7 @@ Build Branches outside the entity and framework crates. It declares which subjec
 
 - Give East and West concurrent requests. Check lookup, counts and a write in each. A nested operation restores the enclosing branch on return or cancellation. A background task with no required branch must refuse before accessing either store. An application that never opted in still works.
 - Let an independent storage consumer apply the same requirement to its own mapping of attachment names to immutable versions. Give both branches `report.pdf`. Verify the contents, then remove Storage and repeat the Data cases.
-- Repeat with tenancy supplied through the same public contribution path. Today's [default tenant](../../pillars/kor-data/src/record.rs#L17-L32) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
+- Repeat with tenancy supplied through the same public contribution path. Today's [default tenant](../../pillars/kor-data/src/record.rs#L19-L34) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
 
 ###### M0.3a scope evidence
 
@@ -262,7 +262,7 @@ python -B scripts/check_prototype.py --mutate --postgres --mongodb
 
 ##### M0.3b · Choose the source for this operation
 
-**First failing case.** In a disposable outside host we put two real SQLite tables behind one `.store(switch)`. The switch forwarded `Read<Ticket>` and `Write<Ticket>` according to a request fact. We kept the account and East membership fixed and seeded the same ID at the same revision in files A and B. We loaded A, changed its subject to `"from A"` and saved with B selected. Reading B returned `"from A"` where we expected `"only B"`. [The receipt](../../pillars/kor-data/src/record.rs#L323-L343) checks the partition and the registered source. Both remained identical. A provider that secretly changes its destination breaks that assumption. The framework must resolve the concrete binding before dispatch so a tracked edit can recognize its source.
+**First failing case.** In a disposable outside host we put two real SQLite tables behind one `.store(switch)`. The switch forwarded `Read<Ticket>` and `Write<Ticket>` according to a request fact. We kept the account and East membership fixed and seeded the same ID at the same revision in files A and B. We loaded A, changed its subject to `"from A"` and saved with B selected. Reading B returned `"from A"` where we expected `"only B"`. [The receipt](../../pillars/kor-data/src/record.rs) checks the partition and the registered source. Both remained identical. A provider that secretly changes its destination breaks that assumption. The framework must resolve the concrete binding before dispatch so a tracked edit can recognize its source.
 
 Keep the branch declaration. Give East and West separate SQLite files, then give West PostgreSQL. Run both requests through one host without restarting. Verify the persisted contents independently. Repeat with a single default and no branch routing. Keep [field placement](prototype.md#p5-destination-evidence) independent.
 
@@ -271,6 +271,34 @@ The [P8 search counterexample](prototype.md#p8-architectural-review) returned th
 - Start with [P7.2](prototype.md#p72-results), where a gallery can change the destination of a copy while the entity stays in the same catalog. Exercise a host default, a model choice, a branch placement and an explicit application choice within the allowed scope. Give the model a different default from the host. Apply a required branch placement to that model. Verify that a permitted explicit choice wins over a preference and cannot bypass required isolation. Record which choice won and why. An unknown, unauthorized or incompatible explicit destination fails without falling back. Check the actual adapter's capabilities before effects.
 - Load in East and try to save in West. Separately, change East's destination after loading. Use identical keys and matching revision values on two fresh stores to expose a check that compares only the key, revision or outer router. Preserve the edit on refusal. Both originals survive.
 - Bind an indivisible command to one actual transaction owner. Reject a split even when both stores use the same adapter. With M0.6, change the route during a subscription. It must never compare answers from different stores as changes to the same queue.
+
+###### M0.3b routing evidence
+
+**What can another author express?** “Keep East here. Send West to its PostgreSQL database. Let this import choose a different catalog when the branch permits it.” The [host](../../poc/0/partitions/README.md#choose-the-database) names the tables. [Data](../../pillars/kor-data/src/route.rs) decides between the host default, a model preference, the application's placement and a scoped choice. A required placement cannot be displaced. [Static errors](../../poc/0/partitions/tests/choices.rs) surface at build. An explicit unknown store, a denied choice and an attempted write to a read-only binding all failed with zero new sessions. A set promising a writer through `writes` must have a writer on every binding.
+
+[The outside application](../../poc/0/partitions/tests/routes.rs) populated both branches on every store with the same ticket ID and revision. It distinguished them by projected subject and count. Concurrent reads first used two SQLite files. Pending reads for West saw PostgreSQL when the host changed its choice before polling. East kept its file. Separate fixed hosts checked the persisted values. A cross-branch edit and a change of store within one branch both left the proposal available. Retrying on the original binding succeeded. `app.explain()` located both contributor declarations without evaluating the callback. `Ticket::route()?` explains a prospective choice. A [tracked record](../../pillars/kor-data/src/record.rs) reports its actual last successful route. Neither report includes partition values.
+
+**What machinery went away?** One application callback consumes the same partition that the provider receives. Selection happens before dispatch. The [existing receipt check](../../pillars/kor-data/src/record.rs) compares the concrete source and full partition. A new reason for choosing the same source is harmless. A switch hidden inside a provider remains unobservable, so each registration must represent a stable source. Data needs no database dialect, routing service or second query language. Neither driver nor Core changed. Without a choice, `.store(table)` still suffices.
+
+`save_together([&mut agent, &mut ticket]).await?` requests one commit. [Data](../../pillars/kor-data/src/record/together.rs) checks each tracked edit through the ordinary save path and stages it without I/O. The [family](../../families/kor-data-relational/src/write.rs) checks the actual connection factory of every edit. A different file on the same adapter failed before opening a session, even when the two stores had identical public names. [Observed on both engines](../../poc/0/partitions/tests/together.rs), a stale second edit rolled back the first update, both proposals survived, and only a successful retry advanced the receipts.
+
+**What still reaches the author?** The host holds shared table handles for explicit provisioning. A placement callback sees the scope key names and supplies the application's decision. Its body is opaque. Selecting a source neither migrates data nor authorizes membership. The transaction proof covers plain tracked edits. A grouped write refuses content, reactions or count limits until the family supports their final-state checks and publication together. A declared command with decision reads, retry and replay remains M0.4–M0.5 work.
+
+A [paused subscription](../../poc/0/live/tests/queue.rs) changed store during a refresh. It stopped without delivering departures from the old queue. The new subscription started in the empty store. A [tenant-only index](../../poc/0/colors/tests/gallery/vector.rs) refuses named stores. A [record store name](../../poc/0/placement/tests/placement.rs) cannot become a field destination with the same spelling. These limits keep separate choices independent.
+
+The reduced workspace checked 14 dependency trees, ran 24 positive test commands and detected all 31 deliberate faults. Four new faults discarded the observed source, redirected only projections, treated the same dialect as one transaction owner and allowed an explicit choice to contradict a required placement. The mixed-engine routing and transaction cases passed on Rust 1.89 and stable. The SQLite-only and PostgreSQL-only builds each ran without the attachment library.
+
+Run from the repository root.
+
+```sh
+cargo test --manifest-path poc/0/Cargo.toml --frozen -p p1-partitions --no-default-features --features sqlite
+python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --frozen -p p1-partitions --all-features
+python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --frozen -p p6-live --all-features
+python -B scripts/check_postgres.py --vector cargo test --manifest-path poc/0/Cargo.toml --frozen -p p6-colors --features vector
+python -B scripts/check_prototype.py --mutate --postgres --mongodb
+```
+
+**Next dependency.** M0.3c starts with an outside Archive contributor. Keep the source and partition fixed while asking which rows count, which a caller can see and which still consume a business resource. Opening one branch's recycle bin must never broaden the branch or the grant.
 
 ##### M0.3c · Compose the Data pipeline
 
@@ -302,7 +330,7 @@ Keep views plain, even when they contain a key. Exposing a full revision or an e
 
 | Receiver and operation | Observed fact | Required result |
 | --- | --- | --- |
-| `todo.save().await` on `T` | No observed revision | Atomically create only if the scoped key is absent. Return `Tracked<T>` after commit. On a conflict return the unsaved value in [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L284-L288). |
+| `todo.save().await` on `T` | No observed revision | Atomically create only if the scoped key is absent. Return `Tracked<T>` after commit. On a conflict return the unsaved value in [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L340-L344). |
 | `todo.save().await` on `Tracked<T>` | Observed identity, scope, route and revision | Require the same identity, scope and route. Replace only a live row matching that revision. Preserve edits on refusal. Publish the next stamp only after commit. |
 | `todo.upsert().await` on `T` | Explicit intent to create or replace | Insert when absent or replace a live row after reading its authoritative pre-image in the transaction. Reconcile consequences against that pre-image. |
 | Restore | A retained tombstone and authority to restore | Require explicit restoration. Neither save nor upsert revives a tombstone. Apply the same entry and capacity checks as a new active assignment. |

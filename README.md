@@ -162,9 +162,15 @@ After the save commits, *Webhook retry delay* enters the queue. The writer has n
 
 ## Let the application grow
 
-A second branch joins the support desk. It already runs PostgreSQL. The first branch wants to keep its SQLite file. Both have a ticket 43. Can they share the same app, open their own recycle bins and give supervisors a REST API without changing the ticket code above?
+West uses PostgreSQL. East wants to keep its SQLite file. Both have a ticket 43. The [same running app](poc/0/partitions/README.md#choose-the-database) can serve both teams. Each gets its own answers from the query above. If the store changes while someone is editing, `ticket.save().await?` refuses to overwrite ticket 43 in the other store. The edit is still there.
 
-That's the next [test of four capabilities together](docs/architecture/capability-graph.md#four-stars-one-entity-operation). Today you can run the same model on either database. Choosing a store for each request, adding branch isolation and archival from separate crates, and publishing the result are [planned work](docs/plans/delivery.md#composition-in-m03).
+When two edits belong together, say so in the call.
+
+```rust
+save_together([&mut agent, &mut ticket]).await?;
+```
+
+[The two edits](poc/0/partitions/tests/together.rs) commit together or roll back together. A split across databases fails before either opens. This works today for [plain tracked records](pillars/kor-data/README.md#save-edits-together). The next [test of four capabilities together](docs/architecture/capability-graph.md#four-stars-one-entity-operation) adds a branch recycle bin and a proposed supervisor API.
 
 | The team needs | What you decide |
 | --- | --- |

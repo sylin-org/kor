@@ -94,6 +94,33 @@ pub(super) async fn search(db: &Database) -> Test {
         })
         .with(Branch)
         .await?;
+    // Equal keys in two catalogs have no common distance.
+    let named = App::builder()
+        .stores(
+            kor_data::Stores::new()
+                .at(
+                    kor_data::Store::named("gallery"),
+                    Arc::new(db.named_table::<Artwork>(CATALOG)?),
+                )
+                .at(
+                    kor_data::Store::named("other"),
+                    Arc::new(db.named_table::<Artwork>("other_catalog")?),
+                )
+                .prefer(kor_data::Store::named("gallery")),
+        )
+        .build()?;
+    named
+        .scope(async {
+            assert!(matches!(
+                colors.nearest(point, &[work.id], 1).await,
+                Err(kor_data_vector::Error::Unsupported)
+            ));
+            assert!(matches!(
+                colors.put(work.id, point).await,
+                Err(kor_data_vector::Error::Unsupported)
+            ));
+        })
+        .await?;
     let refused = app.run(|publish: &PublishAndIndex| (publish.0)(&work, point));
     assert!(matches!(refused,
         Err(RunError::Composition(CompositionError::MissingDependency { path }))

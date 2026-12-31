@@ -13,6 +13,10 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
 
+## Commit a group of edits
+
+[Grouped saves](../../pillars/kor-data/README.md#save-edits-together) reuse the [same SQL preparation](src/write.rs) and per-table contract checks as an individual save. Each table comes from a clone of the same `Database`. Its connection factory owns the transaction. Two separate factories cannot share work, even when their connection strings or adapter types match. The [outside test](../../poc/0/partitions/tests/together.rs) observes a real rollback after one update has succeeded.
+
 ## Scope a table
 
 Use `app.scope(table.ensure_managed()).await??` after the host builds to take both scope keys and policy from its registrations. This checks the schema without requiring membership in a specific branch. [Two related tables](../../poc/0/partitions/tests/staffing.rs) use `app.scope(parent.ensure_related(&children)).await??`. They must share a bound rule and the same set of keys.

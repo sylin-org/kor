@@ -80,8 +80,15 @@ async fn contract(db: Database) -> Test {
         };
         assert!(matches!(missing.reason, Error::Rejected(_)));
         let mut local = agent.duplicate().save().await?;
-        missing.proposal.save().await?;
+        let mut assigned = missing.proposal.save().await?;
         local.capacity = 0;
+        // This group would need the final-state relationship check. A plain
+        // grouped UPDATE must never get around the staffing limit.
+        assert!(matches!(
+            kor_data::save_together([&mut local, &mut assigned]).await,
+            Err(Error::Incompatible)
+        ));
+        assert_eq!(Agent::require(local.id).await?.capacity, 1);
         assert!(matches!(local.save().await, Err(Error::Rejected(_))));
         let Err(full) = assignment().save().await else {
             panic!("ignored West's capacity")

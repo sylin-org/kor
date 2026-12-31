@@ -8,6 +8,7 @@ pub mod provider;
 mod query;
 mod reaction;
 mod record;
+mod route;
 #[cfg(feature = "watch")]
 mod watch;
 
@@ -17,8 +18,10 @@ pub use kor::{Entity, scope_keys};
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
+pub use record::{Edit, save_together};
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};
+pub use route::{Placement, Route, Store, Stores, uses_named_stores};
 #[cfg(feature = "watch")]
 pub use watch::WatchQuery;
 
@@ -30,8 +33,8 @@ use kor::{AppBuilder, Contribution, Module, Provider, Scope, ScopeError, assembl
 use linqr::HasKey;
 use linqr::policy::{Policy, RuleError};
 
-/// Declare that an operation saves `T`. The host checks for one writable
-/// store when it builds, without running the operation or opening a connection.
+/// Declare that an operation saves `T`. The host checks that all eligible
+/// bindings support writes without running the operation or opening a connection.
 /// Pass the function item itself so errors can name the operation.
 #[track_caller]
 pub fn writes<T: HasKey>(operation: impl Copy + Send + Sync + 'static) -> Module {
@@ -53,12 +56,23 @@ pub fn requires_writer<T: HasKey>(choice: impl Copy + Send + Sync + 'static) -> 
     provide(move |_: &Writer<T>| choice)
 }
 
-// Keep the input private. Only store() can offer the writer used by Record::save.
-// A factory that promises a future writer must not satisfy a fixed requirement.
-struct Writer<T: HasKey>(Arc<dyn provider::Write<T>>);
+// Only Data registrations that can write through every choice may promise this.
+struct Writer<T: HasKey>(std::marker::PhantomData<fn() -> T>);
+
+impl<T: HasKey> Writer<T> {
+    fn new() -> Self {
+        Self(std::marker::PhantomData)
+    }
+}
 
 /// Choose the models managed by this application.
 pub trait Manage {
+    /// Supply a fallback for named stores across models.
+    fn default_store(self, name: Store) -> Self;
+
+    /// Approve named sources and the application's placement for a model.
+    fn stores<T: Entity>(self, stores: Stores<T>) -> Self;
+
     /// Combine the model's rules with visible `Policy<T>` contributions once, before any work runs.
     fn manage<T: Entity>(self) -> Self;
 
@@ -94,11 +108,22 @@ impl<T: HasKey> std::ops::Deref for Rules<T> {
 
 impl Manage for AppBuilder {
     #[track_caller]
+    fn default_store(self, name: Store) -> Self {
+        self.with(route::HostDefault(name))
+    }
+
+    #[track_caller]
+    fn stores<T: Entity>(self, stores: Stores<T>) -> Self {
+        stores.install(self)
+    }
+
+    #[track_caller]
     fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self {
-        self.manage::<T>().context(record::Source::<T> {
-            read: Arc::new(source),
-            write: None,
-        })
+        self.manage::<T>()
+            .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
+                read: Arc::new(source),
+                write: None,
+            })))
     }
 
     #[track_caller]
@@ -111,13 +136,12 @@ impl Manage for AppBuilder {
         self,
         store: Arc<impl provider::Read<T> + provider::Write<T>>,
     ) -> Self {
-        let writer = Writer::<T>(store.clone());
         self.manage::<T>()
-            .context(record::Source::<T> {
-                read: store,
-                write: Some(writer.0.clone()),
-            })
-            .with(writer)
+            .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
+                read: store.clone(),
+                write: Some(store),
+            })))
+            .with(Writer::<T>::new())
     }
 
     #[track_caller]

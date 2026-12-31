@@ -5,7 +5,9 @@ use futures_executor::block_on;
 use futures_lite::future::{poll_once, zip};
 use kor::{App, Scope, ScopeError, prelude::*};
 use kor_data::{Error, Manage, Record, Tenant};
-use kor_data_relational::{Column, Database, Error as SqlError, SchemaChange, Session, Value};
+mod observe;
+use kor_data_relational::{Database, SchemaChange};
+use observe::Observed;
 use p1_branches::{Account, Directory, Membership, branches, by_branch, by_tenant};
 use p1_domain::{
     Country,
@@ -226,24 +228,4 @@ async fn contract(db: Database) -> Test {
         "Shared"
     );
     Ok(())
-}
-
-struct Observed(Box<dyn Session>);
-
-impl Session for Observed {
-    fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
-        self.0.query(sql, params)
-    }
-
-    fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
-        self.0.execute(sql, params)
-    }
-
-    fn columns(&mut self, table: &str) -> Result<Vec<Column>, SqlError> {
-        self.0.columns(table)
-    }
-
-    fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, SqlError> {
-        self.0.unique_keys(table)
-    }
 }

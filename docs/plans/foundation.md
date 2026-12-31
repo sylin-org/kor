@@ -663,7 +663,7 @@ No pillar, driver, runtime or command vocabulary entered the portable library. T
 
 [F7](#f7--carry-execution-scope) carries the current branch across an await. [F12](#f121-verification) lets a consumer combine declarations before startup. The [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) put both to work outside Core.
 
-[M0.3a](delivery.md#m03a-scope-evidence) connects the two through [shared scope keys](../../core/kor/README.md#share-a-subjects-scope). A contributor can now require a branch for all participating consumers of a subject. Data binds the source for the current operation (M0.3b) and applies isolation and lifecycle rules throughout its read and write pipeline (M0.3c). In M1 the application chooses what to publish through Web or MCP.
+[M0.3a](delivery.md#m03a-scope-evidence) connects the two through [shared scope keys](../../core/kor/README.md#share-a-subjects-scope). A contributor can now require a branch for all participating consumers of a subject. [Data chooses the actual binding](delivery.md#m03b-routing-evidence) from that partition when work begins. An independent archive rule will exercise the same composition through the pipeline in M0.3c. In M1 the application chooses what to publish through Web or MCP.
 
 Use separate crates and public APIs. Opening the recycle bin should reveal only the current branch’s archived records. Let a storage consumer map the same attachment name to a different version in each branch. Omit a required branch and verify both consumers refuse before accessing storage. Remove the contributor and repeat the ordinary calls on a fresh, unpartitioned store. Existing scoped data retains its requirements.
 

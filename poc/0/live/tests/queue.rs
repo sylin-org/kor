@@ -50,7 +50,61 @@ fn eventually(mut observed: impl FnMut() -> bool) {
     }
 }
 
+// Even a refresh already in flight belongs to the old queue. Switching to
+// an empty queue must not turn every old member into a departure.
+async fn change_store(db: &Database) -> Test {
+    use kor_data::{Placement, Store, Stores};
+    const INBOX: Store = Store::named("inbox");
+    const EMPTY: Store = Store::named("empty");
+    let before = Traffic::default();
+    let after = Traffic::default();
+    let a = Arc::new(
+        before
+            .wrap(db)
+            .observe_every(INTERVAL)?
+            .named_table::<Attachment>("first_queue")?,
+    );
+    let b = Arc::new(
+        after
+            .wrap(db)
+            .observe_every(INTERVAL)?
+            .named_table::<Attachment>("next_queue")?,
+    );
+    a.ensure().await?;
+    b.ensure().await?;
+    let changed = Arc::new(AtomicBool::new(false));
+    let switch = changed.clone();
+    let app =
+        App::builder()
+            .stores(Stores::new().at(INBOX, a).at(EMPTY, b).place(move |_| {
+                Placement::Require(if switch.load(SeqCst) { EMPTY } else { INBOX })
+            }))
+            .build()?;
+    app.scope(async {
+        screen(88).save().await?;
+        let (left,departures)=mpsc::channel();
+        let names=Attachment::watch(|a| a.id == 88).select(|a| a.filename.clone());
+        let watch=names.on(Exited,move |name| left.send(name.clone()).unwrap())?;
+        assert_eq!(watch.initial()?, ["88.png"]);
+        let untouched=after.reads();
+        let (reading,release)=before.pause();
+        reading.recv_timeout(WAIT)?;
+        changed.store(true,SeqCst);
+        release.send(())?;
+        eventually(|| watch.current().is_err());
+        assert!(matches!(watch.current(),Err(WatchError::Source(message)) if message.contains("store or partition changed")));
+        assert!(departures.try_recv().is_err());
+        assert_eq!(after.reads(),untouched,"refresh crossed stores");
+        drop(watch);
+        let fresh=Attachment::watch(|a| a.id == 88).select(|a| a.id).on(Entered, |_| {})?;
+        assert!(fresh.initial()?.is_empty());
+        assert!(after.reads() > untouched);
+        Test::Ok(())
+    }).await?
+}
+
 async fn queue(db: Database) -> Test {
+    change_store(&db).await?;
     let records = table(&db)?;
     records.ensure().await?;
     let jobs = records.outbox()?;

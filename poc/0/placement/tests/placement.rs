@@ -211,11 +211,42 @@ async fn scoped_copy(db: &Database) -> Test {
     let reads = Reads::default();
     let original = reads.database(db).named_table::<Document>("inline_docs")?;
     let source = App::builder().store(original).build()?;
-    let row = source
+    let mut row = source
         .scope(Document::records().first())
         .with(TENANT)
         .await??
         .unwrap();
+    let grouped = source
+        .scope(kor_data::save_together([&mut row]))
+        .with(TENANT)
+        .await?;
+    assert!(matches!(grouped, Err(Error::Incompatible)));
+    reads.expect(0);
+    // A record store called "archive" does not declare a blob placement
+    // by the same name. Changing the catalog cannot reinterpret that request.
+    let archive = kor_data::Store::named("archive");
+    let named = App::builder()
+        .stores(kor_data::Stores::new().at(
+            archive,
+            std::sync::Arc::new(db.named_table::<Document>("inline_docs")?),
+        ))
+        .build()?;
+    let destination = kor_data::Destination::<Document>::named("archive");
+    let rejected = named
+        .scope(
+            row.content
+                .copy_for::<Document>(|d| d.content, Some(&destination)),
+        )
+        .with(archive)
+        .await?;
+    assert!(matches!(rejected, Err(f) if matches!(f.reason,Error::MissingDestination("archive"))));
+    reads.expect(0);
+    let refused = named
+        .scope(row.content.copy_for::<Document>(|d| d.content, None))
+        .with(kor_data::Store::named("missing"))
+        .await?;
+    assert!(matches!(refused, Err(f) if matches!(f.reason,Error::UnknownStore(_))));
+    reads.expect(0);
     let destination = App::builder()
         .with(kor::ScopeKey::<Document>::new("region", |_: &Region| {
             "North".into()

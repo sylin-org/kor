@@ -39,6 +39,41 @@ let (ticket, report) = app.scope(work).with(account).with(membership).await??;
 
 [Data](../../../pillars/kor-data/README.md#use-the-subjects-scope) checks the keys on the original read and on a later save. The [library consumer](../library/README.md) resolves the same keys to select an immutable version. The file provider sees only the version. The host keeps the name index in memory. The example verifies the bytes by version after reopening the library.
 
+## Choose the database
+
+Each branch can keep its own store. In the [running host](tests/routes.rs), East keeps its SQLite file while West switches from another file to an already populated PostgreSQL database. Both databases have a ticket with the same ID and revision. A host chooses which binding to use when the operation runs.
+
+```rust
+use kor_data::{Manage, Placement, Store, Stores};
+
+const EAST: Store = Store::named("east");
+const WEST: Store = Store::named("west");
+
+let east = Arc::new(sqlite.table::<Ticket>()?);
+let west = Arc::new(postgres.table::<Ticket>()?);
+let tickets = Stores::new()
+    .at(EAST, east.clone())
+    .at(WEST, west.clone())
+    .place(|p| match p.get("branch") {
+        Some("East") => Placement::Require(EAST),
+        Some("West") => Placement::Require(WEST),
+        _ => Placement::Deny,
+    });
+
+let app = App::builder()
+    .with(branches::<Ticket>())
+    .stores(tickets)
+    .build()?;
+app.scope(east.ensure_managed()).await??;
+app.scope(west.ensure_managed()).await??;
+```
+
+Inside the caller's established branch, the ticket author still writes `Ticket::require(id).await?` and `ticket.save().await?`. A prior read keeps its source. If West switches while someone is editing, the save refuses and leaves the proposed change available. The host must reconcile or retry on the original binding. A switch never moves the data.
+
+When either store is acceptable, return `Placement::Prefer` instead. An explicit `WEST.scope(work).await??` inside the application then wins for that work. The [choices test](tests/choices.rs) also checks the host default, model default, read-only access and invalid destinations. See the [selection rules](../../../pillars/kor-data/README.md#choose-the-store-for-this-operation).
+
+The [grouped edit](tests/together.rs) saves two models through one transaction. Two files can use the same SQLite adapter and still have separate owners. That split must fail before either opens.
+
 ## Change the composition
 
 - [One store](tests/branches.rs) serves East and West concurrently, then repeats East for a different account. The test checks projections, counts, batched reads, nested cancellation, cross-branch edits, missing facts and reopening with and without the contributor.
@@ -55,4 +90,8 @@ cargo test --manifest-path poc/0/Cargo.toml --locked -p p1-partitions --no-defau
 python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --locked -p p1-partitions --no-default-features --features postgres
 ```
 
-The last two commands remove the entire attachment consumer and both Storage crates. [M0.3b](../../../docs/plans/delivery.md#composition-in-m03) will test selecting different stores within one running host.
+The last two commands remove the entire attachment consumer and both Storage crates. Run the [cross-engine switch](../../../docs/plans/delivery.md#m03b-routing-evidence) with both drivers.
+
+```sh
+python -B scripts/check_postgres.py cargo test --manifest-path poc/0/Cargo.toml --locked -p p1-partitions --all-features
+```

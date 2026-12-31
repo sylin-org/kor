@@ -112,6 +112,16 @@ pub struct Partition {
     pub keys: std::sync::Arc<[(&'static str, String)]>,
 }
 
+impl Partition {
+    /// A contributed coordinate as resolved for this operation.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.keys
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 /// Apply the partition and any mandatory row rule before the first caller
 /// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
@@ -198,6 +208,12 @@ impl<'a, T: HasKey> Proposal<'a, T> {
 /// Submit one write. Compare the policy required by the store inside the
 /// same transaction and return only a committed revision.
 pub trait Write<T: HasKey>: Send + Sync + 'static {
+    /// Prepare an edit without I/O. A family that cannot join an atomic
+    /// command must refuse before any participant starts work.
+    fn stage(&self, _proposal: Proposal<'_, T>) -> Result<Box<dyn StagedWrite>, Error> {
+        Err(Error::Incompatible)
+    }
+
     /// Resolve a new copy's destination before its source bytes are opened.
     /// A provider with one unnamed placement needs no extra configuration.
     #[cfg(feature = "blob")]
@@ -217,4 +233,13 @@ pub trait Write<T: HasKey>: Send + Sync + 'static {
     }
 
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, Error>>;
+}
+
+/// One family-owned edit ready to submit. Check the transaction owner of
+/// every edit before effects. Return revisions in input order after commit.
+pub trait StagedWrite: std::any::Any + Send {
+    fn commit(
+        self: Box<Self>,
+        rest: Vec<Box<dyn StagedWrite>>,
+    ) -> BoxFuture<'static, Result<Vec<i64>, Error>>;
 }

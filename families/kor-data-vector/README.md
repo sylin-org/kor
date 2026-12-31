@@ -11,7 +11,7 @@ colors.put(work.id, histogram(&pixels)).await?;
 let hits = colors.nearest(point, &permitted_ids, 3).await?;
 ```
 
-Install the model through Data or call `.use_scope_keys::<Artwork>()` on a standalone host. The current index only stores the legacy tenant. [A host that requires another key](../../poc/0/colors/tests/gallery/vector.rs) cannot publish points or request distances in that space. The same UUID can refer to different records in different branches.
+Install the model through Data or call `.use_scope_keys::<Artwork>()` on a standalone host. The current index only stores the legacy tenant. [A host that requires another key](../../poc/0/colors/tests/gallery/vector.rs) cannot publish points or request distances in that space. The same UUID can refer to different records in different branches. A model with [named stores](../../pillars/kor-data/README.md#choose-the-store-for-this-operation) also refuses this index. Two catalogs can assign different meanings to the same tenant and UUID.
 
 The [gallery](../../poc/0/colors/README.md) uses a LinqR question to select permitted keys. It checks the grant again when loading the resulting artwork. A list of keys alone confers no access. The index has no authority to read the records. If the catalog changes between calls, a hit can disappear. This prototype passes a bounded set of eligible IDs to the index. Consider a different strategy before sending a large catalog over the wire.
 
