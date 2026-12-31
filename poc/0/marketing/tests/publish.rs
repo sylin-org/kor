@@ -7,7 +7,7 @@ use kor_data::{Error, Manage, Record};
 use kor_data_relational::{Database, Table, Value};
 use kor_media::library::{Artwork, Gallery};
 use kor_media::{GenericImageView, Image, RgbaImage, png};
-use p7_marketing::{Campaign, PublishError, Release};
+use p7_marketing::{Campaign, Release, ReleaseError};
 use p7_poster::{Picture, Poster, RenderError};
 use std::path::Path;
 
@@ -77,8 +77,12 @@ async fn exercise(db: Database, root: &Path) -> Test {
     inline
         .scope(async {
             let invalid = Campaign::new("");
-            let failed = invalid.publish(input.clone()).await.err().unwrap();
-            let PublishError::Render {
+            let failed = invalid
+                .render_and_save_original(input.clone())
+                .await
+                .err()
+                .unwrap();
+            let ReleaseError::Render {
                 poster,
                 reason: RenderError::EmptyTitle,
             } = failed
@@ -90,11 +94,11 @@ async fn exercise(db: Database, root: &Path) -> Test {
 
             let campaign = Campaign::new(HEADLINE);
             let failed = PRESS
-                .scope(campaign.publish(poster.artwork))
+                .scope(campaign.render_and_save_original(poster.artwork))
                 .await?
                 .err()
                 .unwrap();
-            let PublishError::Save(refused) = failed else {
+            let ReleaseError::Save(refused) = failed else {
                 panic!("expected the artwork proposal")
             };
             assert!(matches!(refused.reason, Error::MissingDestination("press")));
@@ -103,7 +107,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
             assert!(Artwork::records().all().await?.is_empty());
 
             assert_eq!(Gallery::scoped(), None);
-            let release = campaign.publish(input.clone()).await?;
+            let release = campaign.render_and_save_original(input.clone()).await?;
             check(&release, "Apricot", APRICOT).await?;
             Test::Ok(())
         })
@@ -136,11 +140,13 @@ async fn exercise(db: Database, root: &Path) -> Test {
     let campaign = Campaign::new(HEADLINE).in_gallery(PRESS);
     let ids = app
         .scope(async {
-            let first = campaign.publish(input).await?;
+            let first = campaign.render_and_save_original(input).await?;
             check(&first, "Apricot", APRICOT).await?;
 
             let upload = Picture::from_png("Blue", png::encode(&pixels(BLUE))?)?;
-            let proof = PROOFS.scope(campaign.publish(upload)).await??;
+            let proof = PROOFS
+                .scope(campaign.render_and_save_original(upload))
+                .await??;
             check(&proof, "Blue", BLUE).await?;
             assert_eq!(Gallery::scoped(), None);
             assert_eq!(Gallery::preferred(), Some("proofs"));
@@ -148,7 +154,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
             let mut observed = Artwork::require(proof.work.id).await?.image.clone();
             assert!(observed.bytes.pending().is_none());
             observed.title = "Reprint".into();
-            let reprint = campaign.publish(observed).await?;
+            let reprint = campaign.render_and_save_original(observed).await?;
             check(&reprint, "Reprint", BLUE).await?;
             assert!(proof.page.as_bytes() == reprint.page.as_bytes());
             assert!(Poster::records().all().await?.is_empty());

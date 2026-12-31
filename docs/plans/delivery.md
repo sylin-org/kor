@@ -118,7 +118,7 @@ At each stage give an outside contributor the same request from the other side. 
 
 ### When a chain can replace several statements
 
-Use the [P7.1 comparisons](prototype.md#p71-write-the-first-attempt) whenever a delivery example composes work. Keep the [explicit call](../study/2026-12-31-intent/async-pipelines.md#use-todays-types-as-the-control) alongside a proposed shortcut until the same resource use, visible results and recovery have been demonstrated.
+Use the [P7.1 results](prototype.md#p71-results) whenever a delivery example composes work. Keep a named intermediate when it owns a proposed edit, a committed identity or a result the caller will reuse. Keep the [explicit call](../study/2026-12-31-intent/async-pipelines.md#use-todays-types-as-the-control) alongside a proposed shortcut until the same resource use, visible results and recovery have been demonstrated.
 
 - **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L385-L393) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
 - **M1 and M2 · Reads and transfer.** Preserve the source's ability to apply permits, filtering, ordering, projection and limits before fetching records. Never replace native or streamed transfers with whole-object materialization just to use a common verb.

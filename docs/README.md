@@ -29,7 +29,7 @@ A contributor can use other frameworks and make the result available to the next
 | Question | Start here |
 | --- | --- |
 | Can a newcomer guess the call and its effects? | [Make intent executable](../VISION.md#make-intent-executable-in-practice) and the [review of F0 through P7](study/2026-12-31-intent/README.md) |
-| Can another author extend an async operation? | [Ordinary futures and their limits](study/2026-12-31-intent/async-pipelines.md) and [two runnable experiments](study/2026-12-31-intent/pipeline-probe.md) |
+| Can another author extend an async operation? | [Ordinary futures and their limits](study/2026-12-31-intent/async-pipelines.md) and [three ways to keep a finished print](../poc/0/exhibit/README.md) |
 | Can someone reuse my result after the app stops? | [Poster](../poc/0/poster/README.md), [Marketing](../poc/0/marketing/README.md) and [Press](../poc/0/press/README.md) |
 | Can I add a new kind of field? | [Query the duration of a recording](../poc/0/sound/README.md) |
 | How does an application find my crate? | [Direct dependencies and aliases](../core/kor/README.md#choose-what-participates) |

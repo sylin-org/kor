@@ -17,5 +17,10 @@ p7-marketing = { path = "../marketing", default-features = false }
 p7-press = { path = "../press" }
 futures-executor = "0.3"
 
+[dev-dependencies]
+linqr.workspace = true
+kor-ai = { path = "../../../pillars/kor-ai" }
+p7-poster = { path = "../poster" }
+
 [lints]
 workspace = true

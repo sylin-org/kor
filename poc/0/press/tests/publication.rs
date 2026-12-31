@@ -64,9 +64,9 @@ fn publish_two_releases_without_a_running_host() -> Test {
     block_on(works.ensure())?;
     let app = App::builder().store(works).build()?;
     let campaign = Campaign::new("Bay's Edge & Fog");
-    let dawn = block_on(app.scope(campaign.publish(sunrise()?)))??;
+    let dawn = block_on(app.scope(campaign.render_and_save_original(sunrise()?)))??;
     let upload = Picture::from_png("Alpine pass", uploaded_png()?)?;
-    let pass = block_on(app.scope(campaign.publish(upload)))??;
+    let pass = block_on(app.scope(campaign.render_and_save_original(upload)))??;
     drop(app);
 
     assert!(matches!(

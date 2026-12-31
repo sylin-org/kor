@@ -4,12 +4,15 @@
 use futures_executor::block_on;
 use kor::App;
 use kor::prelude::*;
-use kor_data::{Error, Manage, Record, Tracked, rules};
-use kor_data_relational::{Database, SchemaChange};
+use kor_data::{Error, Manage, Record, Refused, Tenant, Tracked, rules};
+use kor_data_relational::{Column, Database, Error as SqlError, SchemaChange, Session, Value};
 use linqr::policy::Policy;
-use p1_domain::{Country, Todo};
+use p1_domain::{Country, Todo, TodoId};
 use p1_records::task;
 use std::error::Error as StdError;
+use std::sync::mpsc::{Sender, channel};
+use std::task::{Context, Waker};
+use std::time::Duration;
 
 type Test = Result<(), Box<dyn StdError>>;
 
@@ -72,7 +75,7 @@ struct Draft {
     details: Option<Details>,
 }
 
-async fn save<T: Record>(value: T) -> Result<Tracked<T>, kor_data::Refused<T>> {
+async fn save<T: Record>(value: T) -> Result<Tracked<T>, Refused<T>> {
     value.save().await
 }
 
@@ -220,25 +223,140 @@ async fn contract(db: Database) -> Test {
         .unwrap();
     assert!(matches!(incompatible.reason, Error::Incompatible));
     let current = App::builder().store(items()?).with(completion).build()?;
+    // Reuse the violating row's key in two other partitions.
+    current
+        .scope(correct(&current, untitled, "Direct", Todo::save))
+        .with(Tenant(11))
+        .await??;
+    current
+        .scope(correct(&current, untitled, "Helper", save))
+        .with(Tenant(12))
+        .await??;
     current
         .scope(async {
-            let mut rejected = task("", true).save().await.err().unwrap();
-            assert!(matches!(rejected.reason, Error::Rejected(_)));
-            assert!(matches!(
-                save(task("", true)).await.err().unwrap().reason,
-                Error::Rejected(_)
-            ));
             let failing = rules::<Todo>()?.failing();
             let rows = Todo::records().ask(&failing.all()).await?;
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].id, untitled);
-            rejected.proposal.title = "Revised".into();
-            let mut saved = rejected.proposal.save().await?;
-            saved.title.clear();
-            assert!(matches!(saved.save().await, Err(Error::Rejected(_))));
-            assert_eq!(Todo::require(saved.id).await?.title, "Revised");
             Ok::<_, Box<dyn StdError>>(())
         })
         .await??;
+    cancel_after_admission(db, &current, untitled).await
+}
+
+async fn correct(
+    app: &App,
+    id: TodoId,
+    title: &str,
+    submit: impl AsyncFn(Todo) -> Result<Tracked<Todo>, Refused<Todo>>,
+) -> Test {
+    let proposal = Todo {
+        id,
+        title: String::new(),
+        done: true,
+    };
+    let refused = submit(proposal).await.err().unwrap();
+    assert!(matches!(refused.reason, Error::Rejected(codes) if codes == ["completed_title"]));
+    let mut recovered = refused.proposal;
+    assert_eq!(recovered.id, id);
+    assert!(recovered.done && recovered.title.is_empty());
+    assert!(Todo::find(id).await?.is_none());
+
+    recovered.title = title.into();
+    let mut saved = submit(recovered).await?;
+    assert_eq!(saved.id, id);
+    saved.title.clear();
+    assert!(matches!(saved.save().await, Err(Error::Rejected(_))));
+    assert!(saved.title.is_empty());
+    assert_eq!(Todo::require(id).await?.title, title);
+    saved.title = format!("{title} revised");
+    assert!(matches!(
+        app.scope(saved.save()).with(Tenant(0)).await?,
+        Err(Error::RouteChanged)
+    ));
+    saved.save().await?;
+    assert_eq!(Todo::require(id).await?.title, saved.title);
     Ok(())
+}
+
+const WAIT: Duration = Duration::from_secs(20);
+
+async fn cancel_after_admission(db: Database, reader: &App, id: TodoId) -> Test {
+    let (open, sessions) = channel();
+    let (pause, waiting) = channel();
+    let (done, committed) = channel();
+    let writer = db.wrap_sessions(move |real| {
+        open.send(()).unwrap();
+        BeforeCommit {
+            real,
+            pause: pause.clone(),
+            done: done.clone(),
+        }
+    });
+    let app = App::builder()
+        .store(writer.named_table::<Todo>("work_items")?)
+        .with(p1_completion::rules()?)
+        .build()?;
+    let tenant = Tenant(13);
+    let todo = || Todo {
+        id,
+        title: "In flight".into(),
+        done: true,
+    };
+    app.run(|| {
+        drop(save(todo()));
+        drop(todo().save());
+    })?;
+    assert_eq!(sessions.try_iter().count(), 0);
+
+    // The worker has executed the INSERT. Drop the caller before allowing COMMIT.
+    let mut pending = Box::pin(app.scope(save(todo())).with(tenant));
+    assert!(
+        pending
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    let release = waiting.recv_timeout(WAIT)?;
+    drop(pending);
+    assert!(reader.scope(Todo::find(id)).with(tenant).await??.is_none());
+    release.send(())?;
+    committed.recv_timeout(WAIT)?;
+    assert_eq!(sessions.try_iter().count(), 1);
+    let read = |partition| reader.scope(Todo::require(id)).with(partition);
+    assert_eq!(read(tenant).await??.title, "In flight");
+    assert_eq!(read(Tenant(12)).await??.title, "Helper revised");
+    Ok(())
+}
+
+struct BeforeCommit {
+    real: Box<dyn Session>,
+    pause: Sender<Sender<()>>,
+    done: Sender<()>,
+}
+
+impl Session for BeforeCommit {
+    fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
+        if sql != "COMMIT" {
+            return self.real.execute(sql, params);
+        }
+        let (resume, wait) = channel();
+        self.pause.send(resume).unwrap();
+        wait.recv_timeout(WAIT).unwrap();
+        let result = self.real.execute(sql, params)?;
+        self.done.send(()).unwrap();
+        Ok(result)
+    }
+
+    fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
+        self.real.query(sql, params)
+    }
+
+    fn columns(&mut self, table: &str) -> Result<Vec<Column>, SqlError> {
+        self.real.columns(table)
+    }
+
+    fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, SqlError> {
+        self.real.unique_keys(table)
+    }
 }

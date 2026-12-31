@@ -2,7 +2,7 @@
 
 [Law eight](../../../VISION.md#make-intent-executable-in-practice) · [Capability graph](../../architecture/capability-graph.md#what-a-caller-can-predict) · [Foundation](../../plans/foundation.md#revisit-the-foundation-from-the-call-site) · [PoC 0](../../plans/prototype.md#p71-write-the-first-attempt) · [Delivery](../../plans/delivery.md#what-each-author-should-be-able-to-say)
 
-**31 December 2026.** Source review of Prelude through the local P7 work. The F12.3 and P6c checkpoints are `ec349d5` and `2088975`. The local P6d and P7 examples are still under review. P8 remains open. The guesses here are design exercises. We have yet to measure what newcomers actually type.
+**31 December 2026.** The F12.3, P6c, P6d and initial P7 checkpoints are `ec349d5`, `2088975`, `5b492f3` and `41a9c61`. [P7.1](#could-one-await-be-enough) adds a first-use comparison and executable checks. P8 remains open.
 
 > I want to try a different headline. Keep the original artwork.
 
@@ -14,7 +14,7 @@ let proof = poster.render().await?;
 
 With a mutable poster in an app that can save artwork, the subject tells the story. [Media](../../../pillars/kor-media/src/library.rs#L69-L100) borrows the picture, gives the independent work an identity and returns it. [The caller](../../../poc/0/poster/tests/ownership.rs) can still render the poster. Saving that composition is a separate choice.
 
-Now read `campaign.publish(picture).await?`. Would you expect to find the poster in a catalog tomorrow? Would you expect the page to have gone out to readers? [Marketing](../../../poc/0/marketing/src/lib.rs#L38-L56) renders a page, saves **only the original picture** and returns all three results. Even a caller who guessed the exact spelling can be wrong about the effect. This is the first question to settle with an outside author.
+The original `campaign.publish(picture)` raised two questions. Would you expect to find the poster in a catalog tomorrow? Would you expect the page to have gone out to readers? [Marketing](../../../poc/0/marketing/src/lib.rs#L38-L65) renders a page and saves **only the original picture**. The [P7.1 comparison](#could-one-await-be-enough) led to a different name.
 
 ## Try it without the answer
 
@@ -48,7 +48,7 @@ A newcomer who types the wrong name and immediately understands a helpful compil
 | P1b–P1c · Implement my provider's differences. | [Relational](../../../families/kor-data-relational/src/lib.rs) shares mappings, checks and write semantics. [Document](../../../families/kor-data-document/src/lib.rs) supplies its own operations. [MongoDB](../../../poc/0/document/README.md) can run independently of SQL. | [Data's read boundary](../../../pillars/kor-data/src/provider.rs#L109-L143) carries several facts including `tracked: bool`. Can an outsider tell a projection from a complete observation and apply visibility before the window? Try the existing types first. Keep migration, handoff and deletion explicit. |
 | P2 · Keep the same document and put these bytes elsewhere. | [Placement](../../../poc/0/placement/README.md) changes at the binding. The [Storage author](../../../pillars/kor-storage/src/lib.rs) can inherit streaming copy or supply a native one. | `Library::open` yields a reader. `Library::read` and [`Blob::open`](../../../pillars/kor-data/src/blob.rs#L79-L95) materialize bytes. Ask a caller to predict allocation before opening a large object. Check that editing a title never needs the payload. |
 | P3 · Move a field and retire unused content. | [Relocation](../../../families/kor-data-relational/src/content/relocate.rs) and [reclamation](../../../families/kor-data-relational/src/content/maintenance.rs) belong to administrators. The original domain author changes nothing. | Trace an actual nonempty policy through installation, `ensure_with`, `relocate_with` and `reclaim_with`. Can the operation use the already approved contract? Keep authority to upgrade it, conflict detection and explicit cleanup separate from that reuse. |
-| P4–P5 · Save this picture here by default. | [A picture](../../../pillars/kor-media/src/library.rs) can be an owned value, an independent artwork or the source of an explicit copy. The [caller](../../../poc/0/marketing/tests/publish.rs) can override one publication. | Marketing has to inspect `Gallery::scoped()` to keep a campaign preference weaker than the caller's choice. A fallback and a forced destination have different meanings. Test both in two independent contributors. |
+| P4–P5 · Save this picture here by default. | [A picture](../../../pillars/kor-media/src/library.rs) can be an owned value, an independent artwork or the source of an explicit copy. The [caller](../../../poc/0/marketing/tests/publish.rs) can override one save. | Marketing has to inspect `Gallery::scoped()` to keep a campaign preference weaker than the caller's choice. A fallback and a forced destination have different meanings. Test both in two independent contributors. |
 | P6a–P6b · Reuse a decode, finish the current preview and watch only filenames. | The [recipe](../../../poc/0/assets/src/lib.rs) borrows pixels. [Preview work](../../../poc/0/previews/README.md) survives a restart without a listener. A [live queue](../../../poc/0/live/README.md) can come and go. | A [watch](../../../pillars/kor-data/src/watch.rs) still needs a permitted whole record. A local `select` cannot narrow the read grant. Test a genuinely restricted projection before advertising that promise. Polling can miss intermediate states. Every transition needs a different source. |
 | P6c–P6d · Find the original I may see. | [Colors](../../../poc/0/colors/README.md) and [captions](../../../poc/0/captions/README.md) use independent features, permitted IDs and the same ranking boundary. AI's `describe` and `embed` name separate operations. | Both callers select candidates and reopen permitted hits. Preserve ranking and gaps on revocation if they share code. The [caption path](../../../poc/0/captions/src/main.rs) also decodes again to validate a picture. Reuse work only when validation survives. A typed answer can still pick the wrong color. |
 | P7 · Add an entirely new kind of field. | [Sound](../../../poc/0/sound/README.md) combines duration with a blob, queries the duration and decodes actual PCM samples. Existing Data and Storage suffice. | This is the control. Introducing an image registry, a field plug-in interface or a universal save trait would give the next contributor another concept without enabling this operation. |
@@ -67,7 +67,7 @@ let db = p1_relational::sqlite(home.path());
 let works = db.table::<Artwork>()?;
 works.ensure().await?;
 let app = App::builder().store(works).build()?;
-let release = app.scope(campaign.publish(picture)).await??;
+let release = app.scope(campaign.render_and_save_original(picture)).await??;
 drop(app);
 ```
 
@@ -90,11 +90,38 @@ The first three lines are the application's choices. The scratch directory is te
 | Ask for a vintage illustration from our studio. | `AI::illustrate(&headline).style("Vintage").using(studio).await?` | This is a sketch. The current illustrator asks a selected model for structured instructions and draws a small set of shapes. Style and route are independent choices. |
 | Start my app with the contributors I chose. | `#[kor::main]` | The conventional launcher is [`kor::main!();`](../../../core/kor/README.md#start-an-application). It cannot infer the effects of an arbitrary Rust function. |
 
-For this documentation change, the five working excerpts in the [vision](../../../VISION.md#make-intent-executable-in-practice), [front page](../../../README.md#build-something-another-team-can-use), [prototype opening](../../plans/prototype.md) and opening of this review compiled in an outside crate on Rust 1.89.0 and stable. The check supplied imports, parameters and a fallible async function around each excerpt. It checked spelling, types and ownership. See [Poster](../../../poc/0/poster/tests/ownership.rs), [Marketing](../../../poc/0/marketing/tests/publish.rs) and [Press](../../../poc/0/press/tests/publication.rs) for behavior. The proposed calls above were excluded.
+Before the P7.1 rename, the five working excerpts in the [vision](../../../VISION.md#make-intent-executable-in-practice), [front page](../../../README.md#build-something-another-team-can-use), [prototype opening](../../plans/prototype.md) and opening of this review compiled in an outside crate on Rust 1.89.0 and stable. The check supplied imports, parameters and a fallible async function around each excerpt. It checked spelling, types and ownership. See [Poster](../../../poc/0/poster/tests/ownership.rs), [Marketing](../../../poc/0/marketing/tests/publish.rs) and [Press](../../../poc/0/press/tests/publication.rs) for behavior. The proposed calls above were excluded.
 
 ## Could one await be enough?
 
-The next first attempt is `Campaign::require(id).generate_poster().render().save().await?`. The last verb asks to keep the finished print. [Read the proposed chain one step at a time](async-pipelines.md#stop-at-any-verb) and compare it with the application above. [Two outside experiments](pipeline-probe.md) use existing operations to test the Rust mechanics without changing the framework. [Other candidates](async-pipelines.md#where-else-does-the-pattern-fit) include document reads, audio, search and tracked edits.
+The original first attempt was `Campaign::require(id).generate_poster().render().save().await?`. The last verb asks to keep the finished print. [Read the proposed chain one step at a time](async-pipelines.md#stop-at-any-verb) and compare it with the application above. [Two outside experiments](pipeline-probe.md) use existing operations to test the Rust mechanics without changing the framework. [Other candidates](async-pipelines.md#where-else-does-the-pattern-fit) include document reads, audio, search and tracked edits.
+
+One coding agent received the types and requests without examples or implementation access. It reached for `Poster::new(campaign.title.clone(), picture.clone())`, `poster.render()?`, `store.save(&poster).await?` and `store.load(brief_id).await?`. It expected a prelude import and an explicit save of a release. The first attempt exposed three costs. The author guessed they had to copy inputs, missed the asynchronous picture read and expected a store handle in application code. KoR puts record operations on the model through `kor_data::Record`. A release remains an ordinary return value. Give [P7.3](../../plans/prototype.md#p73-let-the-host-satisfy-the-request) the import and store setup as part of its test.
+
+Two other coding agents saw example calls independently without inspecting the implementation. This tests interpretation. The proposed chain was in the prompt, so these responses cannot establish unaided discovery. One proposed `campaign.poster(picture).render().await?` for a preview and expected the final save in the original chain to keep the rendered work. Both read `publish` as making something public. `prepare_release` left them uncertain whether the release itself would survive. The second reader predicted the effects of `render_and_save_original` correctly. The campaign now uses those words. A separate human first-use trial remains open.
+
+The [gallery trial](../../../poc/0/exhibit/README.md) tried `Brief::require(id).generate_poster(&artist).render().save_print(title).await?`. A brief supplies a headline and subject. The caller selects who may receive the subject and names the finished work. Supplied pictures bypass the artist. A reader guessed an async runtime and a LinqR prelude might be enough. The [test](../../../poc/0/exhibit/tests/printing.rs#L7-L22) actually imports Data's `Record` and three local traits. Only the test needs those traits.
+
+| Spelling | Cost to the next author |
+| --- | --- |
+| Explicit awaits | Keep any intermediate for a second use or repair. A second caller repeats the sequence. |
+| Named async function | [Two short functions](../../../poc/0/exhibit/tests/printing/steps.rs#L29-L42) cover the supplied and generated cases. Each caller chooses a title and input. |
+| Local methods on futures | [Three traits](../../../poc/0/exhibit/tests/printing/steps.rs#L44) expose intermediate stops at one call site. The trial erases errors into a box at the application boundary and needs a downcast to recover a refusal. The Sound experiment uses a typed error instead. Neither error vocabulary belongs in Core. |
+
+In disposable copies on Rust 1.89.0 and 1.100.1 the positive consumer compiled. Omitting `Design`, using `find` in place of `require` or supplying a future of a tracked Poster each failed with `E0599`. Adding an overlapping `poster` method failed with `E0034`. That is real discovery and naming cost for a contributor.
+
+One Windows debug run with file-backed SQLite and local `qwen3:4b-instruct` measured these stage times. The [timer](../../../poc/0/exhibit/tests/printing.rs#L49-L68) surrounds public calls. The artist stage includes drawing. Rendering includes decoding and resizing. The final write includes the save acknowledgment. Fixture preparation and post-run checks are outside those intervals.
+
+| Input and path | Read | Artist | Encode original | Render | Encode print | Save |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Supplied, explicit | 0.9 ms | none | none | 201 ms | 83 ms | 6.7 ms |
+| Supplied, named | 0.8 ms | none | none | 210 ms | 83 ms | 6.7 ms |
+| Supplied, chained | 1.6 ms | none | none | 231 ms | 89 ms | 9.7 ms |
+| Generated, explicit | 1.7 ms | 8,502 ms | 60 ms | 451 ms | 227 ms | 8.3 ms |
+| Generated, named | 0.9 ms | 239 ms | 62 ms | 455 ms | 224 ms | 9.4 ms |
+| Generated, chained | 1.3 ms | 287 ms | 57 ms | 456 ms | 225 ms | 22.4 ms |
+
+The first successful model request ran before the others. These single observations cannot rank the spellings. The recurring cost worth investigating is that the generated image starts as pixels, passes through PNG for a reusable picture and is decoded again for rendering. The supplied input was already encoded. A preview that only needs pixels may benefit from a borrowed input. Check it against another author before adding a second API.
 
 ## What to try first
 

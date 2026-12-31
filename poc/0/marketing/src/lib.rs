@@ -35,13 +35,21 @@ impl Campaign {
         self
     }
 
+    /// Make an independent layout from the headline and supplied picture.
+    pub fn poster(&self, artwork: Picture) -> Poster {
+        Poster::new(&self.headline, artwork)
+    }
+
     /// Render before saving. Only the picture receives a catalog entry.
-    pub async fn publish(&self, artwork: Picture) -> Result<Release, PublishError> {
-        let poster = Poster::new(&self.headline, artwork);
+    pub async fn render_and_save_original(
+        &self,
+        artwork: Picture,
+    ) -> Result<Release, ReleaseError> {
+        let poster = self.poster(artwork);
         let page = match poster.render().await {
             Ok(page) => page,
             Err(reason) => {
-                return Err(PublishError::Render {
+                return Err(ReleaseError::Render {
                     poster: Box::new(poster),
                     reason,
                 });
@@ -51,14 +59,14 @@ impl Campaign {
             Some(gallery) if Gallery::scoped().is_none() => poster.artwork.save_to(gallery).await,
             _ => poster.artwork.save().await,
         }
-        .map_err(|refused| PublishError::Save(Box::new(refused)))?;
+        .map_err(|refused| ReleaseError::Save(Box::new(refused)))?;
         Ok(Release { poster, page, work })
     }
 }
 
 /// Recover the proposed layout on a rendering error, or the exact artwork
 /// proposal and its generated identity on a refused save.
-pub enum PublishError {
+pub enum ReleaseError {
     Render {
         poster: Box<Poster>,
         reason: RenderError,
@@ -66,7 +74,7 @@ pub enum PublishError {
     Save(Box<Refused<Artwork>>),
 }
 
-impl fmt::Display for PublishError {
+impl fmt::Display for ReleaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Render { reason, .. } => write!(f, "Could not render the poster. {reason}"),
@@ -75,13 +83,13 @@ impl fmt::Display for PublishError {
     }
 }
 
-impl fmt::Debug for PublishError {
+impl fmt::Debug for ReleaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }
 }
 
-impl std::error::Error for PublishError {
+impl std::error::Error for ReleaseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(match self {
             Self::Render { reason, .. } => reason,

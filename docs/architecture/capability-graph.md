@@ -129,7 +129,9 @@ flowchart LR
     Read --> Bytes["Owned bytes"]
 ```
 
-Both paths to a thumbnail and the independent file read ran in the experiment. The separate print branch uses the current explicit operations. [P7.1](../plans/prototype.md#p71-write-the-first-attempt) asks whether an author can shorten that branch while keeping the identity, title, cost and refusal of a saved print predictable. No arrow grants permission, makes a write atomic or starts a background worker.
+[P7.1](../plans/prototype.md#p71-results) exercised the print branch with real supplied and generated inputs. The [gallery](../../poc/0/exhibit/README.md) chose the title, PNG format and artist. Removing its three forwarding traits left direct calls and named functions working. No arrow grants permission, makes a write atomic or starts a background worker.
+
+For a single result, the next author can extend the future locally. The [caller comparison](../study/2026-12-31-intent/README.md#could-one-await-be-enough) records the imports and ownership costs. For two sizes, keep the page and borrow it twice. [Sound](../../poc/0/sound/tests/inspection/preview.rs) showed the same boundary with a different payload. Starting a second chain can fetch and decode it again. A [canceled caller](../../poc/0/relational/tests/records.rs#L284-L331) can leave an admitted write running. Only Data knows whether it committed.
 
 | What the author needs next | Existing place for the decision |
 | --- | --- |

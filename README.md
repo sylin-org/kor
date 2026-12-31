@@ -176,11 +176,11 @@ The original picture now has its own catalog entry. The new headline and the pro
 
 ```rust
 let campaign = Campaign::new("Night Market");
-let release = campaign.publish(picture).await?;
+let release = campaign.render_and_save_original(picture).await?;
 let figure = press_copy(&release, "A yellow sun over the water.")?;
 ```
 
-That prepares an HTML figure. The application decides where to send it. See the [complete host](poc/0/exhibit/src/main.rs) for a version with a local model and SQLite. The [Sound contributor](poc/0/sound/README.md) uses the same field and storage capabilities to query the duration of recordings.
+That prepares an HTML figure. The application decides where to send it. To keep the finished print instead, see [which picture survives a restart](poc/0/exhibit/README.md). See the [complete host](poc/0/exhibit/src/main.rs) for a version with a local model and SQLite. The [Sound contributor](poc/0/sound/README.md) uses the same field and storage capabilities to query the duration of recordings.
 
 Our eighth founding law is [make intent executable](VISION.md#make-intent-executable-in-practice). Could you have guessed the call from the request? Reading it back, could you tell what got saved? [Our first-use review](docs/study/2026-12-31-intent/README.md) asks both questions of the current code.
 

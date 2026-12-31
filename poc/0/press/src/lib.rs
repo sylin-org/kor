@@ -14,7 +14,7 @@ pub struct Figure {
     pub artwork: ArtworkId,
 }
 
-/// Publish the existing page at up to 540 pixels on its longest side.
+/// Prepare the existing page at up to 540 pixels on its longest side.
 /// The editor supplies a description for the intended audience.
 pub fn press_copy(release: &Release, alt: &str) -> Result<Figure, PressError> {
     if alt.trim().is_empty() {

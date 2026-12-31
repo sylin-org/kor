@@ -161,6 +161,15 @@ jobs:
           cargo test --locked -p p6-attachments
           cargo +1.89.0 test --locked -p p6-previews -p p6-live
           cargo test --locked -p p6-previews -p p6-live
+      - name: Compose independent contributors and compare print paths
+        working-directory: poc/0
+        run: |
+          args=(--locked -p p7-poster -p p7-marketing -p p7-press -p p7-sound -p p7-exhibit)
+          cargo +1.89.0 test "${args[@]}"
+          cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings
+          tree=$(cargo tree --locked -p p7-marketing -p p7-sound --edges normal,build --prefix none)
+          if grep -Eq '^(kor-ai|kor-data-relational|kor-storage-file|p6-illustrator|p7-exhibit) ' <<< "$tree"; then exit 1; fi
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |
@@ -228,6 +237,13 @@ jobs:
           python -B scripts/check_postgres.py --vector cargo +1.89.0 test "${args[@]}" --features vector
           python -B scripts/check_postgres.py --vector cargo test "${args[@]}" --features vector
           cargo clippy "${args[@]}" --all-targets --features vector -- -D warnings
+
+      - name: Verify campaign destinations and recording reads on both engines
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p7-marketing -p p7-sound --all-features)
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings
 
       - name: Check the inference example without installing a model
         run: |

@@ -20,7 +20,8 @@ async fn exhibit() -> Result<(), Box<dyn std::error::Error>> {
     let port = env::var("KOR_TEST_OLLAMA_PORT")
         .unwrap_or_else(|_| "11434".into())
         .parse()?;
-    let artist = ollama("qwen3-vl:2b-instruct").at_port(port);
+    let model = env::var("KOR_TEST_ARTIST").unwrap_or_else(|_| "qwen3:4b-instruct".into());
+    let artist = ollama(model).at_port(port);
     let icon = draw(&artist, "a vivid red circle").await?;
     let picture = Picture::encode("Signal", &icon)?;
     let campaign = Campaign::new("Shape & Color");
@@ -30,7 +31,9 @@ async fn exhibit() -> Result<(), Box<dyn std::error::Error>> {
     let works = db.table::<Artwork>()?;
     works.ensure().await?;
     let app = App::builder().store(works).build()?;
-    let release = app.scope(campaign.publish(picture)).await??;
+    let release = app
+        .scope(campaign.render_and_save_original(picture))
+        .await??;
     drop(app);
 
     let center = icon.get_pixel(256, 256);
@@ -45,7 +48,7 @@ async fn exhibit() -> Result<(), Box<dyn std::error::Error>> {
     let saved = reader.scope(Artwork::require(figure.artwork)).await??;
     assert!(saved.image.open().await?.as_bytes() == icon.as_bytes());
     println!(
-        "Published {} bytes of HTML and reopened the original pixels",
+        "Prepared {} bytes of HTML and reopened the original pixels",
         figure.html.len()
     );
     home.close()?;

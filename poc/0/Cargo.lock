@@ -1525,13 +1525,16 @@ version = "0.0.0"
 dependencies = [
  "futures-executor",
  "kor",
+ "kor-ai",
  "kor-ai-ollama",
  "kor-data",
  "kor-data-relational",
  "kor-media",
+ "linqr",
  "p1-relational",
  "p6-illustrator",
  "p7-marketing",
+ "p7-poster",
  "p7-press",
 ]
 
