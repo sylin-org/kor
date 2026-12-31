@@ -115,6 +115,41 @@ async fn archive(source: &Blob) -> Result<Blob, Refused<Blob>> {
 
 `copy_for` checks the destination before opening an observed source. Pass `None` to use the nearest `destination.scope(work)`, then the host's `.context(destination)`, then the store's unambiguous placement. The result has a fresh version and shares pending bytes without copying. A refused write keeps the selected name for a retry. If preparation itself fails, the proposal keeps the requested name and source version. Resolve the cause and repeat the copy before publishing it.
 
+### Offer a default for an owned copy
+
+An inspection station wants a new version of its recording in the lab archive unless the operator chooses another destination. The [inspector](../../poc/0/sound/tests/inspection/archive.rs) names the field once. Its preference can be a `Destination<Inspection>` or an `Option<Destination<Inspection>>`.
+
+```rust
+# #[cfg(feature = "blob")]
+# mod example {
+use kor_data::{Blob, Destination, Record, Refused, Tracked, copy_blob};
+
+#[kor::entity]
+struct Inspection {
+    recording: Blob,
+}
+
+impl Inspection {
+    async fn archive(self, lab: Option<Destination<Self>>) -> Result<Tracked<Self>, Refused<Self>> {
+        let proposal = copy_blob!(self, recording, preferring lab).await?;
+        proposal.save().await
+    }
+}
+# }
+```
+
+`copy_blob!` prepares a fresh version and returns the owned record. Only `save` writes. Use `copy_blob!(record, recording, to lab)` for a deliberate choice or `copy_blob!(record, recording)` to inherit placement. The macro uses the same field path for the model and its query proxy. It accepts nested paths such as `signal.bytes`.
+
+When polled, the copy takes the first applicable choice in this order.
+
+1. An explicit `to` for this copy.
+2. The nearest `destination.scope(work)` for this model.
+3. The contributor's `preferring` choice.
+4. The host's `.context(destination)`.
+5. The field's only placement, including inline storage.
+
+An unknown name fails at that choice. A copy checks the selected field, even when a sibling offers the requested library. See [mixed placements](../../families/kor-data-relational/README.md#offer-several-destinations). A refusal at either step returns the complete proposal. After a failed copy, correct the cause and prepare it again. After a definite write refusal, a corrected proposal can keep its prepared version and name. For `UnknownCommit`, check the original ID and version in the same store and tenant before any retry.
+
 Providers that support named placements implement `Write::destination` and honor `Blob::destination()` on publication. The default implementation declines named requests. A provider must reopen stored content through its recorded placement even when the preferred destination changes.
 
 ## Look up several keys together

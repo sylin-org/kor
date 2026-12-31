@@ -171,10 +171,7 @@ impl Content {
     ) -> Result<(), Refusal> {
         for field in &mut self.fields {
             let place = &field.place;
-            if place.named.is_empty() {
-                if let Some(name) = field.value.destination() {
-                    return Err(Refusal::MissingDestination(name));
-                }
+            if !place.accepts_names() {
                 continue;
             }
             let (_, library) = match intent {
@@ -182,7 +179,7 @@ impl Content {
                     let recorded = place
                         .current(db, &self.owner, &self.layout.name, params, revision)
                         .await?;
-                    if [self.scoped, field.value.destination()]
+                    if [self.requested, field.value.destination()]
                         .into_iter()
                         .flatten()
                         .any(|name| name != recorded.0)
@@ -192,7 +189,7 @@ impl Content {
                     recorded
                 }
                 Intent::Create | Intent::Replace => {
-                    place.select(field.value.destination().or(self.preferred))?
+                    place.select(field.value.destination().or(self.requested))?
                 }
             };
             field.place = place.bound_to(library);

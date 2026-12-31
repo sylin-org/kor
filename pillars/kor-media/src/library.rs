@@ -2,7 +2,7 @@
 
 use crate::{GenericImageView, Image, ImageError, png};
 use kor::{entity, new, value};
-use kor_data::{Blob, Record, Refused, Tracked};
+use kor_data::{Blob, Record, Refused, Tracked, copy_blob};
 use std::fmt;
 
 /// Query the title and dimensions without opening the PNG.
@@ -69,36 +69,32 @@ impl Picture {
     /// Save a new work without changing the source picture or re-encoding it.
     /// A refused save returns the proposal, including its generated identity.
     pub async fn save(&self) -> Result<Tracked<Artwork>, Refused<Artwork>> {
-        self.create(None).await
+        self.save_preferring(None).await
+    }
+
+    /// Offer a gallery for this work unless the caller chose one in scope.
+    pub async fn save_preferring(
+        &self,
+        gallery: impl Into<Option<Gallery>>,
+    ) -> Result<Tracked<Artwork>, Refused<Artwork>> {
+        copy_blob!(self.original(), image.bytes, preferring gallery)
+            .await?
+            .save()
+            .await
     }
 
     /// Choose a gallery for this work alone, leaving the surrounding default intact.
     pub async fn save_to(&self, gallery: &Gallery) -> Result<Tracked<Artwork>, Refused<Artwork>> {
-        self.create(Some(gallery)).await
+        copy_blob!(self.original(), image.bytes, to * gallery)
+            .await?
+            .save()
+            .await
     }
 
-    async fn create(
-        &self,
-        gallery: Option<&Gallery>,
-    ) -> Result<Tracked<Artwork>, Refused<Artwork>> {
-        let mut proposal = new!(Artwork {
+    fn original(&self) -> Artwork {
+        new!(Artwork {
             image: self.clone()
-        });
-        match self
-            .bytes
-            .copy_for::<Artwork>(|a| a.image.bytes, gallery)
-            .await
-        {
-            Ok(bytes) => proposal.image.bytes = bytes,
-            Err(refused) => {
-                proposal.image.bytes = refused.proposal;
-                return Err(Refused {
-                    proposal,
-                    reason: refused.reason,
-                });
-            }
-        }
-        proposal.save().await
+        })
     }
 }
 

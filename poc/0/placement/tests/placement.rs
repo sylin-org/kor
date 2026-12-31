@@ -91,12 +91,33 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
     app.scope(async {
         match phase {
             "create" => {
-                let saved = new!(Document {
+                let draft = new!(Document {
                     title: "Draft".into(),
                     content: ORIGINAL.into()
-                })
-                .save()
-                .await?;
+                });
+                let requested = kor_data::Destination::<Document>::named("missing");
+                let Err(refused) = requested.scope(draft.save()).await? else {
+                    panic!("a named save silently used fixed placement")
+                };
+                assert!(matches!(
+                    refused.reason,
+                    Error::MissingDestination("missing")
+                ));
+                assert!(Document::find(refused.proposal.id).await?.is_none());
+                let backup = kor_data::Destination::named("backup");
+                let copy = kor_data::copy_blob!(refused.proposal, content, preferring backup);
+                let Err(refused) = requested.scope(copy).await? else {
+                    panic!("a named copy silently used fixed placement")
+                };
+                assert_eq!(
+                    refused.proposal.content.destination(),
+                    Some("missing"),
+                    "the caller's choice must win over the contributor"
+                );
+                let saved = kor_data::copy_blob!(refused.proposal, content)
+                    .await?
+                    .save()
+                    .await?;
                 let duplicate = Document {
                     id: saved.id,
                     title: "Collision".into(),

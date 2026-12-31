@@ -143,6 +143,10 @@ catalog.ensure().await?;
 let app = App::builder().context(local).store(catalog).build()?;
 ```
 
-A sole binding needs no default. When several are available, the [author](../../pillars/kor-media/README.md#choose-a-gallery) can choose directly, use a surrounding gallery or rely on the host default. Without a choice the save returns `AmbiguousDestination`. Each name and each physical identity must be unique for that field. The writer contract checks the mapping independently of declaration order and of the host default.
+A sole binding needs no default. When several are available, the [author](../../pillars/kor-media/README.md#choose-a-gallery) can choose directly, use a surrounding gallery, accept a contributor's preference or rely on the host default. Without a choice the save returns `AmbiguousDestination`. Each name and each physical identity must be unique for that field. The writer contract checks the mapping independently of declaration order and of the host default.
+
+A request for an unknown name returns `MissingDestination`, including on an ordinary record save when all fields have fixed placement. On a whole record the choice applies to fields that offer named destinations. An [invoice](../../poc/0/assets/tests/destinations.rs) can keep a receipt inline and place its scan in the billing library.
+
+A field-specific copy checks the chosen name against that field alone. With billing as the model default, `copy_blob!(invoice, scan)` works and `copy_blob!(invoice, receipt)` returns `MissingDestination("billing")`. To keep the receipt inline, assign its bytes and save the record. A prepared copy keeps its own chosen name. A new default leaves earlier versions where they were.
 
 Opening a work uses its recorded library. A tracked edit checks the old location at the observed revision, even when the edit replaces the bytes. The guarded write must still win that same revision. An incompatible temporary choice returns `RouteChanged`. The [restart test](../../poc/0/assets/tests/destinations.rs) also checks cleanup across both libraries. `relocate_to` currently handles single placements only.

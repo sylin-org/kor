@@ -94,7 +94,7 @@ flowchart TD
 | If the author says… | Who has the facts? | What to prove |
 | --- | --- | --- |
 | “Render this picture.” | Poster owns layout. Media owns opening a picture. | Fresh pixels need no running host, generator or writer. A stored picture uses its recorded reader. |
-| “Use press unless I choose another gallery.” | Marketing owns the preference. The caller owns a temporary choice. Data already resolves destinations and the family checks physical bindings. | Distinguish a fallback from a forced destination. A missing override fails. A restart preserves earlier choices. Two unrelated contributors should be able to inherit that behavior. |
+| “Use press unless I choose another gallery.” | Marketing offers a preference. The caller can override it. Data resolves the requested name and the family checks the binding. | [P7.2](../plans/prototype.md#p72-results) checks the same behavior with a recording. A missing name fails. A fresh host can reconcile a lost reply by ID, tenant and version. |
 | “Make this operation available in my app.” | The contributor knows the typed inputs. The host knows approved routes. Only a family understands its physical schema. | Try F3 binding, F6.1 locality and F12.1 assembly with a second host. Validate known requirements without connecting. Make permission to create or change storage explicit. Check dynamic facts at use. |
 | “Explain why my request failed.” | The operation owns its refusal. The scope knows whether work ran. The host knows the chosen input and origin. | Preserve the exact recoverable proposal, identify the author's next decision and keep an unknown commit distinct from a refusal. |
 
@@ -281,6 +281,17 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 [An independently saved picture](../plans/prototype.md#p4-ownership-evidence) joins Media and Data. A host supplies a table for `Artwork` and chooses placement for its image bytes. An embedded picture needs no separate catalog entry. An exhibition that selects a work needs only its ID. A query over dimensions has no dependency on decoding the PNG.
 
 [Choosing a gallery](../plans/prototype.md#p5-destination-evidence) needs the existing execution scope, a typed preference and the set of destinations for a field. Data carries a requested name with a proposed copy. The host binds names to libraries. The relational family preserves the physical choice with the content version and checks it again on a tracked edit. A new default changes only future choices.
+
+[P7.2](../plans/prototype.md#p72-results) added one decision to that path. [Marketing](../../poc/0/marketing/src/lib.rs) can say `save_preferring(self.gallery)`. An [inspector](../../poc/0/sound/tests/inspection/archive.rs) can say `copy_blob!(self, signal.bytes, preferring archive)` before saving a recording. Both keep the caller's override. The field path identifies the value to copy and the placement to check.
+
+| Who decides | What happens for a new copy |
+| --- | --- |
+| Caller | `save_to` chooses explicitly. Otherwise the nearest temporary choice for that model wins. |
+| Contributor | Offer a preference for this operation. No new scope or lookup in the contributor. |
+| Host | Supply a model default and the available bindings. |
+| Family | With no requested name, use the only placement or report ambiguity. Reject an unavailable name. |
+
+A gallery and an archive can share this path because both decide where new bytes go. Choosing the entity store, requiring a branch and authorizing a published operation remain [separate decisions](#four-stars-one-entity-operation).
 
 [A second image consumer](../plans/prototype.md#p6a-one-decode) adds no framework dependency. The caller borrows one decode twice, replaces the analysis function or stops with a thumbnail. Only saving the result needs the catalog.
 

@@ -175,7 +175,7 @@ pub struct Proposal<'a, T: HasKey> {
 impl<'a, T: HasKey> Proposal<'a, T> {
     /// Borrow the checked value to capture pending content before consuming
     /// the scalar parameters with [`Self::into_parts`].
-    pub fn record(&self) -> &T {
+    pub fn record(&self) -> &'a T {
         self.record
     }
 

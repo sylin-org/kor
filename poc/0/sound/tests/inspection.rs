@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+#[path = "inspection/archive.rs"]
+mod archive;
 #[path = "inspection/preview.rs"]
 mod preview;
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Manage, Record};
+use kor_data::{Destination, Error, Manage, Record};
 use kor_data_relational::{Database, Table};
 use p7_sound::Recording;
 use std::path::Path;
@@ -94,6 +96,17 @@ async fn round_trip(db: Database, dir: &Path) -> Test {
         let inspections = table(&db, files).await?;
         inspections.ensure().await?;
         let writer = App::builder().store(inspections).build()?;
+        let unbound = Destination::<Inspection>::named("unbound");
+        let signal = Recording::from_wav(bytes.clone())?;
+        let save = Inspection { id: 3, signal }.save();
+        let Err(refused) = writer.scope(unbound.scope(save)).await?? else {
+            panic!("a named request silently used an unnamed archive")
+        };
+        assert!(matches!(
+            refused.reason,
+            Error::MissingDestination("unbound")
+        ));
+        assert!(writer.scope(Inspection::find(3)).await??.is_none());
         for (id, count) in [(1, 2000), (2, 2001)] {
             let signal = Recording::from_wav(wav(&samples[..count], 8000))?;
             writer.scope(Inspection { id, signal }.save()).await??;
@@ -123,5 +136,5 @@ async fn round_trip(db: Database, dir: &Path) -> Test {
             assert!(reader.scope(long().all()).await??.is_empty());
         }
     }
-    Ok(())
+    archive::check(&db, dir).await
 }

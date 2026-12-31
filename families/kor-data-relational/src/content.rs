@@ -3,7 +3,7 @@
 
 use crate::mapping::{Layout, check_name, native, quote, slot};
 use crate::{Column, Database, Dialect, Error, Session, Table, Value, contract};
-use kor_data::{Blob, Error as Refusal, Tenant, blob};
+use kor_data::{Blob, Destination, Error as Refusal, Tenant, blob, provider::Intent};
 use linqr::{HasKey, Uuid, entity::ColType, ir::FieldId};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -47,6 +47,17 @@ impl Placement {
             library: None,
             #[cfg(feature = "storage")]
             named: Vec::new(),
+        }
+    }
+
+    fn accepts_names(&self) -> bool {
+        #[cfg(feature = "storage")]
+        {
+            !self.named.is_empty()
+        }
+        #[cfg(not(feature = "storage"))]
+        {
+            false
         }
     }
 
@@ -235,7 +246,7 @@ impl<T: HasKey> Table<T> {
         Ok(())
     }
 
-    pub(crate) fn content(&self, record: &T) -> Result<Option<Content>, Refusal> {
+    pub(crate) fn content(&self, record: &T, intent: Intent) -> Result<Option<Content>, Refusal> {
         let Some(layout) = self.content_layout()? else {
             return Ok(None);
         };
@@ -243,13 +254,30 @@ impl<T: HasKey> Table<T> {
             .placements
             .iter()
             .map(|p| {
+                let value = blob::get(record, p.id)?;
+                if let Some(name) = value.destination()
+                    && !p.accepts_names()
+                {
+                    return Err(Refusal::MissingDestination(name));
+                }
                 Ok(Field {
                     place: p.clone(),
-                    value: blob::get(record, p.id)?,
+                    value,
                     checksum: None,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
+        // A model-wide choice targets named fields. Fixed siblings keep
+        // their placement. With no named fields the request cannot be met.
+        let requested = match intent {
+            Intent::Create | Intent::Replace => Destination::<T>::preferred(),
+            Intent::Edit(_) => Destination::<T>::scoped(),
+        };
+        if let Some(name) = requested
+            && !self.placements.iter().any(Placement::accepts_names)
+        {
+            return Err(Refusal::MissingDestination(name));
+        }
         Ok(Some(Content {
             owner: self.layout.clone(),
             layout,
@@ -257,9 +285,7 @@ impl<T: HasKey> Table<T> {
             #[cfg(feature = "storage")]
             pins: Vec::new(),
             #[cfg(feature = "storage")]
-            preferred: kor_data::Destination::<T>::preferred(),
-            #[cfg(feature = "storage")]
-            scoped: kor_data::Destination::<T>::scoped(),
+            requested,
         }))
     }
 }
@@ -277,9 +303,7 @@ pub(crate) struct Content {
     #[cfg(feature = "storage")]
     pins: Vec<Library>,
     #[cfg(feature = "storage")]
-    preferred: Option<&'static str>,
-    #[cfg(feature = "storage")]
-    scoped: Option<&'static str>,
+    requested: Option<&'static str>,
 }
 
 /// Finish external I/O before beginning the native write transaction.
@@ -287,16 +311,12 @@ pub(crate) async fn prepare(
     content: Option<Content>,
     tenant: Tenant,
     _db: &Database,
-    _intent: kor_data::provider::Intent,
+    _intent: Intent,
     _params: &[Value],
 ) -> Result<Option<Content>, Refusal> {
     let Some(mut content) = content else {
         return Ok(None);
     };
-    #[cfg(not(feature = "storage"))]
-    if let Some(name) = content.fields.iter().find_map(|f| f.value.destination()) {
-        return Err(Refusal::MissingDestination(name));
-    }
     #[cfg(feature = "storage")]
     content.choose(_db, _intent, _params).await?;
     for Field {

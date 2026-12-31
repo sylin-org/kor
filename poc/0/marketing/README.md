@@ -28,7 +28,7 @@ The [campaign](src/lib.rs) asks [Poster](../poster/README.md) to render before i
 
 The [outside host](tests/publish.rs) supplies pixels, an encoded PNG and a picture reopened from the catalog. It checks the page and original pixels, then inspects the recorded placements in SQLite and PostgreSQL. It also makes a render and a save fail separately.
 
-Marketing chooses the headline, the fallback gallery and the order of operations. It uses ordinary public types without any upstream changes. Database and file bindings live in the tests. An observed picture can open twice, once for rendering and once to save an independent copy. The caller can avoid a second read by supplying a picture with bytes already in memory.
+Marketing chooses the headline, the fallback gallery and the order of operations. It says `poster.artwork.save_preferring(self.gallery)`. [Media](../../../pillars/kor-media/README.md#choose-a-gallery) accepts the optional gallery. Data checks the caller's choice when the future runs. The [lost reply test](tests/publish/acknowledgment.rs) lets the database commit, then drops the acknowledgment. A fresh host finds exactly one matching original by ID and tenant. Database and file bindings live in the tests. An observed picture can open twice, once for rendering and once to save an independent copy. The caller can avoid a second read by supplying a picture with bytes already in memory.
 
 ```sh
 cargo test --locked --manifest-path poc/0/Cargo.toml -p p7-marketing

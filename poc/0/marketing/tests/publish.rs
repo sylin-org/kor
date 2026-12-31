@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
+#[path = "publish/acknowledgment.rs"]
+mod acknowledgment;
+
 use futures_executor::block_on;
 use kor::{App, LinqSource};
 use kor_data::{Error, Manage, Record};
@@ -103,6 +106,15 @@ async fn exercise(db: Database, root: &Path) -> Test {
             };
             assert!(matches!(refused.reason, Error::MissingDestination("press")));
             assert_eq!(refused.proposal.image.bytes.destination(), Some("press"));
+            assert_eq!(
+                refused.proposal.image.bytes.version(),
+                input.bytes.version()
+            );
+            assert_eq!(refused.proposal.image.title, input.title);
+            assert_eq!(
+                refused.proposal.image.bytes.open().await?,
+                input.bytes.open().await?
+            );
             assert!(Artwork::find(refused.proposal.id).await?.is_none());
             assert!(Artwork::records().all().await?.is_empty());
 
@@ -144,9 +156,11 @@ async fn exercise(db: Database, root: &Path) -> Test {
             check(&first, "Apricot", APRICOT).await?;
 
             let upload = Picture::from_png("Blue", png::encode(&pixels(BLUE))?)?;
-            let proof = PROOFS
-                .scope(campaign.render_and_save_original(upload))
-                .await??;
+            let (created_in, pending) = PRESS
+                .scope(async { (Gallery::scoped(), campaign.render_and_save_original(upload)) })
+                .await?;
+            assert_eq!(created_in, Some("press"));
+            let proof = PROOFS.scope(pending).await??;
             check(&proof, "Blue", BLUE).await?;
             assert_eq!(Gallery::scoped(), None);
             assert_eq!(Gallery::preferred(), Some("proofs"));
@@ -157,15 +171,22 @@ async fn exercise(db: Database, root: &Path) -> Test {
             let reprint = campaign.render_and_save_original(observed).await?;
             check(&reprint, "Reprint", BLUE).await?;
             assert!(proof.page.as_bytes() == reprint.page.as_bytes());
+            // Leave the preference out. The host default applies again.
+            let mut ordinary = first.poster.artwork.clone();
+            ordinary.title = "Usual".into();
+            let usual = Campaign::new(HEADLINE)
+                .render_and_save_original(ordinary)
+                .await?;
+            check(&usual, "Usual", APRICOT).await?;
             assert!(Poster::records().all().await?.is_empty());
-            Test::Ok([first.work.id, proof.work.id, reprint.work.id])
+            Test::Ok([first.work.id, proof.work.id, reprint.work.id, usual.work.id])
         })
         .await??;
     drop(app);
 
     // The application changes its default. Every catalog entry opens at its recorded location.
     let reopened = host(&db, catalog()?, Some(PRESS)).await?;
-    for (id, color) in ids.into_iter().zip([APRICOT, BLUE, BLUE]) {
+    for (id, color) in ids.into_iter().zip([APRICOT, BLUE, BLUE, APRICOT]) {
         let saved = reopened.scope(Artwork::require(id)).await??;
         assert_eq!(saved.image.open().await?, pixels(color));
     }
@@ -182,11 +203,13 @@ async fn exercise(db: Database, root: &Path) -> Test {
             )
         })
         .await?;
-    assert_eq!(rows.len(), 3);
-    for (row, (title, library)) in
-        rows.iter()
-            .zip([("Apricot", &press), ("Blue", &proofs), ("Reprint", &press)])
-    {
+    assert_eq!(rows.len(), 4);
+    for (row, (title, library)) in rows.iter().zip([
+        ("Apricot", &press),
+        ("Blue", &proofs),
+        ("Reprint", &press),
+        ("Usual", &proofs),
+    ]) {
         let [Value::Text(actual), Value::Bytes(key), Value::Null] = row.as_slice() else {
             panic!("expected an externally stored picture")
         };
@@ -196,5 +219,5 @@ async fn exercise(db: Database, root: &Path) -> Test {
             Some(library.identity().to_be_bytes().as_slice())
         );
     }
-    Ok(())
+    acknowledgment::reconcile(db, root).await
 }

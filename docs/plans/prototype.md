@@ -127,6 +127,8 @@ flowchart TD
     Calls --> Intent["P7.1c · Compare scope, failure and author cost"]
     Other --> Intent
     Intent --> Fallback["P7.2 · Inherit a preference"]
+    Choice --> Fallback
+    Sound --> Fallback
     Intent --> Bind["P7.3 · Satisfy requirements"]
     F --> Bind
     Fallback --> Remove["P8 · Remove the examples"]
@@ -410,7 +412,7 @@ proofs.scope(async {
 
 A single exception reads `save_to(&archive)`. A group can share a default without repeating it on each call. A plain `async fn` works directly in `app.scope(picture.save())`. In a separate caller on Rust 1.89, a pending operation implementing only `IntoFuture` failed that same `Future` bound with E0277. A builder could also implement `Future` or require an async wrapper. Neither would express another author decision.
 
-The [three-process test](../../poc/0/assets/tests/destinations.rs) changes the application default after restart and checks the physical identity on every work. An explicit exception, the nearest surrounding choice, the app default and a sole binding each win in that order. A cancelled scope leaves its sibling, another host, tenant and unrelated invoice alone. Two saves share no transaction. A real create conflict leaves the same proposed ID and chosen gallery available for a retry.
+The [three-process test](../../poc/0/assets/tests/destinations.rs) changes the application default after restart and checks the physical identity on every work. An explicit exception wins over the nearest surrounding choice. [P7.2](#p72-results) adds an optional contributor preference before the app default and the sole binding. A cancelled scope leaves its sibling, another host, tenant and unrelated invoice alone. Two saves share no transaction. A real create conflict leaves the same proposed ID and chosen gallery available for a retry.
 
 The [family](../../families/kor-data-relational/README.md#offer-several-destinations) accepts the same names in a different order. It rejects duplicate names or libraries and detects a changed mapping at startup. Neither editing a title nor replacing the PNG can move a tracked work by changing scope. The old library remains readable and cleanup retires only the replaced version. Moving an entire named catalog remains open.
 
@@ -491,7 +493,7 @@ The [first-use review](../study/2026-12-31-intent/README.md#follow-one-applicati
 | [Press](../../poc/0/press/README.md) | An editor's description and an escaped HTML figure. | A self-contained page preview and the source ID after the application scope ends. |
 | [Sound](../../poc/0/sound/README.md) | Duration and encoded WAV bytes in a value. | A queryable field with either placement, using the same contracts as a document. |
 
-The [exhibit](../../poc/0/exhibit/src/main.rs) uses the independent [illustrator](../../poc/0/illustrator/src/lib.rs). Its local model supplies drawing instructions. Rust renders them. Marketing can receive the resulting picture or an existing PNG unchanged. The application still has to know that Media needs an `Artwork` store. The [Marketing code](../../poc/0/marketing/src/lib.rs#L44-L65) still chooses between two save paths by inspecting the scope. [P7.1 results](#p71-results) cover the call, its effects and the cost of forwarding. P7.2 and P7.3 take up preferences and requirements.
+The [exhibit](../../poc/0/exhibit/src/main.rs) uses the independent [illustrator](../../poc/0/illustrator/src/lib.rs). Its local model supplies drawing instructions. Rust renders them. Marketing can receive the resulting picture or an existing PNG unchanged. The application still has to know that Media needs an `Artwork` store. [P7.1](#p71-results) clarified what gets saved. [P7.2](#p72-results) removed the scope check from Marketing. [P7.3](#p73-let-the-host-satisfy-the-request) takes up the host's remaining setup work.
 
 ### P7.1 Write the first attempt
 
@@ -557,9 +559,36 @@ No forwarding macro, common error type, scheduler or change to Core earned a pla
 
 **Depends on P7.1.** Start with [one catalog and two libraries](../../poc/0/assets/tests/destinations.rs). Choose the campaign gallery once. Construct a save under one preference and poll it under another. Repeat with an explicit `save_to`. Before reopening each picture, predict the library that holds the bytes and the store that holds the `Artwork` row. Check both. Changing the gallery should leave the record in the same catalog.
 
-Compare the [current choice in Marketing](../../poc/0/marketing/src/lib.rs#L58-L61) with the choice an inspector would make for a recording. Can both authors offer a fallback without inspecting ambient state or repeating the precedence rules? Keep direct and composed calls consistent. Reuse [P5](#p5-destination-evidence) before adding to Data or Scope.
+Compare [Marketing](../../poc/0/marketing/src/lib.rs#L58-L62) with [an inspector](../../poc/0/sound/tests/inspection/archive.rs) saving a recording. Can both authors offer a fallback without inspecting ambient state or repeating the precedence rules? Keep direct and composed calls consistent. Reuse [P5](#p5-destination-evidence) before adding to Data or Scope.
 
 **Exit.** Compare an explicit save, a temporary override, a contributor fallback, an application default and an unambiguous binding, in that order. Verify inline storage, two named libraries, nested scopes, failure and restoration on SQLite and PostgreSQL. A missing requested library fails without redirection. A later edit preserves its original location. Fail rendering before any save. On refusal recover the exact proposed artwork and ID. Preserve uncertainty after a lost acknowledgment. Compare how much code two contributors need for the same recovery.
+
+#### P7.2 results
+
+“Keep campaign originals in press unless I choose another gallery.” [Marketing](../../poc/0/marketing/src/lib.rs) now says `poster.artwork.save_preferring(self.gallery).await`. Removing `.in_gallery(press)` restores ordinary placement. The campaign no longer checks the scope or chooses a stronger save operation to express a weaker request.
+
+[Data](../../pillars/kor-data/README.md#offer-a-default-for-an-owned-copy) resolves the name when the copy runs. An explicit choice wins, followed by the nearest temporary override, the contributor's preference, the application default and finally the field's only placement. A missing name ends the operation. The contributor yields to the caller even when the caller requests an unavailable destination.
+
+| Test on SQLite and PostgreSQL | Observation |
+| --- | --- |
+| [One catalog](../../poc/0/assets/tests/destinations.rs) | Two saves built under local ran under proof. The ordinary copy went to proof and the explicit local copy went to local. The same catalog held both IDs. Nested failure restored the outer choice. A missing preference on an observed picture caused zero payload reads. Restart and a title or byte edit preserved the original location. |
+| [Campaign](../../poc/0/marketing/tests/publish.rs) | Press beat the host's proofs default. A caller polling the release under proofs beat press. A campaign with no preference followed the host. A failed render kept the poster and wrote nothing. A refused save returned the artwork and ID. |
+| [Lost reply](../../poc/0/marketing/tests/publish/acknowledgment.rs) | The database committed the insert before the session lost its reply. Marketing returned `UnknownCommit`. A new host with only the press library found one row in the original tenant by ID, with the proposed version and PNG. No second save ran. |
+| [Recording](../../poc/0/sound/tests/inspection/archive.rs) | A missing archive preserved the inspection ID and source samples. After a key conflict the inspector corrected the ID and saved just the prepared proposal under a different host default. The original selected library and WAV version survived. |
+| [Fixed placement](../../poc/0/placement/tests/placement.rs) | The first test caught a raw record save silently accepting an unbound name. The family now rejects it with and without Storage. A named invoice scan and a fixed inline receipt can still coexist. |
+
+The first shared function left authors naming a field three times to read it, check its placement and replace it. With two blobs all three expressions could compile while referring to different fields. [`copy_blob!`](../../pillars/kor-data/src/blob.rs) takes one field path and passes two typed accessors to an ordinary async function. The invoice test starts both fields at the same version and checks which one changes on success and refusal. Copying alone creates no row. The existing `Record::save` still owns the write.
+
+[Media](../../pillars/kor-media/src/library.rs) and the inspector each use one copy expression and one save. Neither rebuilds a refused proposal. Only Marketing distinguishes the proposed layout from the proposed artwork. Its two errors still belong to that operation.
+
+**Verification.** The provider cases passed on Rust 1.89.0 and 1.100.1 with file-backed SQLite 3.55.0 and PostgreSQL 17.12. The [subtraction check](../../scripts/check_prototype.py) kept a plain document after removing both contributors. All 14 test invocations passed. Seven deliberate faults broke the expected checks, including putting a contributor ahead of the caller and silently accepting an unavailable name.
+
+```sh
+python -B scripts/check_postgres.py cargo test --frozen --manifest-path poc/0/Cargo.toml --all-features -p p2-placement -p p4-assets -p p7-marketing -p p7-sound
+python -B scripts/check_prototype.py --mutate --postgres
+```
+
+The [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) keep their boundaries. A gallery changes where new bytes go inside the selected store. The same entity, tenant and catalog still own the row. The scope supplies the caller's choice, Data prepares the proposal, and the host decides separately what an entry point may expose. Dynamic source selection and required branch isolation remain [M0.3](delivery.md#composition-in-m03) work.
 
 ### P7.3 Let the host satisfy the request
 

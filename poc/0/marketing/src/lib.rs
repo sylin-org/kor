@@ -55,11 +55,11 @@ impl Campaign {
                 });
             }
         };
-        let work = match &self.gallery {
-            Some(gallery) if Gallery::scoped().is_none() => poster.artwork.save_to(gallery).await,
-            _ => poster.artwork.save().await,
-        }
-        .map_err(|refused| ReleaseError::Save(Box::new(refused)))?;
+        let work = poster
+            .artwork
+            .save_preferring(self.gallery)
+            .await
+            .map_err(|refused| ReleaseError::Save(Box::new(refused)))?;
         Ok(Release { poster, page, work })
     }
 }

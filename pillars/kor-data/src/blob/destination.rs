@@ -43,6 +43,12 @@ impl<T: 'static> Destination<T> {
 
     /// A temporary choice takes precedence over the host's default.
     pub fn preferred() -> Option<&'static str> {
-        Self::scoped().or_else(|| Scope::get::<Self>().ok().map(|choice| choice.name))
+        Self::resolve(None)
+    }
+
+    pub(super) fn resolve(preference: Option<Self>) -> Option<&'static str> {
+        Self::scoped()
+            .or_else(|| preference.map(|choice| choice.name))
+            .or_else(|| Scope::get::<Self>().ok().map(|choice| choice.name))
     }
 }

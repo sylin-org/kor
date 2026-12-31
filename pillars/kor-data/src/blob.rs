@@ -114,9 +114,19 @@ impl Blob {
         field: impl Fn(&T::Proxy) -> BlobField,
         destination: Option<&Destination<T>>,
     ) -> Result<Self, Refused<Self>> {
-        let requested = destination
-            .map(Destination::name)
-            .or_else(Destination::<T>::preferred);
+        self.prepare_copy::<T>(field, destination.copied(), None)
+            .await
+    }
+
+    async fn prepare_copy<T: HasKey>(
+        &self,
+        field: impl Fn(&T::Proxy) -> BlobField,
+        explicit: Option<Destination<T>>,
+        preference: Option<Destination<T>>,
+    ) -> Result<Self, Refused<Self>> {
+        let requested = explicit
+            .map(|choice| choice.name())
+            .or_else(|| Destination::resolve(preference));
         let refusal = |name, reason| {
             let mut proposal = self.clone();
             proposal.0.destination = name;
@@ -183,6 +193,55 @@ impl Blob {
             return None;
         };
         reader.get()?.origin.downcast_ref()
+    }
+}
+
+/// Prepare a new version of one blob in an owned record. This does no write.
+/// Name the field once so that the checked placement and the value being
+/// replaced always refer to the same field. A refusal returns the whole record.
+///
+/// Use `preferring archive` to offer a default or `to archive` to choose
+/// explicitly. Omit both to follow the caller and host. See [`Blob::copy_for`]
+/// when the source belongs to a different record.
+#[macro_export]
+macro_rules! copy_blob {
+    ($record:expr, $($field:ident).+ $(, $mode:ident $choice:expr)? $(,)?) => {
+        $crate::blob::__copy_blob(
+            $record,
+            |proxy| proxy.$($field).+,
+            |value| &mut value.$($field).+,
+            $crate::copy_blob!(@choice $($mode $choice)?),
+        )
+    };
+    (@choice) => { (::core::option::Option::None, ::core::option::Option::None) };
+    (@choice to $choice:expr) => {
+        (::core::option::Option::Some($choice), ::core::option::Option::None)
+    };
+    (@choice preferring $choice:expr) => {
+        (::core::option::Option::None, ::core::convert::Into::into($choice))
+    };
+}
+
+#[doc(hidden)]
+pub async fn __copy_blob<T: HasKey>(
+    mut record: T,
+    field: impl Fn(&T::Proxy) -> BlobField,
+    access: impl FnOnce(&mut T) -> &mut Blob,
+    (explicit, preference): (Option<Destination<T>>, Option<Destination<T>>),
+) -> Result<T, Refused<T>> {
+    let slot = access(&mut record);
+    match slot.prepare_copy::<T>(field, explicit, preference).await {
+        Ok(copy) => {
+            *slot = copy;
+            Ok(record)
+        }
+        Err(Refused { proposal, reason }) => {
+            *slot = proposal;
+            Err(Refused {
+                proposal: record,
+                reason,
+            })
+        }
     }
 }
 

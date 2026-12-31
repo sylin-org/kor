@@ -71,7 +71,7 @@ The [host](../../poc/0/assets/README.md) chooses where the bytes live. The catal
 
 ## Choose a gallery
 
-Use `save_to` for one exception. Use `scope` when several pictures belong together.
+Use `save_to` for one exception. Use `scope` when several pictures belong together. A contributor can offer a default with `save_preferring`.
 
 ```rust
 # #[cfg(feature = "library")]
@@ -84,7 +84,7 @@ let archive = Gallery::named("archive");
 
 let original = cover.save().await?;
 exhibition.scope(async {
-    cover.save().await?;
+    cover.save_preferring(archive).await?;
     sketch.save_to(&archive).await?;
     sketch.save().await
 }).await??;
@@ -92,7 +92,7 @@ exhibition.scope(async {
 # }
 ```
 
-The first save follows the application's default. In the exhibition scope only the middle save goes to the archive. These are independent creates. Each work gets its own ID and content version, even when two saves share the same in-memory PNG. The two `?` operators handle entering the scope and saving the work.
+The first save follows the application's default. In the exhibition scope only the middle save goes to the archive. The cover offers a preference, so the caller's exhibition wins. The sketch requests the archive explicitly. [Marketing](../../poc/0/marketing/src/lib.rs) passes its optional gallery straight to `save_preferring`. With `None` the result is the same as `save()`. These are independent creates. Each work gets its own ID and content version, even when two saves share the same in-memory PNG. The two `?` operators handle entering the scope and saving the work.
 
 The host binds the offered names for `Artwork.image.bytes` and can set a default with `.context(exhibition)`. An unknown name fails before reading the source image. Gallery choices leave the handbill and other models alone. Continue to look up any work with `Artwork::require(id)`. Opening it uses its recorded placement.
 

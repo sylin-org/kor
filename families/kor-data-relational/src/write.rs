@@ -20,8 +20,10 @@ impl<T: HasKey> Write<T> for Table<T> {
 
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
         #[cfg(feature = "blob")]
-        let content = self.content(proposal.record());
+        let record = proposal.record();
         let (tenant, values, intent, policy) = proposal.into_parts();
+        #[cfg(feature = "blob")]
+        let content = self.content(record, intent);
         let db = self.db.clone();
         let dialect = db.dialect();
         let layout = self.layout.clone();

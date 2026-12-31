@@ -111,6 +111,12 @@ fn a_refused_save_keeps_the_original_bytes_and_the_proposed_work() -> Result<(),
     assert_eq!(proposed.destination(), Some("archive"));
     assert_eq!(picture.bytes.destination(), None);
     assert!(Arc::ptr_eq(&bytes, &proposed.pending().unwrap()));
+    let refused = immediate(picture.save_preferring(archive)).err().unwrap();
+    assert!(matches!(refused.reason, kor_data::Error::NoSource));
+    let proposed = refused.proposal.image.bytes;
+    assert_eq!(proposed.destination(), Some("archive"));
+    assert_eq!(proposed.version(), picture.bytes.version());
+    assert!(Arc::ptr_eq(&bytes, &proposed.pending().unwrap()));
     Ok(())
 }
 

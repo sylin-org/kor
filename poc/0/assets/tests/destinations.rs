@@ -22,6 +22,7 @@ type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 struct Invoice {
     id: i64,
     receipt: Blob,
+    scan: Blob,
 }
 
 fn picture(title: &str) -> Test<Picture> {
@@ -75,7 +76,12 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
             [(local, local_files.clone()), (proof, proof_files.clone())],
         )
     };
-    let invoices = || db.named_table::<Invoice>("invoices");
+    // A named scan and a fixed inline receipt share the same record.
+    let billing = kor_data::Destination::<Invoice>::named("billing");
+    let invoices = || {
+        db.named_table::<Invoice>("invoices")?
+            .libraries(|i| i.scan, [(billing, local_files.clone())])
+    };
     catalog()?.ensure().await?;
     invoices()?.ensure().await?;
     let bind = |choices| {
@@ -111,6 +117,7 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
     let app = || -> Test<_> {
         Ok(App::builder()
             .context(Tenant(17))
+            .context(billing)
             .store(catalog()?)
             .store(invoices()?))
     };
@@ -165,22 +172,30 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
 
 async fn create(host: &App, other: &App, local: Gallery, proof: Gallery) -> Test {
     let shared = picture("Shared")?;
-    let inherited = shared.save();
+    // Merely constructing either future under local must capture no choice.
+    let (inherited, explicit) = local
+        .scope(async { (shared.save(), shared.save_to(&local)) })
+        .await?;
     proof
         .scope(async {
             let mut first = inherited.await?;
-            let second = shared.save_to(&local).await?;
+            let second = explicit.await?;
             assert_ne!(first.id, second.id);
             first.image.title = "Inherited".into();
             first.save().await?;
             local.scope(picture("Inner")?.save()).await??;
-            picture("Outer")?.save().await?;
-            Invoice {
-                id: 1,
-                receipt: vec![1, 2, 3].into(),
-            }
-            .save()
-            .await?;
+            let missing = Gallery::named("missing");
+            let Err(refused) = missing.scope(shared.save_preferring(local)).await? else {
+                panic!("a missing override redirected the copy")
+            };
+            assert!(matches!(
+                refused.reason,
+                Error::MissingDestination("missing")
+            ));
+            assert_eq!(refused.proposal.image.bytes.destination(), Some("missing"));
+            assert!(Artwork::find(refused.proposal.id).await?.is_none());
+            picture("Outer")?.save_preferring(local).await?;
+            save_invoice().await?;
             Test::Ok(())
         })
         .await??;
@@ -235,6 +250,46 @@ async fn create(host: &App, other: &App, local: Gallery, proof: Gallery) -> Test
     Ok(())
 }
 
+// One version appears in both fields. The path alone identifies the copy.
+async fn save_invoice() -> Test {
+    use kor_data::{Destination, copy_blob};
+
+    let receipt = Blob::from(vec![1, 2, 3]);
+    let initial = receipt.version();
+    let invoice = || Invoice {
+        id: 1,
+        scan: receipt.clone(),
+        receipt: receipt.clone(),
+    };
+    // A field-specific copy cannot use a name bound only to its sibling.
+    let Err(fixed) = copy_blob!(invoice(), receipt).await else {
+        panic!("a copy into the billing library used the inline receipt")
+    };
+    assert!(matches!(fixed.reason, Error::MissingDestination("billing")));
+    assert_eq!(fixed.proposal.scan.destination(), None);
+
+    let missing = Destination::named("unbound");
+    let Err(failed) = copy_blob!(invoice(), scan, preferring missing).await else {
+        panic!("missing invoice library accepted")
+    };
+    assert!(matches!(
+        failed.reason,
+        Error::MissingDestination("unbound")
+    ));
+    let proposal = failed.proposal;
+    assert_eq!(proposal.receipt.destination(), None);
+    assert_eq!(proposal.scan.destination(), Some("unbound"));
+    assert_eq!(proposal.scan.version(), initial);
+    let prepared = copy_blob!(proposal, scan).await?;
+    assert_eq!(prepared.receipt.version(), initial);
+    assert_eq!(prepared.receipt.destination(), None);
+    assert_ne!(prepared.scan.version(), initial);
+    assert_eq!(prepared.scan.destination(), Some("billing"));
+    assert!(Invoice::find(1).await?.is_none());
+    prepared.save().await?;
+    Ok(())
+}
+
 async fn change(proof: Gallery, reads: &observe::Payloads) -> Test {
     let mut original = Artwork::query(|a| a.image.title == "Original")
         .first()
@@ -255,6 +310,18 @@ async fn change(proof: Gallery, reads: &observe::Payloads) -> Test {
         refused.reason,
         Error::MissingDestination("missing")
     ));
+    let Err(refused) = original.image.save_preferring(missing).await else {
+        panic!("missing preference fell through to the host")
+    };
+    assert!(matches!(
+        refused.reason,
+        Error::MissingDestination("missing")
+    ));
+    assert_eq!(
+        refused.proposal.image.bytes.version(),
+        original.image.bytes.version()
+    );
+    assert_eq!(refused.proposal.image.bytes.destination(), Some("missing"));
     reads.expect(0);
     assert_eq!(original.image.open().await?, Image::new_rgba8(2, 1));
     reads.expect(1);
@@ -280,12 +347,24 @@ async fn change(proof: Gallery, reads: &observe::Payloads) -> Test {
 async fn routes(db: &Database, local: u128, proof: u128, phase: &str) -> Test {
     // Follow each current version, ignoring retired versions of the same work.
     let rows = db
-        .run(|s| {
-            let invoices = s.query("SELECT tenant, payload FROM __kor_content_invoices", &[])?;
+        .run(move |s| {
+            let invoices = s.query(
+                "SELECT tenant, payload, library FROM __kor_content_invoices ORDER BY field",
+                &[],
+            )?;
+            assert_eq!(invoices.len(), 2);
             assert_eq!(
-                invoices,
-                [vec![Value::I64(17), Value::Bytes(vec![1, 2, 3])]]
+                invoices[0],
+                [
+                    Value::I64(17),
+                    Value::Bytes(vec![1, 2, 3]),
+                    Value::Bytes(vec![])
+                ]
             );
+            let [Value::I64(17), Value::Null, Value::Bytes(key)] = invoices[1].as_slice() else {
+                panic!("expected the scan in billing")
+            };
+            assert_eq!(&key[..16], local.to_be_bytes());
             s.query(
                 "SELECT a.image_title, a.__kor_tenant, c.library FROM catalog a
                  LEFT JOIN __kor_content_catalog c
