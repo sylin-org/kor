@@ -43,6 +43,10 @@ pub trait Session {
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error>;
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error>;
     fn columns(&mut self, table: &str) -> Result<Vec<Column>, Error>;
+
+    /// The ordered columns of each non-primary unique index. Refuse
+    /// filtered indexes or equality semantics that cannot be represented.
+    fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, Error>;
 }
 
 #[derive(Clone)]

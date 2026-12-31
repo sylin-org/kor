@@ -52,6 +52,12 @@ pub(crate) fn describe<T: HasKey>(policy: &Policy<T>, dialect: Dialect) -> Resul
             _ => return Err(Error::Unsupported),
         }
     }
+    // LinqR's schema fingerprint excludes contributor notes. Preserve the
+    // existing contract when a model has no additional requirements.
+    for field in kor_data::provider::unique_fields::<T>() {
+        bytes.push(0xff);
+        segment(&mut bytes, column_name(field).as_bytes());
+    }
     Ok(bytes)
 }
 

@@ -120,21 +120,6 @@ impl Session for File {
             Some(false) => return Err(Error::Schema),
             Some(true) => {}
         }
-        // A primary key may override the column's collation independently.
-        // The read predicate and both write paths must agree about identity.
-        let incompatible = self
-            .0
-            .query_row(
-                r#"SELECT EXISTS(SELECT 1 FROM pragma_index_list(?1,'main') AS i
-                JOIN pragma_index_xinfo(i.name,'main') AS x
-                WHERE i.origin='pk' AND x."key"=1 AND x.coll IS NOT 'BINARY' COLLATE NOCASE)"#,
-                [table],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(failure)?;
-        if incompatible {
-            return Err(Error::Schema);
-        }
         let mut stmt = self.0.prepare(
             r#"SELECT name,type,"notnull",pk,hidden FROM pragma_table_xinfo(?1,'main') ORDER BY cid"#
         ).map_err(failure)?;
@@ -163,5 +148,43 @@ impl Session for File {
             });
         }
         Ok(columns)
+    }
+
+    fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, Error> {
+        // The index can override the column's own collation. Include the
+        // primary key in this check even though its positions are known.
+        let mut stmt = self
+            .0
+            .prepare(
+                r#"SELECT i.seq, i.origin='pk', i.partial, x.name, x.coll
+               FROM pragma_index_list(?1,'main') AS i
+               JOIN pragma_index_xinfo(i.name,'main') AS x
+               WHERE i."unique"=1 AND x."key"=1 ORDER BY i.seq, x.seqno"#,
+            )
+            .map_err(failure)?;
+        let mut rows = stmt.query([table]).map_err(failure)?;
+        let mut keys = Vec::<Vec<String>>::new();
+        let mut previous = None;
+        while let Some(row) = rows.next().map_err(failure)? {
+            let collation: String = row.get(4).map_err(failure)?;
+            if row.get::<_, bool>(2).map_err(failure)? || !collation.eq_ignore_ascii_case("BINARY")
+            {
+                return Err(Error::Schema);
+            }
+            if row.get::<_, bool>(1).map_err(failure)? {
+                continue;
+            }
+            let index: i64 = row.get(0).map_err(failure)?;
+            let column = row
+                .get::<_, Option<String>>(3)
+                .map_err(failure)?
+                .ok_or(Error::Schema)?;
+            if previous != Some(index) {
+                keys.push(Vec::new());
+                previous = Some(index);
+            }
+            keys.last_mut().ok_or(Error::Schema)?.push(column);
+        }
+        Ok(keys)
     }
 }

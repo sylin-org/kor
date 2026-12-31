@@ -18,6 +18,7 @@ pub struct Table<T> {
 pub(crate) struct Layout {
     pub name: String,
     pub columns: Vec<Column>,
+    unique: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,9 +116,27 @@ impl Database {
         {
             return Err(Error::Schema);
         }
+        let mut unique = Vec::new();
+        for field in kor_data::provider::unique_fields::<T>() {
+            if field.nullable {
+                return Err(Error::Unsupported);
+            }
+            let name = column_name(field);
+            // The primary key already provides this guarantee for a sole key.
+            if T::KEY_FIELDS.len() == 1 && columns.iter().any(|c| c.primary == 2 && c.name == name)
+            {
+                continue;
+            }
+            unique.push(vec![TENANT.into(), name]);
+        }
+        unique.sort();
         Ok(Table {
             db: self.clone(),
-            layout: Arc::new(Layout { name, columns }),
+            layout: Arc::new(Layout {
+                name,
+                columns,
+                unique,
+            }),
             model: PhantomData,
         })
     }
@@ -151,13 +170,18 @@ impl Layout {
             .map(|col| quote(&col.name))
             .collect::<Vec<_>>()
             .join(", ");
+        let mut constraints = format!("PRIMARY KEY ({keys})");
+        for key in &self.unique {
+            let names = key.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
+            constraints.push_str(&format!(", UNIQUE ({names})"));
+        }
         let strict = if dialect == Dialect::SqliteHeadless {
             " STRICT"
         } else {
             ""
         };
         format!(
-            "CREATE TABLE {} ({fields}, PRIMARY KEY ({keys})){strict}",
+            "CREATE TABLE {} ({fields}, {constraints}){strict}",
             quote(&self.name)
         )
     }
@@ -166,6 +190,11 @@ impl Layout {
         let columns = session.columns(&self.name)?;
         if columns.len() != self.columns.len() || !self.columns.iter().all(|c| columns.contains(c))
         {
+            return Err(Error::Schema);
+        }
+        let mut actual = session.unique_keys(&self.name)?;
+        actual.sort();
+        if actual != self.unique {
             return Err(Error::Schema);
         }
         Ok(())

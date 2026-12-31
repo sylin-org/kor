@@ -50,6 +50,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 
 - [Session checks](tests/session.rs) inspect the catalog, submit a rollback and reopen the store.
 - [Record checks](tests/records.rs) exercise unchanged application code on both engines, including policy upgrades, audit, partition selection, projections, binary data and competing edits.
+- [Unique customer addresses](tests/unique.rs) race separate hosts on one tenant and verify independent claims across tenants.
 - [Process checks](tests/process.rs) start a creator, two independent editors and a fresh observer. The loser retries the stale edit after the winner has committed.
 
 The [prototype epic](../../../docs/plans/prototype.md#p1-data-dependencies) distinguishes this race on one record from the open race between different records competing for a final slot.

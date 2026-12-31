@@ -12,6 +12,12 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
 
+## Keep one value unique
+
+A required field marked `#[unique]` can occur once per tenant. The database enforces the declaration on creates, edits and replacements. Text comparisons are exact and case-sensitive. Multiple declarations protect each field independently. Optional fields need a decision about nulls and are refused here.
+
+The [customer check](../../poc/0/relational/tests/unique.rs) runs the same race against both engines. `verify` compares each non-primary unique index with the expected columns. A missing or incompatible constraint requires an explicit schema change. The stored writer contract also records each unique field.
+
 ## Supply a session
 
 Implement `Session` for one native connection and pass its opener and dialect to `Database::new`. The family supplies [mapping](src/mapping.rs), [question translation](src/read.rs), [read execution](src/execute.rs), [conditional writes](src/write.rs) and transaction handling. LinqR and `linqr-store` supply the compiler. The adapters connect directly to their respective driver libraries.

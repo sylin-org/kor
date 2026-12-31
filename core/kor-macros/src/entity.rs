@@ -12,6 +12,7 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
     let mut declared = false;
     for field in &mut fields.named {
         declared |= field.ident.as_ref().is_some_and(|id| id == "id");
+        let mut unique = false;
         for attr in &mut field.attrs {
             if attr.path().is_ident("key") {
                 if !matches!(attr.meta, Meta::Path(_)) {
@@ -19,6 +20,15 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
                 }
                 *attr = parse_quote!(#[linqr(key)]);
                 declared = true;
+            } else if attr.path().is_ident("unique") {
+                if unique || !matches!(attr.meta, Meta::Path(_)) {
+                    return Err(Error::new_spanned(
+                        attr,
+                        "use #[unique] once on a required field",
+                    ));
+                }
+                unique = true;
+                *attr = parse_quote!(#[linqr(note("kor.data", "unique", "tenant"))]);
             } else if attr.path().is_ident("linqr") {
                 let args = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
                 declared |= args.iter().any(|meta| meta.path().is_ident("key"));

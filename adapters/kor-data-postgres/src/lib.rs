@@ -188,6 +188,49 @@ impl Session for Pg {
             .map_err(driver)?;
         rows.iter().map(column).collect()
     }
+
+    fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, Error> {
+        // Index vectors start at zero. Only key positions affect uniqueness.
+        // Keep unsupported indexes in the result so none can silently disappear.
+        let rows = self
+            .0
+            .query(
+                r#"SELECT i.indisprimary,
+                      CASE WHEN pg_catalog.bool_and((
+                          i.indisunique AND NOT i.indisexclusion AND i.indimmediate
+                          AND i.indisvalid AND i.indisready AND i.indislive
+                          AND i.indpred IS NULL AND i.indexprs IS NULL AND NOT i.indnullsnotdistinct
+                          AND a.attnum > 0 AND NOT a.attisdropped
+                          AND i.indcollation[k] = a.attcollation
+                          AND a.attcollation IN (0::oid, 'pg_catalog."C"'::regcollation::oid)
+                          AND am.amname = 'btree' AND op.opcdefault AND op.opcintype = a.atttypid
+                          AND op.opcnamespace = 'pg_catalog'::regnamespace
+                      ) IS TRUE) THEN pg_catalog.array_agg(a.attname::text ORDER BY k) END
+               FROM pg_catalog.pg_index i
+               JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+               CROSS JOIN pg_catalog.generate_series(0, i.indnkeyatts - 1) AS pos(k)
+               LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[k]
+               LEFT JOIN pg_catalog.pg_opclass op ON op.oid = i.indclass[k]
+               LEFT JOIN pg_catalog.pg_am am ON am.oid = op.opcmethod
+               WHERE c.relname::text = $1 AND n.nspname = pg_catalog.current_schema()
+                 AND pg_catalog.pg_table_is_visible(c.oid) AND (i.indisunique OR i.indisexclusion)
+               GROUP BY i.indexrelid, i.indisprimary ORDER BY i.indexrelid"#,
+                &[&table],
+            )
+            .map_err(driver)?;
+        let mut keys = Vec::new();
+        for row in rows {
+            let key = row
+                .try_get::<_, Option<Vec<String>>>(1)
+                .map_err(driver)?
+                .ok_or(Error::Schema)?;
+            if !row.try_get::<_, bool>(0).map_err(driver)? {
+                keys.push(key);
+            }
+        }
+        Ok(keys)
+    }
 }
 
 fn column(row: &Row) -> Result<Column, Error> {

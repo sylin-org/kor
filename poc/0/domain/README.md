@@ -90,6 +90,19 @@ impl Account {
 let account = new!(Account {});
 ```
 
+The single-field uniqueness declaration takes no SQL arguments. Declare it once.
+
+```compile_fail
+use kor::prelude::*;
+
+#[entity]
+struct Customer {
+    #[unique]
+    #[unique]
+    email: String,
+}
+```
+
 ## Run the checks
 
 From this directory, run the native tests and compile the library for WebAssembly.

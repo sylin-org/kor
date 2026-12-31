@@ -119,7 +119,9 @@ Assembly works on definitions. `provide`, `acquire` and role constructors remain
 
 The [same program](../../poc/0/relational/README.md) now performs each step on both databases. A [fresh process](../../poc/0/relational/tests/process.rs) verifies which of two editors committed. The source and revision protect one observed record. Two different records can still claim the last available slot. That case needs a [shared decision about the affected parent](../plans/prototype.md#p1a--an-outside-rule-on-a-real-save).
 
-Two other dependencies are now visible. [Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) needs catalog evidence that competing writers use the same equality and partition. [Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. Neither requires adding a database interface to Core.
+[Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) depends on both the installed writer requirement and the actual constraint. The [catalog check](../../poc/0/relational/tests/unique.rs) removes the constraint. A current writer sees an incompatible catalog. An old writer whose model matches that weakened catalog still fails the stored requirement. The application supplies only `#[unique]`.
+
+[Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. The next read case must apply a caller's explicit restriction before the window and preserve it across remapping. The ordinary trusted path remains available.
 
 ## App establishes the root scope
 

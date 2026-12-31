@@ -9,6 +9,15 @@ use std::marker::PhantomData;
 
 use crate::{Error, Tenant};
 
+/// Fields declared individually unique within the selected tenant.
+/// The provider chooses how to enforce this requirement across writers.
+pub fn unique_fields<T: HasKey>() -> impl Iterator<Item = &'static linqr::entity::ColumnDef> {
+    T::schema()
+        .columns
+        .iter()
+        .filter(|column| column.note("kor.data", "unique") == Some("tenant"))
+}
+
 /// Private values a provider may need alongside an editable row.
 /// These are a logical projection. A store chooses its own physical layout.
 #[derive(Queryable)]

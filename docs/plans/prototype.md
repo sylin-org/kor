@@ -114,7 +114,13 @@ The [record cases](../../poc/0/relational/tests/records.rs) exercise a new store
 
 Both SQLite 3.55.0 and PostgreSQL 17.12 caught six deliberate regressions. The changes admitted the default tenant into another partition, relaxed the revision comparison, skipped the installed writer requirement, ignored a changed text literal, discarded the bound rules or accepted a changed identity. Restoring the checks restored both tests.
 
-The next independent case is the [unique address](#p1b--swap-sqlite-and-postgresql). It tests shared equality and catalog inspection before more than one table participates in a decision. Still open are the last-slot race between different rows, durable work, permitted batches, offline handoff and the second database family.
+### P1 scoped uniqueness evidence
+
+The [customer case](../../poc/0/relational/tests/unique.rs) races two hosts on different IDs with the same address. Exactly one record survives. The other caller recovers the full proposal and can submit it in another tenant. Edits and explicit replacements respect the same declaration. A second startup verifies the same catalog and preserves the winner. The case runs with conventional and supplied table names.
+
+For this step, each declaration covers one required field within the tenant. Equality is exact. A model that normalizes email addresses must make that decision itself. Verification rejects a missing, global, filtered or expression-based index and a conflicting comparison rule. The older model still fails the installed writer requirement after the physical constraint disappears. The native engines arbitrate concurrent creates. On both engines the tests caught global uniqueness, a missing catalog check, a writer contract missing the declaration and omitted constraint creation.
+
+Next, compare restricted and ordinary questions before handing one permitted question to single-key and batch implementations. Still open are the last-slot race between different rows, durable work, permitted batches, offline handoff and the second database family.
 
 ### P1a · An outside rule on a real save
 

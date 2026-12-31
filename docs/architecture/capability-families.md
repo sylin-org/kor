@@ -16,7 +16,7 @@ A shop wants each email address to identify at most one customer. The applicatio
 
 The [first law](../../VISION.md#seven-founding-laws) applies recursively. An author consumes the work of other contributors and can make the result available to the next author on the same terms. A family is a framework for authors who share a particular set of concepts. It supplies working defaults and tests, alongside the contracts its members implement.
 
-This is the adopted division of responsibilities under ADRs 001, 005, 013, 017 and 018. The declaration, asynchronous Active Record call and package names are proposals for [PoC 0](../plans/prototype.md).
+This is the adopted division of responsibilities under ADRs 001, 005, 013, 017 and 018. The [outside customer test](../../poc/0/relational/tests/unique.rs) exercises this declaration and save on both relational adapters. [PoC 0](../plans/prototype.md) keeps the other families and guarantees separate.
 
 ## One declaration through the rings
 
@@ -28,6 +28,8 @@ This is the adopted division of responsibilities under ADRs 001, 005, 013, 017 a
 | SQLite or PostgreSQL | Its catalog, identifier rules, physical representations, supported DDL, contention and error behavior | A binding that can install or verify the constraint when authorized and report the same logical conflict |
 
 Suppose the shop already owns a table called `buyers`. Its explicit mapping wins over the conventional name. A managed store can apply a permitted schema change. On an externally managed store the family reports what's missing and leaves the table alone. Reopening a compatible store with the same mapping should yield an empty change plan.
+
+In Prelude, `#[unique]` marks one required field. [Data](../../pillars/kor-data/src/provider.rs) makes that requirement available to any family through the LinqR column. [Relational](../../families/kor-data-relational/src/mapping.rs) groups the mapped field with the tenant. Each driver reads its own catalog. A database-wide constraint on email would incorrectly exclude another tenant. A partial constraint could admit duplicates. Both fail verification.
 
 A uniqueness requirement and an index suggestion can lead to similar SQL. A suggestion can remain unapplied. Uniqueness needs an enforcement path that survives competing writers. A preflight lookup followed by an unguarded insert fails that test. If the requested equality or scope cannot be enforced, explain the mismatch before accepting writes that rely on it.
 
