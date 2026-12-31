@@ -11,7 +11,7 @@ The application author wants a poster they can find again. Whoever builds Poster
 
 Follow that question all the way down. What does the writer of a PostgreSQL adapter have to learn about Poster? Which decisions from the SQLite implementation should they get from the relational family? What would someone building the document family have to ask us to change in Data?
 
-PoC 0 follows the four capability waves of the [foundation epic](foundation.md#capability-waves) (`F0` through `F12`) during Prelude. It tests the foundation through independently useful frameworks. P0 is the direct Rust comparison inside this experiment. M0 is the separate [delivery milestone](delivery.md#m0-acceptance-cases). These are proposed checks.
+PoC 0 follows the four capability waves of the [foundation epic](foundation.md#capability-waves) (`F0` through `F12`) during Prelude. It tests the foundation through independently useful frameworks. P0 is the direct Rust comparison inside this experiment. M0 is the separate [delivery milestone](delivery.md#m0-acceptance-cases). [F12.3](foundation.md#f123-verification) closed the foundation checks. The experiments below have their own acceptance criteria.
 
 ## What would convince us?
 

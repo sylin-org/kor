@@ -6,7 +6,7 @@
 
 Start with the application the author wants to run. Add an independently published capability and ask what had to change in `main.rs`. One Cargo declaration should usually suffice. An embedded host should be able to choose a smaller set. Both hosts must be able to explain what loaded and keep a question about it open only while someone wants the answer.
 
-[F12.1](#f121-verification) lets contributors check a set of declarations and lets a host inspect its choices before installation. [F12.2](#f122--exercise-one-composition-across-crates) brings the two together in the [independent command host](../../core/kor/tests/extensions/Cargo.toml).
+[F12.3 closes Wave 1D](#f123-verification). The [command host](../../core/kor/tests/extensions/tests/combined.rs) composes independently written extensions under two hosts. The next comparison is [direct Rust in P0](prototype.md#p0--establish-the-cost-of-doing-it-directly).
 
 ## Capability waves
 
@@ -59,7 +59,7 @@ flowchart TD
 
 ## Functional milestones
 
-The [current library](../../core/kor/README.md) implements `F0` through [F12.1](#f121-verification). [Wave 1A](#f61-verification) and [Wave 1B](#f7-verification) precede the new application entry points. Earlier sections preserve the names used at each milestone. Since F7.1, `AppBuilder::build` returns `App` and `Plan` remains an alias. The optional `watch` feature adds live observation. See the [F0 graph](f0-root-scope.md#dependency-graph) for initial prerequisites and the results for [host ownership](f0-root-scope.md#what-the-implementation-proved), [settings](#f2-verification), [independent modules](#f3-verification), [plan validation](#f4-verification), [resource ownership](#f5-verification) and [concurrent use](#f6-verification) for checks and limits.
+The [current library](../../core/kor/README.md) implements `F0` through [F12](#f123-verification). [Wave 1A](#f61-verification) and [Wave 1B](#f7-verification) precede the new application entry points. Earlier sections preserve the names used at each milestone. Since F7.1, `AppBuilder::build` returns `App` and `Plan` remains an alias. The optional `watch` feature adds live observation. See the [F0 graph](f0-root-scope.md#dependency-graph) for initial prerequisites and the results for [host ownership](f0-root-scope.md#what-the-implementation-proved), [settings](#f2-verification), [independent modules](#f3-verification), [plan validation](#f4-verification), [resource ownership](#f5-verification) and [concurrent use](#f6-verification) for checks and limits.
 
 | Wave and stage | What another author can do | What belongs in the build |
 | --- | --- | --- |
@@ -607,6 +607,24 @@ This proves selection and command execution. The sample computes the selected de
 ### F12.3 · Remove the contributors
 
 Run on native Rust 1.89 and stable. Compile for `wasm32-unknown-unknown`. Deliberately permit a development-only choice in production, lose one fact, cross-wire two placements, erase an origin and allow late mutation. Each failure must be observable. Remove the examples and every optional dependency. Recheck the portable graph, the seven founding laws and the smallest surviving public surface. This closes Wave 1D.
+
+### F12.3 verification
+
+Rust 1.89.0 and stable 1.100.1 each passed all 270 workspace tests with every feature, including doctests. The external command host passed 14 cases on each compiler with reporting on and off. Both regional configurations, both launch configurations, bootstrap and [subtraction](../../scripts/check_subtraction.py) passed. The portable build retained only LinqR 0.4.1 with defaults disabled. Stable compiled the library for WebAssembly, i686 and x86-64 Linux musl, and x86-64 FreeBSD. The external commands and consumers also compiled for WebAssembly. Those cross-builds establish compilation only.
+
+In a disposable copy of the [command workspace](../../core/kor/tests/extensions/Cargo.toml), deleting Archive left a runnable one-command table. Deleting Indexer as well yielded an empty table. A separate host could neither clear the private map (`E0616`) nor attach another module after build (`E0599`). Six changes to the external contributors and host failed the intended tests. They bypassed the fixed or deferred development requirement, lost the request region, reported the wrong command origin, erased the second placement site or chose by registration order.
+
+| Founding law | What survived |
+| --- | --- |
+| Irreducible declaration | Each extension offers a command. The application never drives an assembly phase. |
+| Guarantee-driven composition | A local choice still fails a requirement for durable support. |
+| Path-independent correctness | The same table and region rules work inside the suite and on their own. |
+| Progressive complexity | Plain values suffice at the root. A reusable target can accept zero or more local inputs. |
+| Architectural sufficiency | The existing catalog supplies placements and visibility. The existing explanation supplies the static review. |
+| Developer sovereignty | The target author decides what a conflict means. The host chooses the route and whether to display an advisory. |
+| Demand-driven activation | Checking declarations acquires no runtime input. The selected command runs only on a call. |
+
+No pillar, driver, runtime or command vocabulary entered the portable library. The foundation leaves request-only facts, posture names and advisory wording with their authors. A conventional host can require explicit opt-ins using typed inputs. An arbitrary Rust body remains opaque.
 
 ## Watch acceptance cases
 

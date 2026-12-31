@@ -81,7 +81,7 @@ flowchart LR
 
 [Build checks](../../core/kor/src/compose/catalog.rs) follow the signature even for a dormant role. A cycle, missing required input or call-time choice inside that signature cannot be repaired by the first request. A call can still select which already configured journal to use. Inspection follows the role to its owner and from there to the declared inputs. All three roles share the same cleanup order.
 
-### Which connections still need proof?
+### Which connections can an author reuse?
 
 | Author's intent | Existing capability | Next question |
 | --- | --- | --- |
@@ -100,6 +100,10 @@ flowchart LR
 The [combined host](../../core/kor/tests/extensions/tests/combined.rs) uses the graph in both directions. Its chosen destination yields an advisory even with reporting off. Removing a contributor changes the menu. The key command still answers in the caller's region. Only a rebuild tells the host which verbs the menu author retained.
 
 Assembly works on definitions. `provide`, `acquire` and role constructors remain demand-driven. A contributor can use `Scope` to interpret a request when the work runs. No one needs to pass a region through the catalog to get it to both consumers.
+
+### Where the foundation ends
+
+[Removing both command contributors](../plans/foundation.md#f123-verification) leaves the host able to assemble an empty table. No role name, region rule, transport choice or conflict rule belongs in Core. [PoC 0](../plans/prototype.md) now asks which operations Data and Media should each own. The direct Rust comparisons come first. A shared capability needs evidence from both the author using it and the contributor supplying it.
 
 ## App establishes the root scope
 

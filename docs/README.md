@@ -52,7 +52,7 @@ The [seven founding laws](../VISION.md#seven-founding-laws) guide the design. Th
 ## Check the evidence
 
 - [Rust checks](../CONTRIBUTING.md#rust-checks) and [functional milestones](plans/foundation.md#functional-milestones)
-- [Host results](plans/f0-root-scope.md#what-the-implementation-proved), [Wave 1A](plans/foundation.md#f61-verification), [Wave 1B](plans/foundation.md#f7-verification) and [Wave 1C](plans/foundation.md#f11-verification)
+- [Host results](plans/f0-root-scope.md#what-the-implementation-proved), [Wave 1A](plans/foundation.md#f61-verification), [Wave 1B](plans/foundation.md#f7-verification), [Wave 1C](plans/foundation.md#f11-verification) and [Wave 1D](plans/foundation.md#f123-verification)
 - [F0 through F11 checkpoint and contributor review](study/f11-contributor-review.md) and [F11.1 import changes](../core/kor/README.md#imports-in-f111)
 - [F0 through F7 API review](study/2026-12-31-bootstrap/README.md#review-of-f0-through-f7) and [Koan trace and Rust experiments](study/2026-12-31-bootstrap/evidence.md)
 
