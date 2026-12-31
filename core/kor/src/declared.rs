@@ -69,19 +69,13 @@ impl<T> Declare for &Field<T> {
 }
 
 // Resolve at the concrete struct, before a generic application receives T.
-// An entity may have no annotated impl. A second source of local invariants
-// is a conflicting impl, independent of macro expansion order.
-pub trait Invariants: super::Entity {
-    fn invariants() -> Result<Policy<Self>, RuleError>;
-}
-
 pub trait PolicySource<T: super::Entity> {
     fn local_policy(self) -> Result<Policy<T>, RuleError>;
 }
 
-impl<T: Invariants> PolicySource<T> for &&Field<T> {
+impl<T: super::Entity + linqr::policy::DeclaredPolicy> PolicySource<T> for &&Field<T> {
     fn local_policy(self) -> Result<Policy<T>, RuleError> {
-        T::invariants()
+        <T as linqr::policy::DeclaredPolicy>::declared_policy()
     }
 }
 

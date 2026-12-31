@@ -12,7 +12,7 @@ publish = false
 [workspace.dependencies]
 kor = { path = "../../core/kor", default-features = false }
 kor-data = { path = "../../pillars/kor-data" }
-linqr = { version = "=0.4.1", default-features = false }
+linqr = { version = "=0.4.2", default-features = false }
 p1-domain = { path = "domain" }
 p1-completion = { path = "completion" }
 p1-staffing = { path = "staffing" }

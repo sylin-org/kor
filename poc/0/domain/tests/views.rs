@@ -36,7 +36,7 @@ mod desk {
 }
 
 #[test]
-fn fields_follow_names_and_keep_the_optional_draft_boundary() -> Result<(), linqr::EvalError> {
+fn fields_follow_names_and_keep_the_optional_draft_boundary() -> Result<(), kor::linqr::EvalError> {
     use support::{Draft, Ticket};
     let tickets = vec![
         new!(Ticket {
@@ -65,7 +65,7 @@ fn fields_follow_names_and_keep_the_optional_draft_boundary() -> Result<(), linq
 }
 
 #[test]
-fn a_view_can_project_an_imported_model() -> Result<(), linqr::EvalError> {
+fn a_view_can_project_an_imported_model() -> Result<(), kor::linqr::EvalError> {
     use p1_domain::Todo;
 
     #[view(p1_domain::Todo)]

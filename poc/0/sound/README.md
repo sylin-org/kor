@@ -27,7 +27,7 @@ The host chooses inline storage or binds a file library to `i.signal.bytes`. The
 
 An [inspector](tests/inspection/archive.rs) can also offer a default archive. `copy_blob!(self, signal.bytes, preferring preference).await?.save().await` returns an editable inspection. The operator's choice wins. On a duplicate key the inspector gets the whole inspection back, corrects the ID and saves the prepared version under a different host default. The test checks the original library and reopens the samples.
 
-The contributor depends directly on `kor`, `kor-data` and `linqr`. Database and file adapters belong to the tests. The existing `#[value]` and `Blob` contracts needed no upstream edits, audio registration or conversion between packages. Media is absent from both dependency graphs.
+The contributor depends directly on `kor` and `kor-data`. Database and file adapters belong to the tests. The existing `#[value]` and `Blob` contracts needed no upstream edits, audio registration or conversion between packages. Media is absent from both dependency graphs.
 
 Run the first command for SQLite and the second to include a disposable PostgreSQL 17 instance through Docker.
 

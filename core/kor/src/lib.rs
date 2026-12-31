@@ -3,6 +3,9 @@
 
 use std::any::Any;
 
+/// The LinqR API used by KoR's domain attributes and their generated code.
+pub use linqr;
+
 /// Query an installation snapshot using LinqR's collection operations.
 pub use linqr::prelude::LinqSource;
 

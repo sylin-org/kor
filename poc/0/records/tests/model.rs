@@ -3,7 +3,10 @@
 use kor::{App, CompositionError, prelude::*};
 use kor_data::{Manage, rules};
 use linqr::policy::{Policy, RuleError};
-use p1_domain::support::{Stage, Ticket};
+use p1_domain::{
+    Country,
+    support::{Stage, Ticket},
+};
 
 fn host<T: Entity>(extra: Policy<T>) -> Result<App, CompositionError> {
     App::builder().manage::<T>().with(extra).build()
@@ -40,6 +43,22 @@ fn generic_hosts_combine_the_same_model_with_independent_contributions() {
     let accepts = || rules::<Ticket>().unwrap().validate(&ticket).is_ok();
     assert!(!first.run(accepts).unwrap());
     assert!(second.run(accepts).unwrap());
+}
+
+#[test]
+fn a_model_without_invariants_can_receive_a_requirement_from_one_host() {
+    let country = Country {
+        code: "BR".into(),
+        name: String::new(),
+    };
+    let required = Policy::<Country>::new()
+        .must("name", "Name the country", |c| !c.name.is_empty())
+        .unwrap();
+    let named = host(required).unwrap();
+    let plain = host(Policy::<Country>::new()).unwrap();
+    let accepts = || rules::<Country>().unwrap().validate(&country).is_ok();
+    assert!(!named.run(accepts).unwrap());
+    assert!(plain.run(accepts).unwrap());
 }
 
 #[test]

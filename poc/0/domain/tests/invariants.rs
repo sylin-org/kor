@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
+#![deny(dead_code)]
 
+use kor::linqr::policy::{Policy, RuleError, RuleSeverity};
 use kor::prelude::*;
-use linqr::policy::{Policy, RuleError, RuleSeverity};
 use p1_domain::{
     Country,
     support::{Stage, Ticket},
@@ -49,6 +50,7 @@ impl Order {
     }
 
     #[must]
+    #[cfg(test)]
     fn has_order_number(&self) -> bool {
         self.id > 0
     }
@@ -56,7 +58,13 @@ impl Order {
     #[cfg(any())]
     #[must]
     fn disabled(&self) -> bool {
-        self.units == 1
+        self.discontinued
+    }
+
+    #[should]
+    #[cfg_attr(test, cfg(any()))]
+    fn ships_today(&self) -> bool {
+        self.expedited
     }
 }
 
@@ -159,7 +167,7 @@ fn ambiguous_declarations_return_the_original_errors() {
 
 #[test]
 fn a_predicate_can_work_on_a_value_but_exceed_the_capture_limit() {
-    use linqr::{CaptureError, ir::MAX_ARENA_NODES};
+    use kor::linqr::{CaptureError, ir::MAX_ARENA_NODES};
 
     // LinqR offers contains_at_least on query expressions. Supply the
     // ordinary str operation so the same predicate runs on the value.

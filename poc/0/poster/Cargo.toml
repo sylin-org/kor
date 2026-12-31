@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 kor = { workspace = true, features = ["entity"] }
 kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
-linqr.workspace = true
 image = { version = "=0.25.10", default-features = false }
 
 [dev-dependencies]

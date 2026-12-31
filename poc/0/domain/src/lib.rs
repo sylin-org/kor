@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use kor::prelude::*;
+use kor::{linqr::Rule, prelude::*};
 
 pub mod support;
 
@@ -12,7 +12,7 @@ pub struct Todo {
 }
 
 impl Todo {
-    pub fn pending() -> linqr::Rule<Self> {
+    pub fn pending() -> Rule<Self> {
         Self::rule(|todo| !todo.done)
     }
 }
@@ -39,7 +39,7 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    pub fn assigned() -> linqr::Rule<Self> {
+    pub fn assigned() -> Rule<Self> {
         Self::rule(|ticket| ticket.assigned)
     }
 }

@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
-use kor::prelude::*;
+use kor::{
+    linqr::{EvalError, Uuid},
+    prelude::*,
+};
 use p1_domain::{Country, Todo, TodoId};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -16,7 +19,7 @@ fn a_fresh_identity_is_available_before_any_write() {
     assert_eq!(todo.key(), id);
     assert!(reserved > id);
     for TodoId(raw) in [id, reserved] {
-        let value: linqr::Uuid = raw;
+        let value: Uuid = raw;
         let bytes = value.to_bytes();
         assert_eq!(bytes[6] >> 4, 7);
         assert_eq!(bytes[8] >> 6, 0b10);
@@ -31,9 +34,7 @@ fn a_fresh_identity_is_available_before_any_write() {
 
 #[test]
 fn generated_keys_round_trip_fresh_and_supplied_ids() {
-    let supplied = TodoId(linqr::Uuid::from_u128(
-        0x550e_8400_e29b_41d4_a716_4466_5544_0000,
-    ));
+    let supplied = TodoId(Uuid::from_u128(0x550e_8400_e29b_41d4_a716_4466_5544_0000));
     assert_eq!(supplied.to_string(), "550e8400-e29b-41d4-a716-446655440000");
     for id in [TodoId::fresh(), supplied] {
         assert_eq!(id.to_string().parse::<TodoId>().unwrap(), id);
@@ -46,8 +47,8 @@ fn generated_keys_round_trip_fresh_and_supplied_ids() {
 }
 
 #[test]
-fn one_rule_filters_rows_and_key_lookups() -> Result<(), linqr::EvalError> {
-    let supplied = TodoId(linqr::Uuid::from_u128(42));
+fn one_rule_filters_rows_and_key_lookups() -> Result<(), EvalError> {
+    let supplied = TodoId(Uuid::from_u128(42));
     let todos = vec![
         Todo {
             id: supplied,
@@ -71,7 +72,7 @@ fn one_rule_filters_rows_and_key_lookups() -> Result<(), linqr::EvalError> {
 }
 
 #[test]
-fn the_country_code_is_the_whole_key() -> Result<(), linqr::EvalError> {
+fn the_country_code_is_the_whole_key() -> Result<(), EvalError> {
     let countries = vec![Country {
         code: "BR".into(),
         name: "Brazil".into(),
@@ -101,7 +102,7 @@ impl Account {
 }
 
 #[test]
-fn an_existing_id_field_keeps_its_declared_type() -> Result<(), linqr::EvalError> {
+fn an_existing_id_field_keeps_its_declared_type() -> Result<(), EvalError> {
     let revisions = vec![Revision { id: 7 }];
     let number: Id<Revision> = 7_i64;
     assert_eq!(revisions.find(number)?.unwrap().id, number);
@@ -120,7 +121,7 @@ pub struct Translation {
 }
 
 #[test]
-fn a_composite_key_uses_each_part_in_declaration_order() -> Result<(), linqr::EvalError> {
+fn a_composite_key_uses_each_part_in_declaration_order() -> Result<(), EvalError> {
     let todo = TodoId::fresh();
     let translations = vec![
         Translation {

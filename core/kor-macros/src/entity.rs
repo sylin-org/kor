@@ -48,10 +48,10 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
         let key = format_ident!("{name}Id");
         fields.named.insert(0, parse_quote!(pub id: #key));
         quote! {
-            #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, ::linqr::Queryable)]
-            #[linqr(transparent)]
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, ::kor::linqr::Queryable)]
+            #[linqr(transparent, crate = ::kor::linqr)]
             #[repr(transparent)]
-            #vis struct #key(pub ::linqr::Uuid);
+            #vis struct #key(pub ::kor::linqr::Uuid);
 
             impl #key {
                 /// Reserve an identity before either side of a link is saved.
@@ -67,11 +67,11 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
             }
 
             impl ::core::str::FromStr for #key {
-                type Err = ::linqr::DecodeError;
+                type Err = ::kor::linqr::DecodeError;
 
                 fn from_str(text: &str) -> ::core::result::Result<Self, Self::Err> {
-                    ::linqr::Uuid::parse_str(text).map(Self)
-                        .ok_or_else(|| ::linqr::DecodeError::new(
+                    ::kor::linqr::Uuid::parse_str(text).map(Self)
+                        .ok_or_else(|| ::kor::linqr::DecodeError::new(
                             concat!("invalid UUID for ", stringify!(#key))
                         ))
                 }
@@ -99,12 +99,13 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
 
     Ok(quote! {
         #identity
-        #[derive(::linqr::Queryable)]
+        #[derive(::kor::linqr::Queryable)]
+        #[linqr(crate = ::kor::linqr)]
         #item
 
         impl ::kor::Entity for #name {
             const DECLARED_FIELDS: &'static [&'static str] = &[#(#declared_fields),*];
-            fn model_policy() -> ::core::result::Result<::linqr::policy::Policy<Self>, ::linqr::policy::RuleError> {
+            fn model_policy() -> ::core::result::Result<::kor::linqr::policy::Policy<Self>, ::kor::linqr::policy::RuleError> {
                 use ::kor::declared::PolicySource as _;
                 (&&::kor::declared::field::<#name>()).local_policy()
             }
@@ -161,14 +162,14 @@ fn declarations(fields: &mut syn::FieldsNamed) -> Result<(TokenStream, TokenStre
 }
 
 pub(super) fn value(item: syn::Item) -> Result<TokenStream> {
-    if let syn::Item::Enum(item) = item {
+    if let syn::Item::Enum(mut item) = item {
         let mut defaults: Vec<syn::Path> = vec![
             parse_quote!(Clone),
             parse_quote!(Copy),
             parse_quote!(Debug),
             parse_quote!(PartialEq),
             parse_quote!(Eq),
-            parse_quote!(::linqr::Queryable),
+            parse_quote!(::kor::linqr::Queryable),
         ];
         for attr in item.attrs.iter().filter(|a| a.path().is_ident("derive")) {
             let supplied =
@@ -179,6 +180,8 @@ pub(super) fn value(item: syn::Item) -> Result<TokenStream> {
                     .any(|s| s.segments.last().unwrap().ident == d.segments.last().unwrap().ident)
             });
         }
+        item.attrs
+            .push(parse_quote!(#[linqr(crate = ::kor::linqr)]));
         return Ok(quote! {
             #[derive(#(#defaults),*)]
             #item
@@ -199,7 +202,8 @@ pub(super) fn value(item: syn::Item) -> Result<TokenStream> {
     let (paths, protection) = declarations(fields)?;
     let name = &item.ident;
     Ok(quote! {
-        #[derive(::linqr::Queryable)]
+        #[derive(::kor::linqr::Queryable)]
+        #[linqr(crate = ::kor::linqr)]
         #item
         impl ::kor::declared::Embedded for #name {
             fn protection(path: &[&str]) -> ::core::option::Option<bool> { #protection }

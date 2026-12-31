@@ -2,7 +2,7 @@
 
 Can a question about [Todo](../domain/src/lib.rs) return the revision needed to edit it without adding a revision or tenant to the model?
 
-This experiment uses LinqR 0.4.1 and the SQL compiler in `linqr-store`. It compiles the same questions for SQLite and PostgreSQL. It opens no database. The [Todo-specific mapping](src/lib.rs) belongs here until a reusable relational family replaces it.
+This experiment uses LinqR 0.4.2 and the SQL compiler in `linqr-store`. It compiles the same questions for SQLite and PostgreSQL. It opens no database. The [Todo-specific mapping](src/lib.rs) belongs here until a reusable relational family replaces it.
 
 ```rust
 use p1_domain::Todo;

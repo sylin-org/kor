@@ -7,8 +7,6 @@ mod discovery;
 #[cfg(feature = "entity")]
 mod entity;
 #[cfg(feature = "entity")]
-mod rules;
-#[cfg(feature = "entity")]
 mod view;
 
 #[cfg(feature = "discovery")]
@@ -36,7 +34,10 @@ pub fn entity(
     syn::parse_macro_input!(options as syn::parse::Nothing);
     match syn::parse_macro_input!(input as syn::Item) {
         syn::Item::Struct(item) => entity::expand(item),
-        syn::Item::Impl(item) => rules::expand(item),
+        syn::Item::Impl(item) => Ok(quote::quote! {
+            #[::kor::linqr::rules(crate = ::kor::linqr)]
+            #item
+        }),
         item => Err(syn::Error::new_spanned(
             item,
             "expected a named struct or inherent impl",

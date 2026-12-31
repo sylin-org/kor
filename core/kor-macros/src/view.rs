@@ -33,20 +33,21 @@ pub(super) fn expand(model: Path, mut item: ItemStruct) -> Result<TokenStream> {
     // Keep the result independent of the proxy borrow for Fn(&Proxy) -> P.
     let projection = format_ident!("{name}Proj");
     Ok(quote! {
-        #[derive(::linqr::Projection)]
+        #[derive(::kor::linqr::Projection)]
+        #[linqr(crate = ::kor::linqr)]
         #item
 
         impl ::kor::Projection for #name {}
 
         impl #name {
             /// Select these fields in a LinqR query.
-            #vis fn project(row: &<#model as ::linqr::Queryable>::Proxy)
-                -> impl ::linqr::query::SelectShape<Out = Self> + use<>
+            #vis fn project(row: &<#model as ::kor::linqr::Queryable>::Proxy)
+                -> impl ::kor::linqr::query::SelectShape<Out = Self> + use<>
             {
                 // Point a type mismatch at the selected field, before the
                 // combined projection would report an unsatisfied trait.
-                fn leaf<T>(value: impl ::linqr::capture::Leaf<Out = T>)
-                    -> impl ::linqr::capture::Leaf<Out = T> { value }
+                fn leaf<T>(value: impl ::kor::linqr::capture::Leaf<Out = T>)
+                    -> impl ::kor::linqr::capture::Leaf<Out = T> { value }
                 #projection { #(#assignments,)* }
             }
         }

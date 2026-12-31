@@ -51,6 +51,10 @@ def versions(lock):
 
 def prepare(work):
     copy_inputs(work)
+    # A transitive dependency is fine. A domain author should need only KoR.
+    dependencies = read(work / POC / "domain" / "Cargo.toml")["dependencies"]
+    if set(dependencies) != {"kor"}:
+        raise AssertionError(f"Unexpected domain dependencies: {sorted(dependencies)}")
     # Only the reduced workspace needs a new lock. Limit metadata to the host's cache.
     info = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line[6:] for line in info.splitlines() if line.startswith("host: "))
@@ -151,7 +155,8 @@ def mutate(work, mongodb):
          "p1-partitions", "files", "one_declaration_separates_names_and_rows", "Err(Error::NotFound)"),
         ("core/kor/src/scope_keys.rs", "ScopeKeys::collect(parts)?", "ScopeKeys::collect(&[])?",
          "p1-partitions", "assembly", "duplicate_keys_are_never_implicitly_chosen", "duplicate accepted"),
-        ("core/kor/src/declared.rs", "T::invariants()", "Ok(T::invariants().unwrap_or_default())",
+        ("core/kor/src/declared.rs", "<T as linqr::policy::DeclaredPolicy>::declared_policy()",
+         "Ok(<T as linqr::policy::DeclaredPolicy>::declared_policy().unwrap_or_default())",
          "p1-domain", "invariants", "a_predicate_can_work_on_a_value_but_exceed_the_capture_limit",
          "RuleError::Capture"),
         ("pillars/kor-data/src/lib.rs", ".try_fold(T::model_policy()?", ".try_fold(Policy::new()",

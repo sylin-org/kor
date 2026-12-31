@@ -2,11 +2,11 @@
 
 ## Give a model an identity
 
-Use the `entity` feature on `kor`. Declare `linqr = { version = "=0.4.1", default-features = false }` alongside it in the model crate. The current derive needs both dependencies under their ordinary names.
+Enable `entity` on `kor`. That is the only dependency the [domain crate](../../poc/0/domain/Cargo.toml) needs. Its models, rules and views all use KoR’s re-export of LinqR.
 
 ```rust
 # #[cfg(feature = "entity")]
-# fn example() -> Result<(), linqr::EvalError> {
+# fn example() -> Result<(), kor::linqr::EvalError> {
 use kor::prelude::*;
 
 #[entity]
@@ -933,7 +933,7 @@ let blocked = affected.query(|input| input.blocked).count()?;
 ```rust
 use kor::explain::Explained;
 use kor::LinqSource;
-use linqr::Queryable;
+use kor::linqr::Queryable;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let app = kor::App::builder().with_named("inbox", 42u32)?.require::<u32>().build()?;
 let facts = app.explain();
@@ -1060,7 +1060,7 @@ Read `outages.current()?` for the latest answer. Dropping `outages` stops the li
 
 ### Follow your own data
 
-Add `linqr = { version = "=0.4.1", default-features = false }` to derive `Queryable` on your rows. Give each row a stable key. Here a job's queue position matters to the scheduler, while the display cares only about its title.
+For a row outside the entity model, derive `Queryable` through `kor::linqr`. Give each row a stable key. Here a job's queue position matters to the scheduler, while the display cares only about its title.
 
 ```rust
 # #[cfg(feature = "watch")]
@@ -1068,7 +1068,8 @@ Add `linqr = { version = "=0.4.1", default-features = false }` to derive `Querya
 use kor::{Source, watch::Change};
 use std::sync::mpsc::channel;
 
-#[derive(linqr::Queryable)]
+#[derive(kor::linqr::Queryable)]
+#[linqr(crate = kor::linqr)]
 struct Job { id: u64, title: String, position: i32 }
 
 let job = |position, title: &str| Job { id: 1, title: title.into(), position };

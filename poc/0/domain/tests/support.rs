@@ -14,13 +14,13 @@ enum Channel {
 
 #[test]
 fn enum_defaults_coexist_with_an_authors_derives_and_symbol_names() {
-    use linqr::entity::QueryableEnum;
+    use kor::linqr::entity::QueryableEnum;
     assert_eq!(Channel::default(), Channel::Web);
     assert_eq!(Channel::VARIANTS, &["web", "mail"]);
 }
 
 #[test]
-fn assign_a_ticket_before_either_record_is_saved() -> Result<(), linqr::EvalError> {
+fn assign_a_ticket_before_either_record_is_saved() -> Result<(), kor::linqr::EvalError> {
     let sam = new!(Agent {
         name: "Sam".into(),
         on_shift: true,

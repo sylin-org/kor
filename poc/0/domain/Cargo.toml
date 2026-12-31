@@ -7,7 +7,6 @@ publish.workspace = true
 
 [dependencies]
 kor = { workspace = true, features = ["entity"] }
-linqr.workspace = true
 
 [lints]
 workspace = true

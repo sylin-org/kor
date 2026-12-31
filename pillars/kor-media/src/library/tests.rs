@@ -1,5 +1,5 @@
 use super::*;
-use linqr::{FromRow, Queryable};
+use kor::linqr::{FromRow, Queryable};
 use std::error::Error;
 use std::pin::pin;
 use std::sync::Arc;
