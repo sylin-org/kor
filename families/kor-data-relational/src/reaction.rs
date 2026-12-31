@@ -7,7 +7,8 @@ use kor_data::{Reaction, Transition, provider::Intent};
 use linqr::{HasKey, policy::Policy};
 use linqr_store::sql::{ChunkList, SqlChunk};
 
-pub(crate) struct Compiled {
+pub(crate) struct Compiled<T: HasKey> {
+    when: linqr::Rule<T>,
     name: String,
     transition: Transition,
     predicate: ChunkList,
@@ -30,6 +31,7 @@ impl<T: HasKey> Table<T> {
         self.reactions.insert(
             at,
             Compiled {
+                when: reaction.when,
                 name: reaction.name,
                 transition: reaction.transition,
                 predicate,
@@ -38,6 +40,22 @@ impl<T: HasKey> Table<T> {
         );
         self.work_layout()?;
         Ok(self)
+    }
+
+    /// Compile the same declarations for the destination dialect.
+    pub(crate) fn retarget(&self, destination: &crate::Database) -> Result<Self, Error>
+    where
+        T: kor_data::Entity,
+    {
+        let mut next = destination.named_table::<T>(self.name())?;
+        for r in &self.reactions {
+            next = next.with(Reaction {
+                name: r.name.clone(),
+                when: r.when.clone(),
+                transition: r.transition,
+            })?;
+        }
+        Ok(next)
     }
 
     pub(crate) fn work_layout(&self) -> Result<Option<Layout>, Error> {

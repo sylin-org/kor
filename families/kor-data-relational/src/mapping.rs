@@ -9,14 +9,15 @@ use linqr_store::sql::{column_name, table_name};
 use crate::{Column, Database, Dialect, Error, Session, Value};
 
 /// A table choice for one model. Construction does not open the store.
-pub struct Table<T> {
+pub struct Table<T: HasKey> {
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
-    pub(crate) reactions: Vec<crate::reaction::Compiled>,
+    pub(crate) reactions: Vec<crate::reaction::Compiled<T>>,
     model: PhantomData<fn() -> T>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Layout {
     pub name: String,
     pub columns: Vec<Column>,

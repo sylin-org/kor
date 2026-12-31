@@ -56,6 +56,23 @@ Ordinary saves now record required work in the same transaction, even with zero 
 
 This version installs reactions on a fresh table. Changing the required names, transitions or bound arguments calls for an explicit migration. Registration order is immaterial. The family reserves the `__kor_work_` prefix. The combined name must fit 63 bytes. Preserve the existing requests when moving a table.
 
+## Move an offline store
+
+```rust,ignore
+source.handoff_to(&destination)
+    .include(source.table::<Customer>()?)?
+    .include_related(roster)?
+    .transfer().await?;
+```
+
+List every managed table in this dedicated store. Supply the same declarations you use at startup. `include_with` and `include_related_with` take the local policies too. The family recompiles the mapping and rules for the destination. It copies stored values and pending work directly. No save, job or live announcement runs during the copy.
+
+Use a fresh isolated destination. Pause external writers, workers and schema changes. KoR checks that the managed inventory is complete and the source is readable before it reserves a destination. It retires every managed writer together, waits for admitted writes and takes a new snapshot. In one transaction the destination imports the rows, compares every value and repeats the relationship audits before admitting writes. The source remains readable. Route applications to the destination after success.
+
+If an insert or comparison fails, both stores refuse managed writes. Rerun the same transfer with the same stores. Their persisted transfer identifiers must agree. If the process stops between reservation and retirement, the still-active source needs a fresh destination. After a lost commit reply check which store accepts the exact writer requirements before proceeding. Preserve the reserved destination until recovery is complete.
+
+[The handoff](src/handoff/mod.rs) holds the committed catalog in memory. It assumes stable schemas, a single operator and exclusive control of the isolated destination. It does not move external tables, coordinate arbitrary SQL or implement an online switch. See [the recovery checks](../../poc/0/relational/tests/interrupt.rs).
+
 ## Supply a session
 
 Implement `Session` for one native connection and pass its opener and dialect to `Database::new`. The family supplies [mapping](src/mapping.rs), [question translation](src/read.rs), [read execution](src/execute.rs), [conditional writes](src/write.rs) and transaction handling. LinqR and `linqr-store` supply the compiler. The adapters connect directly to their respective driver libraries.

@@ -129,7 +129,9 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 [Durable work](../plans/prototype.md#p1-durable-transition-evidence) depends on the stored before and after images, an inspectable condition and a recipient. The same transaction commits the resulting revision and its requests. The first durable consumer is the configured obligation itself. A live observer can come and go independently.
 
-The [offline handoff](../plans/prototype.md#switching-with-existing-records) must now account for the writer requirements on both sides of a relationship, outstanding requests and the exact revisions they refer to. Replaying ordinary saves could cause a second notification.
+An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires the exact inventory, a fresh destination, a way to retire previous writers and a snapshot after their final commits. The family reuses the writer requirements as the admission point. The declaration supplies both mappings. The copy includes all tenants, revisions and pending work. A destination must compare every value and recheck shared limits before admitting any writer.
+
+The next test of the Data boundary is [a document store](../plans/prototype.md#p1c--a-second-family-challenges-data). A shared application needs scoped observations, projections and conditional writes. It has no reason to know about table layout, transaction syntax or relational cutover.
 
 ## App establishes the root scope
 

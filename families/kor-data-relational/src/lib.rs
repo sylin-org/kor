@@ -4,6 +4,7 @@
 
 mod contract;
 mod execute;
+mod handoff;
 mod limit;
 mod mapping;
 mod outbox;
@@ -11,6 +12,7 @@ mod reaction;
 mod read;
 mod write;
 
+pub use handoff::Handoff;
 pub use limit::{Audit, Related};
 pub use mapping::{SchemaChange, Table};
 pub use outbox::Outbox;
@@ -43,6 +45,7 @@ pub enum Error {
     Incompatible,
     MissingParent,
     OverLimit,
+    Mismatch,
     Driver(&'static str),
 }
 
@@ -114,6 +117,7 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::Conflict => "The observed row changed. Read it again before retrying.",
             Self::Incompatible => "The store requires a different write contract. Check the installed rules.",
+            Self::Mismatch => "The transferred values differ. The destination remains inactive.",
             Self::MissingParent => "A referenced parent is absent from this tenant.",
             Self::OverLimit => "The matching records exceed their parent's limit.",
             Self::Unique => "An existing row has this key.",

@@ -9,10 +9,11 @@ use crate::mapping::{Layout, TENANT, quote, slot};
 use crate::{Database, Dialect, Error, SchemaChange, Session, Table, Value, contract};
 
 /// A choice of two tables and the rule that connects them.
-pub struct Related<P, C> {
-    parent: Table<P>,
-    children: Table<C>,
-    bound: Arc<Bound>,
+pub struct Related<P: Record, C: Record> {
+    pub(crate) parent: Table<P>,
+    pub(crate) children: Table<C>,
+    pub(crate) rule: CountLimit<P, C>,
+    pub(crate) bound: Arc<Bound>,
 }
 
 /// Counts of distinct (tenant, referenced key) pairs across the store.
@@ -23,7 +24,7 @@ pub struct Audit {
 }
 
 impl Audit {
-    fn require(self) -> Result<(), Error> {
+    pub(crate) fn require(self) -> Result<(), Error> {
         if self.missing_parents > 0 {
             Err(Error::MissingParent)
         } else if self.over_limit > 0 {
@@ -58,12 +59,13 @@ impl<P: Record> Table<P> {
         {
             return Err(Error::Incompatible);
         }
-        let bound = Arc::new(Bound::compile(&self, &children, rule)?);
+        let bound = Arc::new(Bound::compile(&self, &children, &rule)?);
         self.limit = Some(bound.clone());
         children.limit = Some(bound.clone());
         Ok(Related {
             parent: self,
             children,
+            rule,
             bound,
         })
     }
@@ -172,7 +174,7 @@ impl Bound {
     fn compile<P: Record, C: Record>(
         p: &Table<P>,
         c: &Table<C>,
-        rule: CountLimit<P, C>,
+        rule: &CountLimit<P, C>,
     ) -> Result<Self, Error> {
         let dialect = p.db.dialect;
         let (chunks, values) = contract::predicate(rule.rows(), dialect)?;
@@ -276,7 +278,7 @@ impl Bound {
         self.audit(session, Some((tenant, key)))?.require()
     }
 
-    fn audit(
+    pub(crate) fn audit(
         &self,
         session: &mut dyn Session,
         focus: Option<(Tenant, Value)>,

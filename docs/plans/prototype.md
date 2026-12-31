@@ -148,7 +148,7 @@ Each case opened one reader session. Counts exclude catalog checks, transaction 
 
 Both engines caught six deliberate faults. Removing the bound or the tenant join accepted invalid writes. Skipping the audit or ignoring a captured argument admitted an invalid contract. Omitting predicate dependencies missed a change, and counting every edit charged unrelated work to the writer.
 
-The proof covers one upper bound, a single-column parent key and optional references. The domain does not yet have deletion, restore, shift checks or a multi-record command. Offline handoff and the second database family remain open.
+The proof covers one upper bound, a single-column parent key and optional references. The domain does not yet have deletion, restore, shift checks or a multi-record command. The second database family remains open.
 
 ### P1 durable transition evidence
 
@@ -199,6 +199,16 @@ Configuration selects a destination. Transferring an application with existing s
 4. After verification, activate only the new store. Confirm that old handles and pending attempts cannot write. Make edits on PostgreSQL, then repeat the handoff into a fresh SQLite file. The latest edits must survive. Reject the original tracked observation even when the logical route name, key and row values match again.
 
 Record the evidence for running on either engine separately from the evidence for moving data. A fresh-store run cannot establish migration safety.
+
+### P1 offline handoff evidence
+
+[One round trip](../../poc/0/relational/tests/handoff.rs) moved a SQLite file to PostgreSQL and then to a fresh SQLite file after further edits. Both tenants reused keys. The independent expectations covered ordered rows, Unicode text, absent and empty values, binary attachments, unique addresses, relationships, revisions and pending notifications. Replaying the first transfer failed. A tracked observation of an unchanged row from the original host still failed on return.
+
+[In-flight edits](../../poc/0/relational/tests/drain.rs) finished in either direction. A writer paused after receiving the new revision while another host still saw the old title. The handoff began retiring writers, then the new store received the last committed title and revision. Both old hosts lost write access.
+
+[Interruption and corruption](../../poc/0/relational/tests/interrupt.rs) exercised two different failures after retirement. An error after the first real insert and a changed title with identical keys and row counts both left the destination empty and inactive. The original stayed readable. Retrying against the same reserved store succeeded. A partial inventory or missing work table failed before retirement.
+
+This [offline protocol](../../families/kor-data-relational/README.md#move-an-offline-store) covers the currently managed record shapes. The caller still controls routing. External writers, job execution, tombstones, recovery from loss of the reserved store and online migration are outside this proof.
 
 ### P1c · A second family challenges Data
 

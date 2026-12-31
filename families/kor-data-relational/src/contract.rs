@@ -57,6 +57,13 @@ pub(crate) fn install(
         _ => return Err(Error::Unsupported),
     };
     session.execute(create, &[])?;
+    // A reserved or retired store cannot take on additional writers.
+    if !session
+        .query("SELECT model FROM __kor_writers WHERE model = ''", &[])?
+        .is_empty()
+    {
+        return Err(Error::Incompatible);
+    }
     session.execute(insert, &[Value::Text(table.into()), Value::Bytes(contract)])?;
     Ok(())
 }

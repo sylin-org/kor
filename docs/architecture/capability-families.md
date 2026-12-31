@@ -41,7 +41,7 @@ Both adapters are required implementations of the [shared relational contract](.
 
 The family owns the meaning of a successful save, conflict and query result within Data's contract. The adapters can use different locking strategies, SQL and physical types. A test can inspect how the engine did the work without requiring identical plans, row order without an explicit sort, or matching private revision numbers.
 
-Selecting another store never copies data. A tracked edit belongs to the binding that issued its observation. Moving an existing application requires an explicit handoff, including a way to stop the former writers. A return to the original provider must carry the intervening edits and reject handles from the earlier deployment.
+Selecting another store never copies data. A tracked edit belongs to the binding that issued its observation. Moving an existing application requires an [explicit handoff](../plans/prototype.md#p1-offline-handoff-evidence), including a way to stop the former writers. A return to the original provider must carry the intervening edits and reject handles from the earlier deployment.
 
 ## The capability matrix
 

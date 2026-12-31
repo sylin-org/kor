@@ -58,4 +58,6 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 - [Related edits](tests/capacity.rs) change capacity while assigning a ticket, move an assignment and reopen a resolved ticket. [Adoption](tests/adopt.rs) checks the same rule over older rows in multiple tenants.
 - [Durable transitions](tests/reactions.rs) inspect the typed requests after reopening. The [process race](tests/reaction_process.rs) interrupts a real enqueue and then races two assignments. The observer must find just the winning request.
 
+With both adapters enabled the suite also [moves a store in both directions](tests/handoff.rs), [drains in-flight edits](tests/drain.rs) and [recovers from a failed copy](tests/interrupt.rs). Each scenario owns a separate database on the disposable server.
+
 The [prototype epic](../../../docs/plans/prototype.md#p1-data-dependencies) records what these runs establish and the remaining limits.
