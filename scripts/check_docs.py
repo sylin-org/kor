@@ -16,6 +16,8 @@ PAGES = {
         *ROOT.glob("docs/**/*.md"),
         *ROOT.glob("core/*/README.md"),
         *ROOT.glob("pillars/*/README.md"),
+        *ROOT.glob("families/*/README.md"),
+        *ROOT.glob("adapters/*/README.md"),
         *ROOT.glob("poc/*/*/README.md"),
         ROOT / "llms.txt",
     )

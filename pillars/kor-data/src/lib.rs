@@ -1,6 +1,15 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+pub mod provider;
+mod query;
+mod record;
+
+pub use kor::Entity;
+pub use query::Records;
+pub use record::{Error, Record, Refused, Tenant, Tracked};
+use record::{Row, fetch};
+
 use std::any::type_name;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -13,13 +22,48 @@ use linqr::policy::{Policy, RuleError};
 pub trait Manage {
     /// Combine the visible `Policy<T>` declarations once, before any work runs.
     fn manage<T: HasKey>(self) -> Self;
+
+    /// Read this model through the selected source, under its own rules.
+    fn read_from<T: HasKey>(self, source: impl provider::Read<T>) -> Self;
+
+    /// Read and write through one binding. The host owns the rules for T.
+    fn store<T: HasKey>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self;
 }
 
 // A build creates a fresh slot for each registration. The assembly supplies
 // the same immutable policy to both constructor inputs and running scopes.
 struct Binding<T: HasKey>(Arc<OnceLock<Arc<Policy<T>>>>);
 
+/// Borrow the policy assembled for this model as an application input.
+/// An independently supplied `Arc<Policy<T>>` remains a different input.
+pub struct Rules<T: HasKey>(Arc<Policy<T>>);
+
+impl<T: HasKey> std::ops::Deref for Rules<T> {
+    type Target = Policy<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 impl Manage for AppBuilder {
+    #[track_caller]
+    fn read_from<T: HasKey>(self, source: impl provider::Read<T>) -> Self {
+        self.manage::<T>().context(record::Source::<T> {
+            read: Arc::new(source),
+            write: None,
+        })
+    }
+
+    #[track_caller]
+    fn store<T: HasKey>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self {
+        let store = Arc::new(store);
+        self.manage::<T>().context(record::Source::<T> {
+            read: store.clone(),
+            write: Some(store),
+        })
+    }
+
     #[track_caller]
     fn manage<T: HasKey>(self) -> Self {
         let binding = Arc::new(OnceLock::new());
@@ -30,9 +74,9 @@ impl Manage for AppBuilder {
                     .try_fold(Policy::new(), |rules, part| rules.and(part.value))?;
                 let rules = Arc::new(combined);
                 assert!(binding.set(rules.clone()).is_ok(), "assembled twice");
-                Ok::<_, RuleError>(rules)
+                Ok::<_, RuleError>(Rules(rules))
             }))
-            .require::<Arc<Policy<T>>>()
+            .require::<Rules<T>>()
     }
 }
 

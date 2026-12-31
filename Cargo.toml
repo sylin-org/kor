@@ -4,6 +4,9 @@ members = [
     "core/kor-macros",
     "pillars/kor-data",
     "pillars/kor-media",
+    "families/kor-data-relational",
+    "adapters/kor-data-postgres",
+    "adapters/kor-data-sqlite",
 ]
 resolver = "3"
 

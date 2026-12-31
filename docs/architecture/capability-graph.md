@@ -105,7 +105,21 @@ Assembly works on definitions. `provide`, `acquire` and role constructors remain
 
 [Removing both command contributors](../plans/foundation.md#f123-verification) leaves the host able to assemble an empty table. No role name, region rule, transport choice or conflict rule belongs in Core. [PoC 0](../plans/prototype.md) now asks which operations Data and Media should each own. The [P0 baselines](../study/p0-direct-rust.md) show where the work diverges. Document edits depend on one observed revision and a conditional write. Resizing pixels needs neither a record nor an application. Follow the [P1 dependencies](../plans/prototype.md#p0-verification) separately until an asset actually needs persistence. [Media](../plans/prototype.md#p1-media-verification) can already produce two sizes from one borrowed image. Removing PNG leaves the pixel operation intact.
 
-[Entity construction](../../core/kor/README.md#give-a-model-an-identity) depends on a declaration and a UUID source. LinqR already supplies typed keys and local predicates. A retry can reuse the allocation sequence through an operation fact. The [Data binding](../../pillars/kor-data/README.md) combines visible LinqR policies at build time. A generic caller and an audit share that application decision. The model, the outside rule and the running host can change independently. The [next edge](../plans/prototype.md#p1-data-dependencies) leads from a complete read to an editable observation. A projection needs no write capability. [Compiling both read shapes](../plans/prototype.md#p1-read-compiler-evidence) shows where to separate them before remapping changes the projection mode.
+[Entity construction](../../core/kor/README.md#give-a-model-an-identity) depends on a declaration and a UUID source. LinqR already supplies typed keys and local predicates. A retry can reuse the allocation sequence through an operation fact. The [Data binding](../../pillars/kor-data/README.md) combines visible LinqR policies at build time. A generic caller and an audit share that application decision. The model, the outside rule and the running host can change independently. [Compiling both read shapes](../plans/prototype.md#p1-read-compiler-evidence) showed why the original question decides whether the caller gets an editable observation.
+
+### What a managed save needs
+
+| Author's choice | Depends on | What can disappear |
+| --- | --- | --- |
+| Check a proposal locally | A keyed model and the visible rules assembled by the app | Both drivers and the SQL compiler |
+| Read a scalar | A LinqR question, a scoped source and a supported translation | Write access and the revision column in the answer |
+| Edit an observation | Identity, the same binding and tenant, a complete value and its revision in one result | A second read to recover a stamp |
+| Commit that edit | A validated proposal, compatible writer rules and a conditional change in one transaction | Database details in the domain or Core |
+| Change engines for a fresh store | The [family](../../families/kor-data-relational/README.md) and one native session implementation | Either driver, independently |
+
+The [same program](../../poc/0/relational/README.md) now performs each step on both databases. A [fresh process](../../poc/0/relational/tests/process.rs) verifies which of two editors committed. The source and revision protect one observed record. Two different records can still claim the last available slot. That case needs a [shared decision about the affected parent](../plans/prototype.md#p1a--an-outside-rule-on-a-real-save).
+
+Two other dependencies are now visible. [Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) needs catalog evidence that competing writers use the same equality and partition. [Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. Neither requires adding a database interface to Core.
 
 ## App establishes the root scope
 

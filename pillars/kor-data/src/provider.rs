@@ -1,0 +1,114 @@
+//! Contracts for a contributor that supplies managed records.
+
+use linqr::capture::LeafTerm;
+use linqr::exec::{After, Answer};
+use linqr::ir::{FieldId, LogicalPlan, Scalar};
+use linqr::query::SelectShape;
+use linqr::{BoxFuture, Fetch, HasKey, LinqSource, Projected, Queryable, Question};
+use std::marker::PhantomData;
+
+use crate::{Error, Tenant};
+
+/// Private values a provider may need alongside an editable row.
+/// These are a logical projection. A store chooses its own physical layout.
+#[derive(Queryable)]
+pub struct Meta {
+    pub tenant: i64,
+    pub revision: i64,
+}
+
+/// A typed view of metadata and value in one observation.
+pub type Stored<T> = linqr::join::Pair<Meta, T>;
+
+/// Borrow a saved question without losing the ability to remap it.
+/// The public plan alone cannot be composed back into a typed question.
+pub trait Selection<T: HasKey> {
+    fn plan(&self) -> &LogicalPlan<T>;
+    fn over(&self, fields: &[FieldId]) -> LogicalPlan<Stored<T>>;
+}
+
+impl<T: HasKey, K: After<Projected>> Selection<T> for Question<T, K> {
+    fn plan(&self) -> &LogicalPlan<T> {
+        Question::plan(self)
+    }
+
+    fn over(&self, fields: &[FieldId]) -> LogicalPlan<Stored<T>> {
+        Lower::<T>(PhantomData)
+            .select(|_| Visible::<T>(fields, PhantomData))
+            .ask(self)
+    }
+}
+
+pub struct Visible<'a, Q>(pub &'a [FieldId], pub PhantomData<fn() -> Q>);
+
+impl<Q: Queryable> SelectShape for Visible<'_, Q> {
+    type Out = Q;
+    const ARITY: usize = Q::LEAVES;
+
+    fn terms(&self) -> Vec<LeafTerm> {
+        self.0.iter().copied().map(LeafTerm::Field).collect()
+    }
+}
+
+struct Lower<T>(PhantomData<fn() -> T>);
+
+impl<T: Queryable> LinqSource for Lower<T> {
+    type Entity = Stored<T>;
+    type Family = Self;
+}
+
+impl<T: Queryable, K> Answer<Lower<T>, Question<Stored<T>, K>, Lower<T>> for () {
+    type Output = LogicalPlan<Stored<T>>;
+    fn answer(self, _: Lower<T>, question: Question<Stored<T>, K>) -> Self::Output {
+        question.into_parts().0
+    }
+}
+
+/// A complete observation carries its revision in the same result as its
+/// values. Plain projections carry only the requested values.
+pub struct Observation {
+    pub values: Vec<Scalar>,
+    pub revision: Option<i64>,
+}
+
+/// Issue the selected question at the source. Refuse an unsupported plan
+/// before returning any rows.
+pub trait Read<T: HasKey>: Send + Sync + 'static {
+    fn read(
+        &self,
+        tenant: Tenant,
+        question: &dyn Selection<T>,
+        fetch: Fetch,
+        tracked: bool,
+    ) -> BoxFuture<'static, Result<Vec<Observation>, Error>>;
+}
+
+/// The author's write choice, including the full revision for a tracked edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Create,
+    Replace,
+    Edit(i64),
+}
+
+/// A decision Data has checked against the current model, scope and rules.
+/// Only the managed write path can submit this value. The provider can
+/// consume it once without copying binary fields.
+pub struct Proposal<'a, T: HasKey> {
+    pub(crate) tenant: Tenant,
+    pub(crate) values: Vec<Scalar>,
+    pub(crate) intent: Intent,
+    pub(crate) policy: &'a linqr::policy::Policy<T>,
+}
+
+impl<'a, T: HasKey> Proposal<'a, T> {
+    pub fn into_parts(self) -> (Tenant, Vec<Scalar>, Intent, &'a linqr::policy::Policy<T>) {
+        (self.tenant, self.values, self.intent, self.policy)
+    }
+}
+
+/// Submit one write. Compare the policy required by the store inside the
+/// same transaction and return only a committed revision.
+pub trait Write<T: HasKey>: Send + Sync + 'static {
+    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, Error>>;
+}

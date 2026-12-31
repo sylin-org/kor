@@ -1,0 +1,248 @@
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use crate::contract;
+use linqr::entity::ColType;
+use linqr::{HasKey, policy::Policy};
+use linqr_store::sql::{column_name, table_name};
+
+use crate::{Column, Database, Dialect, Error, Session};
+
+/// A table choice for one model. Construction does not open the store.
+pub struct Table<T> {
+    pub(crate) db: Database,
+    pub(crate) layout: Arc<Layout>,
+    model: PhantomData<fn() -> T>,
+}
+
+pub(crate) struct Layout {
+    pub name: String,
+    pub columns: Vec<Column>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaChange {
+    Created,
+    Unchanged,
+}
+
+pub(crate) const TENANT: &str = "__kor_tenant";
+pub(crate) const REVISION: &str = "__kor_revision";
+
+pub(crate) fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+pub(crate) fn check_name(name: &str) -> Result<(), Error> {
+    // PostgreSQL truncates ordinary identifiers beyond 63 bytes.
+    if name.is_empty() || name.contains('\0') || name.len() > 63 {
+        return Err(Error::Schema);
+    }
+    Ok(())
+}
+
+fn native(ty: ColType, dialect: Dialect) -> Result<String, Error> {
+    use ColType::*;
+    use Dialect::{Postgres, SqliteHeadless};
+    Ok(match (ty, dialect) {
+        (I64 | U64 | Bool, SqliteHeadless) => "INTEGER",
+        (Uuid | Bytes, SqliteHeadless) => "BLOB",
+        (Text, SqliteHeadless | Postgres) => "TEXT",
+        (I64 | U64, Postgres) => "BIGINT",
+        (Bool, Postgres) => "BOOLEAN",
+        (Uuid, Postgres) => "UUID",
+        (Bytes, Postgres) => "BYTEA",
+        _ => return Err(Error::Unsupported),
+    }
+    .into())
+}
+
+impl Database {
+    /// Map a model using its conventional name or the declared relational name.
+    pub fn table<T: kor_data::Entity>(&self) -> Result<Table<T>, Error> {
+        self.named_table::<T>(table_name(T::schema()))
+    }
+
+    /// Honor an explicit application table choice.
+    pub fn named_table<T: kor_data::Entity>(
+        &self,
+        name: impl Into<String>,
+    ) -> Result<Table<T>, Error> {
+        // A skipped field would decode to its default. Until there is a
+        // separate persisted representation, accept complete flat rows only.
+        let columns = &T::schema().columns;
+        if columns.len() != T::DECLARED_FIELDS.len()
+            || columns.iter().zip(T::DECLARED_FIELDS).any(|(column, field)| {
+                !matches!(column.path.as_slice(), [leaf] if leaf.trim_start_matches("r#") == *field)
+            })
+        {
+            return Err(Error::Incomplete);
+        }
+        crate::read::fields::<T>()?;
+        let name = name.into();
+        check_name(&name)?;
+        if name.eq_ignore_ascii_case("__kor_writers") {
+            return Err(Error::Schema);
+        }
+        let mut columns = Vec::new();
+        for (name, primary) in [(TENANT, 1), (REVISION, 0)] {
+            columns.push(Column {
+                name: name.into(),
+                declared: native(ColType::I64, self.dialect)?,
+                nullable: false,
+                primary,
+            });
+        }
+        for (index, field) in T::schema().columns.iter().enumerate() {
+            let name = column_name(field);
+            check_name(&name)?;
+            let key = T::KEY_FIELDS.iter().position(|f| usize::from(f.0) == index);
+            if columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
+                || (key.is_some() && field.nullable)
+            {
+                return Err(Error::Schema);
+            }
+            columns.push(Column {
+                name,
+                declared: native(field.ty, self.dialect)?,
+                nullable: field.nullable,
+                primary: key.map_or(0, |position| position + 2),
+            });
+        }
+        if T::KEY_FIELDS.is_empty()
+            || columns.len() != T::LEAVES + 2
+            || columns.iter().filter(|c| c.primary > 1).count() != T::KEY_FIELDS.len()
+        {
+            return Err(Error::Schema);
+        }
+        Ok(Table {
+            db: self.clone(),
+            layout: Arc::new(Layout { name, columns }),
+            model: PhantomData,
+        })
+    }
+}
+
+impl Layout {
+    pub fn keys(&self) -> Vec<&Column> {
+        let mut keys: Vec<_> = self.columns.iter().filter(|c| c.primary != 0).collect();
+        keys.sort_by_key(|c| c.primary);
+        keys
+    }
+
+    fn create(&self, dialect: Dialect) -> String {
+        let fields = self
+            .columns
+            .iter()
+            .map(|col| {
+                let required = if col.nullable { "" } else { " NOT NULL" };
+                let collation = if dialect == Dialect::Postgres && col.declared == "TEXT" {
+                    " COLLATE \"C\""
+                } else {
+                    ""
+                };
+                format!("{} {}{collation}{required}", quote(&col.name), col.declared)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let keys = self
+            .keys()
+            .iter()
+            .map(|col| quote(&col.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let strict = if dialect == Dialect::SqliteHeadless {
+            " STRICT"
+        } else {
+            ""
+        };
+        format!(
+            "CREATE TABLE {} ({fields}, PRIMARY KEY ({keys})){strict}",
+            quote(&self.name)
+        )
+    }
+
+    pub fn verify(&self, session: &mut dyn Session) -> Result<(), Error> {
+        let columns = session.columns(&self.name)?;
+        if columns.len() != self.columns.len() || !self.columns.iter().all(|c| columns.contains(c))
+        {
+            return Err(Error::Schema);
+        }
+        Ok(())
+    }
+}
+
+impl<T: HasKey> Table<T> {
+    /// The resolved physical name, including an explicit override.
+    pub fn name(&self) -> &str {
+        &self.layout.name
+    }
+
+    /// Check a table owned by somebody else. Never issue DDL.
+    pub async fn verify(&self) -> Result<(), Error> {
+        let layout = self.layout.clone();
+        self.db.run(move |session| layout.verify(session)).await
+    }
+
+    /// Create a missing table or check the existing one. Never rewrite it.
+    pub async fn ensure(&self) -> Result<SchemaChange, Error> {
+        self.ensure_with(&Policy::new()).await
+    }
+
+    /// Install the initial writer requirements or confirm they are unchanged.
+    pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
+        let layout = self.layout.clone();
+        let dialect = self.db.dialect;
+        let required = contract::describe(policy, dialect)?;
+        self.db
+            .transaction(move |session| {
+                let missing = session.columns(&layout.name)?.is_empty();
+                if missing {
+                    session.execute(&layout.create(dialect), &[])?;
+                    contract::install(session, dialect, &layout.name, required)?;
+                } else {
+                    layout.verify(session)?;
+                    contract::check(session, dialect, &layout.name, &required)?;
+                    return Ok(SchemaChange::Unchanged);
+                }
+                layout.verify(session)?;
+                Ok(SchemaChange::Created)
+            })
+            .await
+    }
+
+    /// Deliberately switch writer requirements only if the old rules still match.
+    /// Audit existing violations separately. Changing the contract leaves existing rows intact.
+    pub async fn change_rules(&self, old: &Policy<T>, new: &Policy<T>) -> Result<(), Error> {
+        let layout = self.layout.clone();
+        let dialect = self.db.dialect;
+        let expected = contract::describe(old, dialect)?;
+        let required = contract::describe(new, dialect)?;
+        self.db
+            .transaction(move |session| {
+                layout.verify(session)?;
+                let sql = match dialect {
+                    Dialect::SqliteHeadless => {
+                        "UPDATE __kor_writers SET required=?1 WHERE model=?2 AND required=?3"
+                    }
+                    Dialect::Postgres => {
+                        "UPDATE __kor_writers SET required=$1 WHERE model=$2 AND required=$3"
+                    }
+                    _ => return Err(Error::Unsupported),
+                };
+                let count = session.execute(
+                    sql,
+                    &[
+                        crate::Value::Bytes(required),
+                        crate::Value::Text(layout.name.clone()),
+                        crate::Value::Bytes(expected),
+                    ],
+                )?;
+                if count != 1 {
+                    return Err(Error::Incompatible);
+                }
+                Ok(())
+            })
+            .await
+    }
+}

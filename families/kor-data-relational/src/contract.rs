@@ -1,0 +1,100 @@
+//! A writer compares its required rules under the same lock as the edit.
+//! Persist the compiled condition and its exact parameters, never just a
+//! value-free plan. Changes to advisory text do not alter this contract.
+
+use linqr::policy::Policy;
+use linqr::{Fetch, HasKey};
+use linqr_store::sql::{bind_relational_params, column_name, compile_relational};
+use linqr_store::{lower_to_physical, schema_fingerprint};
+
+use crate::{Dialect, Error, Session, Value};
+
+fn segment(bytes: &mut Vec<u8>, part: &[u8]) {
+    bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(part);
+}
+
+pub(crate) fn describe<T: HasKey>(policy: &Policy<T>, dialect: Dialect) -> Result<Vec<u8>, Error> {
+    let layout = schema_fingerprint(T::schema(), "kor/relational/1", column_name)
+        .map_err(|_| Error::Schema)?;
+    let required = policy.passing();
+    let (plan, params) =
+        lower_to_physical(None, &required, Fetch::All).map_err(|_| Error::Unsupported)?;
+    let compiled = compile_relational(&plan, dialect, false).map_err(|_| Error::Unsupported)?;
+    let sql = compiled
+        .render_sql_with_tables(dialect.capabilities().placeholder_style, &["row"])
+        .map_err(|_| Error::Unsupported)?;
+    let values = bind_relational_params(&compiled.binds, &params, dialect)
+        .map_err(|_| Error::Unsupported)?;
+    let mut bytes = Vec::new();
+    segment(&mut bytes, layout.as_bytes());
+    segment(&mut bytes, sql.as_bytes());
+    for value in values {
+        match value {
+            Value::Null => bytes.push(0),
+            Value::Bool(b) => bytes.extend([1, u8::from(b)]),
+            Value::I64(n) => {
+                bytes.push(2);
+                bytes.extend(n.to_be_bytes());
+            }
+            Value::Text(t) => {
+                bytes.push(3);
+                segment(&mut bytes, t.as_bytes());
+            }
+            Value::Bytes(v) => {
+                bytes.push(4);
+                segment(&mut bytes, &v);
+            }
+            Value::Uuid(id) => {
+                bytes.push(5);
+                bytes.extend(id.to_be_bytes());
+            }
+            _ => return Err(Error::Unsupported),
+        }
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn install(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    contract: Vec<u8>,
+) -> Result<(), Error> {
+    let (create, insert) = match dialect {
+        Dialect::SqliteHeadless => (
+            "CREATE TABLE IF NOT EXISTS __kor_writers (model TEXT PRIMARY KEY NOT NULL, required BLOB NOT NULL) STRICT",
+            "INSERT INTO __kor_writers VALUES (?1, ?2)",
+        ),
+        Dialect::Postgres => (
+            "CREATE TABLE IF NOT EXISTS __kor_writers (model TEXT COLLATE \"C\" PRIMARY KEY NOT NULL, required BYTEA NOT NULL)",
+            "INSERT INTO __kor_writers VALUES ($1, $2)",
+        ),
+        _ => return Err(Error::Unsupported),
+    };
+    session.execute(create, &[])?;
+    session.execute(insert, &[Value::Text(table.into()), Value::Bytes(contract)])?;
+    Ok(())
+}
+
+pub(crate) fn check(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    expected: &[u8],
+) -> Result<(), Error> {
+    let sql = match dialect {
+        Dialect::SqliteHeadless => "SELECT required FROM __kor_writers WHERE model = ?1",
+        Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1 FOR SHARE",
+        _ => return Err(Error::Unsupported),
+    };
+    let rows = session.query(sql, &[Value::Text(table.into())])?;
+    if let [row] = rows.as_slice()
+        && let [Value::Bytes(actual)] = row.as_slice()
+        && actual == expected
+    {
+        Ok(())
+    } else {
+        Err(Error::Incompatible)
+    }
+}

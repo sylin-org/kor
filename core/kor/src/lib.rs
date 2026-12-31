@@ -6,6 +6,12 @@ use std::any::Any;
 /// Query an installation snapshot using LinqR's collection operations.
 pub use linqr::prelude::LinqSource;
 
+/// The fields the author declared, including any excluded from queries.
+/// A store must account for those fields before it offers a complete edit.
+pub trait Entity: linqr::HasKey {
+    const DECLARED_FIELDS: &'static [&'static str];
+}
+
 mod compose;
 #[cfg(feature = "entity")]
 mod identity;

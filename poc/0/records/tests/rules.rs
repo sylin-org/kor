@@ -118,9 +118,9 @@ mod contribution {
             )
             .build()
             .unwrap();
-        host.run(|input: &Arc<Policy<Todo>>| {
+        host.run(|input: &kor_data::Rules<Todo>| {
             let policy = rules::<Todo>().unwrap();
-            assert!(Arc::ptr_eq(&policy, input));
+            assert!(std::ptr::eq(&*policy, &**input));
             assert_eq!(policy.len(), 2);
             assert!(Arc::ptr_eq(&policy, &rules::<Todo>().unwrap()));
             let mut bad = untitled();
@@ -138,6 +138,24 @@ mod contribution {
             bad.title = "Packed".into();
             assert!(accepts(&bad));
         })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_separate_policy_for_a_preview_cannot_replace_the_managed_input() {
+        let host = App::builder()
+            .manage::<Todo>()
+            .with(p1_completion::rules().unwrap())
+            .with(Arc::new(Policy::<Todo>::new()))
+            .build()
+            .unwrap();
+        host.run(
+            |input: &kor_data::Rules<Todo>, preview: &Arc<Policy<Todo>>| {
+                assert!(preview.is_empty());
+                assert!(input.validate(untitled()).is_err());
+                assert!(std::ptr::eq(&*rules::<Todo>().unwrap(), &**input));
+            },
+        )
         .unwrap();
     }
 

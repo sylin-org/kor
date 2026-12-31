@@ -5,12 +5,13 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+env:
+  RUSTFLAGS: -Dwarnings
+  RUSTDOCFLAGS: -Dwarnings
+
 jobs:
   portable:
     runs-on: ubuntu-latest
-    env:
-      RUSTFLAGS: -Dwarnings
-      RUSTDOCFLAGS: -Dwarnings
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -20,11 +21,12 @@ jobs:
       - run: cargo +1.89.0 test --locked -p kor --features toml
       - run: cargo +1.89.0 test --locked -p kor --features report
       - run: cargo +1.89.0 test --locked -p kor --features watch
-      - run: cargo +1.89.0 test --locked --workspace --all-features
+      - run: cargo +1.89.0 test --locked -p kor --all-features
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --locked -p kor --no-default-features --target wasm32-unknown-unknown
       - run: cargo build --locked -p kor --features discovery --target wasm32-unknown-unknown
       - run: cargo build --locked -p kor --features watch --target wasm32-unknown-unknown
+      - run: cargo build --locked -p kor --features entity --target wasm32-unknown-unknown
       - name: Check the portable graph outside host-side proc macros
         run: |
           tree=$(cargo tree --locked -p kor --no-default-features --target all \
@@ -32,9 +34,6 @@ jobs:
           echo "$tree"
           test "$(tail -n +2 <<< "$tree")" = 'linqr v0.4.1 []'
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-features
-      - run: cargo doc --locked --workspace --all-features --no-deps
       - name: Grow the application without rewriting main.rs
         run: |
           RUSTUP_TOOLCHAIN=1.89.0 python -B scripts/check_bootstrap.py
@@ -71,24 +70,25 @@ jobs:
           done
       - run: cargo +1.89.0 test --locked -p kor --features entity
       - name: Compile a domain without a host or a store
-        working-directory: poc/0/domain
-        run: |
-          cargo fmt --all -- --check
-          cargo +1.89.0 test --locked
-          cargo test --locked
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo build --locked --target wasm32-unknown-unknown
-          tree=$(cargo tree --locked --prefix none)
-          echo "$tree"
-          if grep -Eq '^(toml_edit|kor-media|linqr-store|rusqlite|postgres|tokio|futures-executor) ' <<< "$tree"; then exit 1; fi
-      - name: Bind an outside rule and remove its author
         working-directory: poc/0
         run: |
           cargo fmt --all -- --check
+          cargo +1.89.0 test --locked -p p1-domain
+          cargo test --locked -p p1-domain
+          cargo clippy --locked -p p1-domain --all-targets -- -D warnings
+          cargo build --locked -p p1-domain --target wasm32-unknown-unknown
+          tree=$(cargo tree --locked -p p1-domain --prefix none)
+          echo "$tree"
+          if grep -Eq '^(toml_edit|kor-media|linqr-store|rusqlite|postgres|tokio|futures-executor) ' <<< "$tree"; then exit 1; fi
+      - name: Check rules and compile queries without a driver
+        working-directory: poc/0
+        run: |
           for package in p1-completion p1-records p1-questions; do
             cargo +1.89.0 test --locked -p "$package"
             cargo test --locked -p "$package"
             cargo clippy --locked -p "$package" --all-targets -- -D warnings
+            tree=$(cargo tree --locked -p "$package" --prefix none)
+            if grep -Eq '^(kor-data-sqlite|kor-data-postgres|rusqlite|postgres|tokio-postgres) ' <<< "$tree"; then exit 1; fi
           done
           cargo build --locked -p p1-completion --target wasm32-unknown-unknown
           cargo +1.89.0 test --locked -p p1-records --no-default-features
@@ -102,6 +102,18 @@ jobs:
           tree=$(cargo tree --locked -p kor-media --no-default-features --edges normal,build --prefix none)
           echo "$tree"
           if grep -Eq '^(kor|linqr|png) ' <<< "$tree"; then exit 1; fi
+
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: cargo +1.89.0 test --locked --workspace --all-features
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
+      - run: cargo doc --locked --workspace --all-features --no-deps
       - name: Keep the direct PoC 0 comparisons independent
         working-directory: poc/0/direct
         run: |
@@ -109,3 +121,37 @@ jobs:
           cargo +1.89.0 test --locked --workspace
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test the default file-backed SQLite adapter
+        working-directory: poc/0
+        run: |
+          tree=$(cargo tree --locked -p p1-relational --prefix none)
+          grep -q '^kor-data-sqlite ' <<< "$tree"
+          if grep -Eq '^(kor-data-postgres|postgres|tokio-postgres) ' <<< "$tree"; then exit 1; fi
+          cargo +1.89.0 test --locked -p p1-relational
+          cargo test --locked -p p1-relational
+
+  postgres:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: docker pull postgres:17-alpine
+      - name: Test PostgreSQL without SQLite
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p1-relational --no-default-features --features postgres)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          grep -q '^kor-data-postgres ' <<< "$tree"
+          if grep -Eq '^(kor-data-sqlite|rusqlite|libsqlite3-sys) ' <<< "$tree"; then exit 1; fi
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+      - name: Run both adapters in the same build
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p1-relational --all-features)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          grep -q '^kor-data-sqlite ' <<< "$tree"
+          grep -q '^kor-data-postgres ' <<< "$tree"
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings

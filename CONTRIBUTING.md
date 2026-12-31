@@ -90,7 +90,46 @@ rustup run 1.89.0 python -B scripts/check_subtraction.py
 python -B scripts/check_subtraction.py
 ```
 
-Run `cargo test --locked -p kor --features entity` for [identity replay](core/kor/tests/identity.rs). The [model](poc/0/domain/README.md), [rule author](poc/0/completion/README.md) and [record host](poc/0/records/README.md) share a [separate workspace](poc/0/Cargo.toml). Test each package independently to avoid feature unification. In `poc/0/domain` run `cargo +1.89.0 test --locked`, `cargo test --locked` and `cargo build --locked --target wasm32-unknown-unknown`. Run `cargo test --locked -p kor-media` from the root, then add `--no-default-features` to check the pixel operations without PNG.
+Run `cargo test --locked -p kor --features entity` for [identity replay](core/kor/tests/identity.rs). Run `cargo test --locked -p kor-media` from the root, then add `--no-default-features` to check the pixel operations without PNG.
+
+### Test P1 without a database
+
+The [model](poc/0/domain/README.md), [rule author](poc/0/completion/README.md), [record host](poc/0/records/README.md) and [query compiler](poc/0/questions/README.md) share a [workspace](poc/0/Cargo.toml) with the relational tests. Select each package separately to keep the native drivers out of these builds. Run the following from the repository root in a POSIX shell.
+
+```sh
+manifest=poc/0/Cargo.toml
+cargo fmt --manifest-path "$manifest" --all -- --check
+for package in p1-domain p1-completion p1-records p1-questions; do
+  cargo +1.89.0 test --locked --manifest-path "$manifest" -p "$package"
+  cargo test --locked --manifest-path "$manifest" -p "$package"
+  cargo clippy --locked --manifest-path "$manifest" -p "$package" --all-targets -- -D warnings
+done
+cargo test --locked --manifest-path "$manifest" -p p1-records --no-default-features
+cargo build --locked --manifest-path "$manifest" -p p1-domain --target wasm32-unknown-unknown
+cargo build --locked --manifest-path "$manifest" -p p1-completion --target wasm32-unknown-unknown
+```
+
+### Test the relational adapters
+
+The [relational workspace member](poc/0/relational/Cargo.toml) uses a temporary SQLite file by default. Run it independently on a machine without Docker.
+
+```sh
+cargo +1.89.0 test --locked --manifest-path poc/0/Cargo.toml -p p1-relational
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-relational
+```
+
+For PostgreSQL, start local Docker and pull the image once. The [test helper](scripts/check_postgres.py) requires a local copy. It starts a fresh server on a random loopback port for each command, passes `KOR_TEST_POSTGRES` to that command and removes the container when it exits. Use this disposable server because the tests create tables and change write rules.
+
+```sh
+docker pull postgres:17-alpine
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-relational --no-default-features --features postgres
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-relational --all-features
+cargo clippy --locked --manifest-path poc/0/Cargo.toml -p p1-relational --all-targets --all-features -- -D warnings
+```
+
+The first helper command builds PostgreSQL alone. The second builds both adapters. CI repeats each test command with `cargo +1.89.0 test` and checks which drivers Cargo selected. The same [session](poc/0/relational/tests/session.rs), [record](poc/0/relational/tests/records.rs) and [process](poc/0/relational/tests/process.rs) tests run on both engines. Two independent editors load the original Todo before either saves. A fresh process verifies which edit persisted.
+
+### Other checks
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.
 

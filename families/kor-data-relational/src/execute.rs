@@ -1,0 +1,240 @@
+//! Execute a scoped LinqR question against the mapped table in one data read.
+
+use crate::mapping::{Layout, REVISION, TENANT, quote};
+use crate::{Dialect, Error, Table, Value, read};
+use kor_data::Tenant;
+use kor_data::provider::{Observation, Read, Selection};
+use linqr::ir::{Scalar, ValueKind, ValueType};
+use linqr::{BoxFuture, Fetch, HasKey};
+use linqr_store::PhysicalTemplate;
+use linqr_store::sql::{bind_relational_params, column_name, compile_relational};
+use std::collections::HashSet;
+
+impl<T: HasKey> Read<T> for Table<T> {
+    fn read(
+        &self,
+        tenant: Tenant,
+        question: &dyn Selection<T>,
+        fetch: Fetch,
+        tracked: bool,
+    ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
+        let db = self.db.clone();
+        let dialect = db.dialect();
+        let layout = self.layout.clone();
+        let lowered = read::lower(tenant.0, question, fetch, tracked);
+        Box::pin(async move {
+            let (plan, params) = lowered?;
+            let statement = compile::<T>(&layout, &plan, &params, dialect, tracked)?;
+            let rows = db
+                .run(move |session| {
+                    layout.verify(session)?;
+                    session.query(&statement.sql, &statement.params)
+                })
+                .await?;
+            rows.into_iter()
+                .map(|row| observe(row, &statement.outputs, dialect, tracked))
+                .collect()
+        })
+    }
+}
+
+struct Statement {
+    sql: String,
+    params: Vec<Value>,
+    outputs: Vec<ValueType>,
+}
+
+fn compile<T: HasKey>(
+    layout: &Layout,
+    plan: &PhysicalTemplate,
+    params: &[Scalar],
+    dialect: Dialect,
+    tracked: bool,
+) -> Result<Statement, Error> {
+    if plan.is_multi_relation() || plan.mandatory_scope.is_empty() {
+        return Err(Error::Unsupported);
+    }
+    let compiled = compile_relational(plan, dialect, false).map_err(|_| Error::Unsupported)?;
+    if compiled.outputs.iter().any(|ty| {
+        !matches!(
+            ty.kind,
+            ValueKind::Bool
+                | ValueKind::I64
+                | ValueKind::U64
+                | ValueKind::Uuid
+                | ValueKind::Str
+                | ValueKind::Bytes
+                | ValueKind::Null
+        )
+    }) {
+        return Err(Error::Unsupported);
+    }
+    if tracked
+        && (compiled.outputs.len() != T::LEAVES + 1
+            || compiled.outputs.last() != Some(&ValueType::of(ValueKind::I64, false)))
+    {
+        return Err(Error::Schema);
+    }
+    let alias = if layout.name.eq_ignore_ascii_case("__kor_source") {
+        "__kor_source_2"
+    } else {
+        "__kor_source"
+    };
+    let body = compiled
+        .render_sql_with_tables(dialect.capabilities().placeholder_style, &[alias])
+        .map_err(|_| Error::Unsupported)?;
+    let fields = inputs::<T>(layout, plan, tracked)?;
+    let sql = format!(
+        "WITH {} AS NOT MATERIALIZED (SELECT {fields} FROM {}) {body}",
+        quote(alias),
+        quote(&layout.name)
+    );
+    let params = bind_relational_params(&compiled.binds, params, dialect)
+        .map_err(|_| Error::InvalidValue)?;
+    Ok(Statement {
+        sql,
+        params,
+        outputs: compiled.outputs,
+    })
+}
+
+fn inputs<T: HasKey>(
+    layout: &Layout,
+    plan: &PhysicalTemplate,
+    tracked: bool,
+) -> Result<String, Error> {
+    let inputs = plan.map_inputs(|_, _, _| ());
+    let [input] = inputs.as_slice() else {
+        return Err(Error::Unsupported);
+    };
+    let needed: HashSet<_> = input
+        .demanded_columns
+        .iter()
+        .map(|&i| column_name(&input.schema.columns[i]))
+        .collect();
+    let (meta, model) = read::fields::<T>()?;
+    if meta.len() + model.len() != layout.columns.len() {
+        return Err(Error::Schema);
+    }
+    // Intermediate SELECTs can repeat the entire schema. Supply a name
+    // for an unused slot without fetching its contents from the table.
+    let nested = plan.blocks.len() > 1
+        || !plan.groups.is_empty()
+        || plan.nodes.iter().any(|node| node.can_error());
+    let mut fields = Vec::new();
+    for (field, alias) in layout.columns.iter().zip(meta.into_iter().chain(model)) {
+        let source = if field.name == TENANT || needed.contains(&alias) {
+            if !tracked && field.name == REVISION {
+                return Err(Error::Unsupported);
+            }
+            quote(&field.name)
+        } else if nested {
+            "NULL".into()
+        } else {
+            continue;
+        };
+        fields.push(format!("{source} AS {}", quote(&alias)));
+    }
+    Ok(fields.join(", "))
+}
+
+fn observe(
+    mut row: Vec<Value>,
+    outputs: &[ValueType],
+    dialect: Dialect,
+    tracked: bool,
+) -> Result<Observation, kor_data::Error> {
+    use kor_data::Error::Decode;
+    if row.len() != outputs.len() {
+        return Err(Decode);
+    }
+    let revision = if tracked {
+        match row.pop() {
+            Some(Value::I64(n)) if n > 0 => Some(n),
+            _ => return Err(Decode),
+        }
+    } else {
+        None
+    };
+    let values = row
+        .into_iter()
+        .zip(outputs)
+        .map(|(value, ty)| scalar(value, *ty, dialect))
+        .collect::<Result<_, _>>()?;
+    Ok(Observation { values, revision })
+}
+
+fn scalar(value: Value, ty: ValueType, dialect: Dialect) -> Result<Scalar, kor_data::Error> {
+    use kor_data::Error::Decode;
+    Ok(match (ty.kind, value) {
+        (_, Value::Null) if ty.nullable => Scalar::Null,
+        (ValueKind::I64, Value::I64(n)) => Scalar::I64(n),
+        (ValueKind::U64, Value::I64(n)) => Scalar::U64(n.try_into().map_err(|_| Decode)?),
+        // LinqR casts PostgreSQL unsigned projections to decimal text.
+        (ValueKind::U64, Value::Text(s)) if dialect == Dialect::Postgres => {
+            Scalar::U64(s.parse().map_err(|_| Decode)?)
+        }
+        (ValueKind::Str, Value::Text(s)) if !s.contains('\0') => Scalar::Str(s),
+        (ValueKind::Bytes, Value::Bytes(bytes)) => Scalar::Bytes(bytes),
+        (ValueKind::Bool, Value::Bool(b)) if dialect == Dialect::Postgres => Scalar::Bool(b),
+        (ValueKind::Uuid, Value::Uuid(id)) if dialect == Dialect::Postgres => Scalar::Uuid(id),
+        (ValueKind::Bool, Value::I64(n @ (0 | 1))) if dialect == Dialect::SqliteHeadless => {
+            Scalar::Bool(n != 0)
+        }
+        (ValueKind::Uuid, Value::Bytes(bytes)) if dialect == Dialect::SqliteHeadless => {
+            Scalar::Uuid(u128::from_be_bytes(bytes.try_into().map_err(|_| Decode)?))
+        }
+        _ => return Err(Decode),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsigned_projection_text_is_specific_to_postgres() {
+        let ty = ValueType::of(ValueKind::U64, false);
+        let pg = |s: &str| scalar(Value::Text(s.into()), ty, Dialect::Postgres);
+        assert_eq!(pg(&u64::MAX.to_string()).unwrap(), Scalar::U64(u64::MAX));
+        for bad in ["", "-1", "1.5", "18446744073709551616"] {
+            assert!(matches!(pg(bad), Err(kor_data::Error::Decode)));
+        }
+        assert!(scalar(Value::Text("1".into()), ty, Dialect::SqliteHeadless).is_err());
+    }
+
+    #[test]
+    fn a_tracked_row_needs_every_value_and_one_positive_revision() {
+        let outputs = [ValueType::BOOL, ValueType::of(ValueKind::I64, false)];
+        let decode = |row| observe(row, &outputs, Dialect::SqliteHeadless, true);
+        let valid = decode(vec![Value::I64(0), Value::I64(3)]).unwrap();
+        assert_eq!(valid.values, [Scalar::Bool(false)]);
+        assert_eq!(valid.revision, Some(3));
+        for row in [
+            vec![Value::I64(0)],
+            vec![Value::Null, Value::I64(3)],
+            vec![Value::I64(2), Value::I64(3)],
+            vec![Value::I64(0), Value::I64(0)],
+            vec![Value::I64(1), Value::I64(-1)],
+        ] {
+            assert!(matches!(decode(row), Err(kor_data::Error::Decode)));
+        }
+    }
+
+    #[test]
+    fn a_nullable_uuid_projection_checks_its_native_representation() {
+        let ty = ValueType::of(ValueKind::Uuid, true);
+        let id = 42_u128;
+        let bytes = Value::Bytes(id.to_be_bytes().to_vec());
+        for (dialect, value) in [
+            (Dialect::SqliteHeadless, bytes),
+            (Dialect::Postgres, Value::Uuid(id)),
+        ] {
+            let data = observe(vec![value, Value::Null], &[ty, ty], dialect, false).unwrap();
+            assert_eq!(data.values, [Scalar::Uuid(id), Scalar::Null]);
+            assert_eq!(data.revision, None);
+        }
+        assert!(scalar(Value::Bytes(vec![0; 15]), ty, Dialect::SqliteHeadless).is_err());
+        assert!(scalar(Value::Bytes(vec![0; 16]), ty, Dialect::Postgres).is_err());
+    }
+}

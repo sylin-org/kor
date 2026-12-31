@@ -52,9 +52,24 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
         }
     };
 
+    let declared_fields = fields
+        .named
+        .iter()
+        .map(|field| {
+            let name = field.ident.as_ref().expect("named field").to_string();
+            let name = name.trim_start_matches("r#");
+            let cfg = field.attrs.iter().filter(|a| a.path().is_ident("cfg"));
+            quote!(#(#cfg)* #name)
+        })
+        .collect::<Vec<_>>();
+
     Ok(quote! {
         #identity
         #[derive(::linqr::Queryable)]
         #item
+
+        impl ::kor::Entity for #name {
+            const DECLARED_FIELDS: &'static [&'static str] = &[#(#declared_fields),*];
+        }
     })
 }

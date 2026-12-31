@@ -1,0 +1,55 @@
+# PoC 0 / P1 managed records
+
+The [model](../domain/src/lib.rs) knows about a title and a completion flag. The [rule author](../completion/src/lib.rs) knows when a title is required. A different crate decides where the data lives.
+
+```rust
+use kor::App;
+use kor::prelude::*;
+use kor_data::{Manage, Record};
+use kor_data_relational::Database;
+use p1_domain::Todo;
+
+async fn work(db: Database) -> Result<(), Box<dyn std::error::Error>> {
+    let table = db.table::<Todo>()?;
+    let completion = p1_completion::rules()?;
+    table.ensure_with(&completion).await?;
+    let app = App::builder().store(table).with(completion).build()?;
+
+    app.scope(async {
+        let mut todo = new!(Todo {
+            title: "Check the proofs".into(),
+            done: false,
+        }).save().await?;
+        todo.done = true;
+        todo.save().await?;
+        assert!(Todo::require(todo.id).await?.done);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }).await??;
+    Ok(())
+}
+```
+
+A file-backed host calls `work(kor_data_sqlite::sqlite(path)).await?`. A local server host calls `work(kor_data_postgres::postgres(config)).await?`. The [PostgreSQL adapter](../../../adapters/kor-data-postgres/README.md) uses a trusted local server without TLS. Provisioning is explicit. A process opening a provisioned store can omit `ensure_with`. The [writer requirements](../../../families/kor-data-relational/README.md#choose-a-table) still apply to every managed write.
+
+For read access only, choose `App::builder().read_from(table).build()?`. Use `Todo::records().ask(&Todo::pending().all()).await?` to reuse a question defined by the domain. [Data](../../../pillars/kor-data/README.md) resolves the active host and tenant on first poll.
+
+## Run the checks
+
+From the repository root, the default uses only a temporary SQLite file.
+
+```sh
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-relational
+```
+
+For a disposable PostgreSQL server, first cache `postgres:17-alpine` in Docker. The [test helper](../../../scripts/check_postgres.py) exposes a private test database on loopback to one command and removes the container on exit. Run the same tests with and without the SQLite dependency.
+
+```sh
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-relational --no-default-features --features postgres
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-relational --all-features
+```
+
+- [Session checks](tests/session.rs) inspect the catalog, submit a rollback and reopen the store.
+- [Record checks](tests/records.rs) exercise unchanged application code on both engines, including policy upgrades, audit, partition selection, projections, binary data and competing edits.
+- [Process checks](tests/process.rs) start a creator, two independent editors and a fresh observer. The loser retries the stale edit after the winner has committed.
+
+The [prototype epic](../../../docs/plans/prototype.md#p1-data-dependencies) distinguishes this race on one record from the open race between different records competing for a final slot.

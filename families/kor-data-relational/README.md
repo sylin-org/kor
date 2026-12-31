@@ -1,0 +1,23 @@
+# KoR Relational in Prelude
+
+Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md) or [PostgreSQL server](../../adapters/kor-data-postgres/README.md) to the same [application](../../poc/0/relational/README.md). The application keeps its queries, rules and edit behavior. Choosing a server leaves the file where it was.
+
+## Choose a table
+
+`db.table::<Order>()?` resolves the model's mapping. `db.named_table::<Order>("purchases")?` gives the host the final say. Construction checks that the flat model accounts for every declared field. A skipped field would otherwise come back with a default value. Nested and skipped fields need a separate representation before this family can edit them.
+
+- `table.verify().await?` inspects the catalog without changing the schema.
+- `table.ensure().await?` explicitly creates a missing table for a host with no required rules. To install rules from the start use `table.ensure_with(&policy).await?`.
+- Reopening an existing managed table checks the mapping and the stored writer requirements. To change a requirement use `table.change_rules(&old, &new).await?`. Audit existing rows separately.
+
+The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
+
+## Supply a session
+
+Implement `Session` for one native connection and pass its opener and dialect to `Database::new`. The family supplies [mapping](src/mapping.rs), [question translation](src/read.rs), [read execution](src/execute.rs), [conditional writes](src/write.rs) and transaction handling. LinqR and `linqr-store` supply the compiler. The adapters connect directly to their respective driver libraries.
+
+A worker opens a fresh session on demand. One operation owns the session through commit or rollback. A lost reply after submission can leave the outcome unknown. Reconcile it before retrying. The current implementations have no connection pool or automatic replay.
+
+A managed read places the tenant filter before the caller's window. One data statement retrieves both an editable value and its revision. Scalar projections request only the required columns. Catalog inspection is additional work. Keep the schema stable during reads. The catalog check and data query use separate statements. The current family accepts text, binary values, UUIDs, booleans and integers in the supported signed range. Unsupported shapes fail without an in-memory fallback.
+
+See [the shared checks](../../poc/0/relational/README.md#run-the-checks) and [remaining PoC work](../../docs/plans/prototype.md#p1b--swap-sqlite-and-postgresql).

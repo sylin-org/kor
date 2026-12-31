@@ -1,0 +1,18 @@
+[package]
+name = "kor-data-relational"
+version = "0.0.0"
+description = "Shared relational execution and mapping for KoR Prelude"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+blocking = "1.7"
+kor-data = { path = "../../pillars/kor-data" }
+linqr.workspace = true
+linqr-store = { version = "=0.4.1", default-features = false, features = ["sql"] }
+
+[lints]
+workspace = true

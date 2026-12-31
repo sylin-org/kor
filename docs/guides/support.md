@@ -4,8 +4,11 @@ This is the detailed walkthrough behind [KoR's application story](../../README.m
 
 ## Save a Todo
 
+The [PoC 0 host](../../poc/0/relational/README.md) shows how to run this part today. The later assignment, watch and AI examples describe the intended experience.
+
 ```rust
 use kor::prelude::*;
+use kor_data::Record;
 
 #[entity]
 pub struct Todo {

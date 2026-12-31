@@ -1,0 +1,28 @@
+[package]
+name = "p1-relational"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:kor-data-sqlite"]
+postgres = ["dep:kor-data-postgres"]
+
+[dependencies]
+kor-data-relational = { path = "../../../families/kor-data-relational" }
+kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite", optional = true }
+kor-data-postgres = { path = "../../../adapters/kor-data-postgres", optional = true }
+tempfile = { version = "3", default-features = false }
+
+[dev-dependencies]
+p1-domain.workspace = true
+linqr = { workspace = true, features = ["policy"] }
+kor = { workspace = true, features = ["entity"] }
+kor-data.workspace = true
+p1-completion.workspace = true
+futures-executor = "0.3"
+
+[lints]
+workspace = true

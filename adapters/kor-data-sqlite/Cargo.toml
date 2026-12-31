@@ -1,0 +1,16 @@
+[package]
+name = "kor-data-sqlite"
+version = "0.0.0"
+description = "File-backed SQLite sessions for KoR Prelude"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor-data-relational = { path = "../../families/kor-data-relational" }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+
+[lints]
+workspace = true
