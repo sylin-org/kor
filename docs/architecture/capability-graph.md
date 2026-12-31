@@ -121,7 +121,9 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 [Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) depends on both the installed writer requirement and the actual constraint. The [catalog check](../../poc/0/relational/tests/unique.rs) removes the constraint. A current writer sees an incompatible catalog. An old writer whose model matches that weakened catalog still fails the stored requirement. The application supplies only `#[unique]`.
 
-[Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. The next read case must apply a caller's explicit restriction before the window and preserve it across remapping. The ordinary trusted path remains available.
+[Ordered batches](../plans/prototype.md#p1b--swap-sqlite-and-postgresql) need one permitted question and a consistent snapshot across every key. [Restricted reads](../../pillars/kor-data/README.md#restrict-a-read) now use LinqR's own `under`. The source intersects row rules and the family attaches them to the relationship between the model and its store, before any user stages. The optional `guard` feature lets a caller review column uses before execution. A trusted read still works independently.
+
+The remaining batch question is whether one approved selection can serve both an ordered native lookup and individual reads in the same snapshot without losing duplicate keys or inventing missing records.
 
 ## App establishes the root scope
 

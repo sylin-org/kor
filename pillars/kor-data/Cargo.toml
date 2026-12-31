@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+guard = ["linqr/guard"]
+
 [dependencies]
 kor = { path = "../../core/kor", default-features = false }
 linqr = { workspace = true, features = ["policy"] }

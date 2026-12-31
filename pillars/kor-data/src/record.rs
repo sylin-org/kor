@@ -129,6 +129,7 @@ impl<T: HasKey> Row<T> {
 }
 
 pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
+    visible: Option<&linqr::Rule<T>>,
     question: Question<T, K>,
     fetch: Fetch,
     tracked: bool,
@@ -142,7 +143,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         Ok(s) => s,
         Err(e) => return Box::pin(async move { Err(e) }),
     };
-    let pending = source.read.read(tenant, &question, fetch, tracked);
+    let pending = source.read.read(tenant, visible, &question, fetch, tracked);
     Box::pin(async move {
         pending
             .await?

@@ -7,9 +7,7 @@ use kor_data::provider::{Meta, Selection, Stored, Visible};
 use linqr::ir::{FieldId, LogicalStage, Scalar};
 use linqr::{Fetch, HasKey, Queryable};
 use linqr_store::sql::column_name;
-use linqr_store::{
-    PhysicalTemplate, StorageRelation, lower_relation_to_physical, lower_to_physical,
-};
+use linqr_store::{PhysicalTemplate, StorageRelation, lower_relation_to_physical};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 
@@ -89,6 +87,7 @@ pub(crate) fn fields<T: HasKey>() -> Result<(Vec<String>, Vec<String>), Error> {
 
 pub(crate) fn lower<T: HasKey>(
     tenant: i64,
+    visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
     fetch: Fetch,
     tracked: bool,
@@ -98,9 +97,20 @@ pub(crate) fn lower<T: HasKey>(
     let scope = Stored::<T>::plan()
         .select(|_| Visible::<Meta>(&meta, PhantomData))
         .then(&rule);
+    let mut relation = StorageRelation::from_table::<Stored<T>>((), Some(&scope));
+    if let Some(visible) = visible {
+        // Keep both restrictions on the relation itself. Later user stages
+        // cannot move a window or an alternative ahead of either filter.
+        let allowed = Stored::<T>::plan()
+            .select(|_| Visible::<T>(&value, PhantomData))
+            .then(visible);
+        relation.push_mandatory_scope(&allowed);
+    }
     let mapped = question.over(&value);
     if !tracked {
-        return lower_to_physical(Some(&scope), &mapped, fetch).map_err(|_| Error::Unsupported);
+        let (template, params, _) = lower_relation_to_physical(&relation, &mapped, fetch)
+            .map_err(|_| Error::Unsupported)?;
+        return Ok((template, params));
     }
     // with_plan imports stages only. Never replace a caller's projection
     // or attach a revision to a result that can merge multiple rows.
@@ -114,7 +124,7 @@ pub(crate) fn lower<T: HasKey>(
     {
         return Err(Error::Unsupported);
     }
-    let relation = StorageRelation::from_table::<Stored<T>>((), Some(&scope)).with_plan(&mapped);
+    let relation = relation.with_plan(&mapped);
     value.push(meta[usize::from(Meta::F_REVISION.0)]);
     let output = Stored::<T>::plan()
         .select_fields(&value)
@@ -151,8 +161,8 @@ mod tests {
         assert_eq!(meta, ["left_tenant", "left_revision"]);
         assert_eq!(value, ["right_id", "right_title", "right_done"]);
         let open = Task::plan().query(|t| !t.done).order_by(|t| t.id).take(3);
-        let rows = lower(42, &open.all(), Fetch::All, true).unwrap();
-        let titles = lower(42, &open.select(|t| t.title).all(), Fetch::All, false).unwrap();
+        let rows = lower(42, None, &open.all(), Fetch::All, true).unwrap();
+        let titles = lower(42, None, &open.select(|t| t.title).all(), Fetch::All, false).unwrap();
         for ((template, params), projection) in [
             (
                 rows,
@@ -180,9 +190,35 @@ mod tests {
     }
 
     #[test]
+    fn both_restrictions_precede_the_window_for_either_result_shape() {
+        let visible = Task::rule(|t| t.id == 17);
+        let first = Task::plan().order_by(|t| t.title).take(1);
+        let complete = lower(8, Some(&visible), &first.all(), Fetch::All, true).unwrap();
+        let scalar = lower(
+            8,
+            Some(&visible),
+            &first.select(|t| t.title).all(),
+            Fetch::All,
+            false,
+        )
+        .unwrap();
+        for (plan, params) in [complete, scalar] {
+            assert_eq!(plan.mandatory_scope.len(), 2);
+            for dialect in [Dialect::SqliteHeadless, Dialect::Postgres] {
+                let sql = compile_relational(&plan, dialect, false).unwrap();
+                assert_eq!(
+                    bind_relational_params(&sql.binds, &params, dialect).unwrap(),
+                    [Value::I64(8), Value::I64(17), Value::I64(1)]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn keyed_reads_preserve_an_unrelated_entity_and_its_key_type() {
         assert_eq!(fields::<Country>().unwrap().1, ["right_code", "right_name"]);
-        let (template, params) = lower(9, &Country::plan().find("BR"), Fetch::First, true).unwrap();
+        let (template, params) =
+            lower(9, None, &Country::plan().find("BR"), Fetch::First, true).unwrap();
         let dialect = Dialect::Postgres;
         let compiled = compile_relational(&template, dialect, false).unwrap();
         let sql = compiled
@@ -222,12 +258,12 @@ mod tests {
     fn projected_and_merged_answers_cannot_be_stamped() {
         let title = Task::plan().select(|t| t.title).all();
         assert!(matches!(
-            lower(1, &title, Fetch::All, true),
+            lower(1, None, &title, Fetch::All, true),
             Err(Error::Unsupported)
         ));
         let distinct = Task::plan().distinct().all();
         assert!(matches!(
-            lower(1, &distinct, Fetch::All, true),
+            lower(1, None, &distinct, Fetch::All, true),
             Err(Error::Unsupported)
         ));
     }
@@ -251,7 +287,7 @@ mod tests {
                 "right_to_name"
             ]
         );
-        assert!(lower(2, &Route::plan().find(12), Fetch::First, true).is_ok());
+        assert!(lower(2, None, &Route::plan().find(12), Fetch::First, true).is_ok());
     }
 
     #[test]
@@ -273,7 +309,7 @@ mod tests {
         assert_eq!(fields::<Address>(), Err(Error::Schema));
         assert_eq!(fields::<Alias>(), Err(Error::Schema));
         assert!(matches!(
-            lower(1, &Alias::plan().all(), Fetch::All, true),
+            lower(1, None, &Alias::plan().all(), Fetch::All, true),
             Err(Error::Schema)
         ));
     }

@@ -67,6 +67,27 @@ struct Order { id: i64, units: i64 }
 let _ = Order::query(|o| o.units > 0).distinct().all();
 ```
 
+## Restrict a read
+
+A caller can limit a source to a LinqR rule. Only narrower selections can follow. The store applies the rule and the partition before ordering or limiting the result.
+
+```rust
+use kor_data::{Record, Tracked};
+use linqr::{LinqSource, Queryable, Under};
+
+#[derive(Queryable)]
+struct Order { id: i64, units: i64 }
+
+async fn first_large_order() -> Result<Option<Tracked<Order>>, kor_data::Error> {
+    let large = Order::rule(|order| order.units >= 10);
+    Order::records().under(&large).order_by(|o| o.id).first().await
+}
+```
+
+For column permissions enable the `guard` feature on `kor-data`. A host can use `Issue::records().under(&permit).find(id).await?` or review a saved question with `question.under(&permit)?`. LinqR checks the requested uses of each column before dispatch. A rule can select rows using a field that the caller cannot project, sort or filter on.
+
+The [outside example](../../poc/0/relational/tests/permit.rs) makes the boundary explicit. A permit applies to the selected read. An ordinary application read remains available, and the developer can supply a different presentation. A read permit says nothing about authorization for a later write.
+
 ## Supply a store
 
 Implement [`Read<T>`](src/provider.rs) to answer the supplied question. An editable answer needs one observation of the full row and revision. Implement `Write<T>` separately. Data submits a checked proposal. A provider compares its required contract with the application's and changes the record atomically. Only return the new revision after commit. An uncertain outcome needs reconciliation. See the [relational family](../../families/kor-data-relational/README.md) for an implementation.

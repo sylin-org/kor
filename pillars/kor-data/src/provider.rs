@@ -80,12 +80,13 @@ pub struct Observation {
     pub revision: Option<i64>,
 }
 
-/// Issue the selected question at the source. Refuse an unsupported plan
-/// before returning any rows.
+/// Apply the partition and any mandatory row rule before the first caller
+/// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
     fn read(
         &self,
         tenant: Tenant,
+        visible: Option<&linqr::Rule<T>>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,

@@ -20,7 +20,7 @@ tempfile = { version = "3", default-features = false }
 p1-domain.workspace = true
 linqr = { workspace = true, features = ["policy"] }
 kor = { workspace = true, features = ["entity"] }
-kor-data.workspace = true
+kor-data = { workspace = true, features = ["guard"] }
 p1-completion.workspace = true
 futures-executor = "0.3"
 

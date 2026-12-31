@@ -1,6 +1,7 @@
 //! LinqR owns query construction, lazy dispatch and observation. Data chooses
 //! which rows carry a revision and how to read them from the current scope.
-use std::marker::PhantomData;
+use linqr::scoped::{NarrowScope, OneShotSource};
+use linqr::{Rule, ScopeExt};
 use std::time::Instant;
 
 use linqr::exec::{AllOp, Answer, Binding, Dispatch, FirstOp, ObserveRowsFuture, QuestionAsync};
@@ -11,49 +12,94 @@ use linqr::{
     RunFacts, WholeRow,
 };
 
-use crate::{Error, Row, Tracked};
+use crate::{Error, Record, Row, Tracked};
 
 /// A LinqR source for a managed entity. Building a question starts no work.
-pub struct Records<T>(PhantomData<fn() -> T>);
+pub struct Records<T: HasKey>(Option<Rule<T>>);
 
-impl<T> Records<T> {
+impl<T: HasKey> Records<T> {
     pub(crate) fn new() -> Self {
-        Self(PhantomData)
+        Self(None)
     }
 }
 
 pub struct Managed;
 
-impl<T: HasKey + Send + Sync> LinqSource for Records<T> {
+impl<T: Record> LinqSource for Records<T> {
     type Entity = T;
     type Family = Managed;
 }
 
-// Dispatch starts the question on first poll. The reporting receiver keeps
-// the same result shape alongside LinqR's own execution report.
-impl<T, K> Answer<Records<T>, K, Managed> for ()
-where
-    T: HasKey + Send + Sync,
-    K: ExecAsync<Records<T>, Self>,
-{
-    type Output = Dispatch<Records<T>, K, Self>;
+impl<T: Record> linqr::FirstRow for Records<T> {}
+impl<T: Record> OneShotSource for Records<T> {}
 
-    fn answer(self, source: Records<T>, question: K) -> Self::Output {
-        Dispatch::new(source, question, self)
+impl<T: Record> ScopeExt for Records<T> {
+    type Scoped = Self;
+
+    fn seal(self, filter: &Rule<T>) -> Self {
+        self.narrow(filter)
     }
 }
 
-impl<T, K, M> Answer<Records<T>, K, Managed> for Reporting<M>
-where
-    T: HasKey + Send + Sync,
-    K: ExecAsync<Records<T>, Self>,
-    M: Observe<K::Item>,
-{
-    type Output = Dispatch<Records<T>, K, Self>;
+impl<T: Record> NarrowScope for Records<T> {
+    type Entity = T;
+    type OwnedSource = Self;
 
-    fn answer(self, source: Records<T>, question: K) -> Self::Output {
-        Dispatch::new(source, question, self)
+    fn narrow(self, filter: &Rule<T>) -> Self {
+        Self(Some(match self.0 {
+            Some(prior) => prior & filter,
+            None => filter.clone(),
+        }))
     }
+
+    fn into_owned_source(self) -> Self {
+        self
+    }
+}
+
+// The local family chooses Tracked<T> for complete answers. LinqR supplies
+// dispatch and the optional reporting receiver. Rust requires foreign source
+// wrappers to cover K inside Question<T, K> in each implementation.
+macro_rules! dispatch {
+    ([$($life:lifetime),*] $source:ty, $question:ty) => {
+        impl<$($life,)* T: Record, K> Answer<$source, $question, Managed> for ()
+        where
+            $question: ExecAsync<$source, Self>,
+        {
+            type Output = Dispatch<$source, $question, Self>;
+
+            fn answer(self, source: $source, question: $question) -> Self::Output {
+                Dispatch::new(source, question, self)
+            }
+        }
+
+        impl<$($life,)* T: Record, K, M> Answer<$source, $question, Managed> for Reporting<M>
+        where
+            $question: ExecAsync<$source, Self>,
+            M: Observe<<$question as ExecAsync<$source, Self>>::Item>,
+        {
+            type Output = Dispatch<$source, $question, Self>;
+
+            fn answer(self, source: $source, question: $question) -> Self::Output {
+                Dispatch::new(source, question, self)
+            }
+        }
+    };
+}
+
+dispatch!([] Records<T>, K);
+
+#[cfg(feature = "guard")]
+mod guarded {
+    use super::*;
+    use linqr::{
+        Question,
+        guard::{OwnedRestricted, Restricted},
+    };
+
+    dispatch!(['g] Restricted<'g, Records<T>>, Question<T, K>);
+    dispatch!(['g, 'q] Restricted<'g, Records<T>>, &'q Question<T, K>);
+    dispatch!(['g] OwnedRestricted<'g, Records<T>>, Question<T, K>);
 }
 
 // A saved rule carries Predicate. A bound query or a sorted rule carries
@@ -115,9 +161,10 @@ where
     type Error = Error;
     type Fut = Rows<Self::Item, Self::Output, M>;
 
-    fn answer_async(binding: Q, _: Records<T>, monitor: M) -> Self::Fut {
+    fn answer_async(binding: Q, source: Records<T>, monitor: M) -> Self::Fut {
         let start = Instant::now();
         let rows = crate::fetch::<T, _, Mode::Row>(
+            source.0.as_ref(),
             binding.detach(),
             Fetch::All,
             Mode::TRACKED,
@@ -141,9 +188,10 @@ where
     type Error = Error;
     type Fut = Rows<Self::Item, Self::Output, M>;
 
-    fn answer_async(binding: Q, _: Records<T>, monitor: M) -> Self::Fut {
+    fn answer_async(binding: Q, source: Records<T>, monitor: M) -> Self::Fut {
         let start = Instant::now();
         let rows = crate::fetch::<T, _, Mode::Row>(
+            source.0.as_ref(),
             binding.detach(),
             Fetch::First,
             Mode::TRACKED,

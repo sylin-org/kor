@@ -120,7 +120,13 @@ The [customer case](../../poc/0/relational/tests/unique.rs) races two hosts on d
 
 For this step, each declaration covers one required field within the tenant. Equality is exact. A model that normalizes email addresses must make that decision itself. Verification rejects a missing, global, filtered or expression-based index and a conflicting comparison rule. The older model still fails the installed writer requirement after the physical constraint disappears. The native engines arbitrate concurrent creates. On both engines the tests caught global uniqueness, a missing catalog check, a writer contract missing the declaration and omitted constraint creation.
 
-Next, compare restricted and ordinary questions before handing one permitted question to single-key and batch implementations. Still open are the last-slot race between different rows, durable work, permitted batches, offline handoff and the second database family.
+### P1 restricted read evidence
+
+A [single host](../../poc/0/relational/tests/permit.rs) asks for the first issue by title. A different tenant would sort first. An unassigned issue in the current tenant would sort second. The assigned-only read returns the third record for both full rows and titles. LinqR can use the assignment flag to decide membership while refusing a caller's attempt to sort, filter or project it. A reviewed question remains usable for another read after an ordinary developer edit.
+
+The [compiler test](../../families/kor-data-relational/src/read.rs) checks two mandatory predicates and their bound values. Narrowing a source intersects its existing restrictions. Column decisions use LinqR's optional guard. Ordinary reads and writes have no implicit permission check. The caller chooses the boundary. Both engines caught a widened intersection, a missing row restriction on either answer shape and removal of the field classification.
+
+Next, preserve these restrictions across ordered batches and prove that one snapshot covers every position. Still open are the last-slot race between different rows, durable work, offline handoff and the second database family.
 
 ### P1a · An outside rule on a real save
 

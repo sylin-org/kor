@@ -14,6 +14,7 @@ impl<T: HasKey> Read<T> for Table<T> {
     fn read(
         &self,
         tenant: Tenant,
+        visible: Option<&linqr::Rule<T>>,
         question: &dyn Selection<T>,
         fetch: Fetch,
         tracked: bool,
@@ -21,7 +22,7 @@ impl<T: HasKey> Read<T> for Table<T> {
         let db = self.db.clone();
         let dialect = db.dialect();
         let layout = self.layout.clone();
-        let lowered = read::lower(tenant.0, question, fetch, tracked);
+        let lowered = read::lower(tenant.0, visible, question, fetch, tracked);
         Box::pin(async move {
             let (plan, params) = lowered?;
             let statement = compile::<T>(&layout, &plan, &params, dialect, tracked)?;
