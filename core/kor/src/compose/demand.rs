@@ -18,6 +18,7 @@ type Initialize = Box<dyn Fn(Arguments<'_>, Scope) -> HeldValue + Send + Sync>;
 
 pub(super) enum Factory {
     Provide(Make<HeldValue>),
+    Assemble(super::assembly::Assembly),
     Acquire(Make<Result<HeldValue, Cause>>),
     // Serialize the entire first use, including preparation of borrowed inputs.
     // A failed acquisition leaves the constructor available for another try.
@@ -348,7 +349,7 @@ impl Activation<'_> {
                     path: item.path.clone(),
                     source,
                 })?,
-                Factory::Initialize { .. } => unreachable!(),
+                Factory::Initialize { .. } | Factory::Assemble(_) => unreachable!(),
             };
             made.0[index] = Some(value);
         }

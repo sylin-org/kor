@@ -33,8 +33,8 @@ pub mod explain {
 }
 
 pub use compose::{
-    App, Binding, Call, Capability, Demand, Function, Provider, Readiness, RunError, acquire,
-    managed_by, provide,
+    App, Binding, Call, Capability, Contribution, Demand, Function, Provider, Readiness, RunError,
+    acquire, assemble, managed_by, provide,
 };
 pub use error::CompositionError;
 pub use inventory::ModuleDescriptor;

@@ -3,9 +3,7 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
 use super::catalog::Catalog;
-use super::{
-    App, Capability, Graph, Input, Need, Provider, Readiness, Resolution, Selection, Support,
-};
+use super::{App, Capability, Graph, Input, Provider, Readiness, Resolution, Selection, Support};
 use crate::{AppBuilder, CompositionError, Installation, SettingSource, Visibility};
 
 /// Provenance only. The setting value stays with the consumer.
@@ -236,9 +234,9 @@ impl App {
                 position,
                 origin,
                 input: input.name.to_owned(),
-                optional: input.need == Need::Optional,
-                all: input.need == Need::All,
-                candidates: catalog.visible(scope, input.id).collect(),
+                optional: input.need.optional(),
+                all: input.need.all(),
+                candidates: catalog.visible_inputs(&self.app, scope, input).collect(),
                 resolved: answer.is_some(),
                 selection: answer.map_or(Selection::Unselected, |r| r.selection),
                 providers: answer.map(|r| r.providers.clone()).unwrap_or_default(),
@@ -299,11 +297,11 @@ impl App {
                 missing.push(error)
             }
         }
-        for (id, input) in catalog.managed_roots(&self.app) {
+        for (id, input, starts) in catalog.fixed_roots(&self.app) {
             if !catalog.within(id, Some(removed)) {
                 let mut graph = Graph::new(&self.app, catalog, &late);
                 graph.removed = Some(removed);
-                if let Err(error) = graph.check_owner(id, input) {
+                if let Err(error) = graph.check_root(id, input, starts) {
                     missing.push(error);
                 }
             }
@@ -346,7 +344,8 @@ impl Removal {
     pub fn missing(&self) -> &[CompositionError] {
         &self.missing
     }
-    /// Would every surviving commitment still pass build-time checks?
+    /// Can the surviving requirements still bind? Only a fresh build can
+    /// check the target's interpretation of a changed set of declarations.
     pub fn viable(&self) -> bool {
         self.missing.is_empty()
     }

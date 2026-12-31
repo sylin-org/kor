@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::panic::Location;
 
 use super::catalog::{Catalog, Choice};
-use super::{Binding, Function, Graph, Input, Need, RunError};
+use super::{Binding, Explanation, Function, Graph, Input, Need, RunError};
 use crate::{AppBuilder, CompositionError, Installation, Module};
 
 pub(crate) struct Requirement {
@@ -105,21 +105,35 @@ impl AppBuilder {
     }
 
     /// Consume this composition and publish it only after every fixed
-    /// requirement passes. No provider runs during validation.
-    pub fn build(mut self) -> Result<App, CompositionError> {
+    /// requirement passes. Assemble declarations before installing owners.
+    /// Runtime providers remain idle.
+    pub fn build(self) -> Result<App, CompositionError> {
+        Ok(self.checked()?.install())
+    }
+
+    /// Review the resolved choices before any installation callbacks run.
+    /// The check runs once outside any active scope, with no runtime observations.
+    /// Its error cancels installation. Success installs the same composition.
+    pub fn build_if<E: From<CompositionError>>(
+        self,
+        check: impl FnOnce(&Explanation) -> Result<(), E>,
+    ) -> Result<App, E> {
+        let app = self.checked()?;
+        crate::Scope::within(None, || check(&app.static_explanation()))?;
+        Ok(app.install())
+    }
+
+    fn checked(mut self) -> Result<App, CompositionError> {
         let catalog = Catalog::check(&self)?;
+        catalog.assemble(&self)?;
         self.built = true;
-        let mut plan = App {
+        Ok(App {
             #[cfg(feature = "watch")]
             listening: false,
             app: self,
             catalog,
             cleanup: Vec::new(),
-        };
-        #[cfg(feature = "watch")]
-        plan.prepare_observation();
-        plan.install_owners();
-        Ok(plan)
+        })
     }
 }
 
@@ -134,6 +148,13 @@ pub struct App {
 }
 
 impl App {
+    fn install(mut self) -> Self {
+        #[cfg(feature = "watch")]
+        self.prepare_observation();
+        self.install_owners();
+        self
+    }
+
     /// Acquire explicit startup requirements together. Success retains their
     /// dependencies until the host drops. Failure releases this attempt and
     /// permits a retry. Starting an already started host does nothing.

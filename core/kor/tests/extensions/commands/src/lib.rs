@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use kor::ScopeError;
+use kor::{Contribution, Provider, ScopeError, assemble};
 use std::collections::BTreeMap;
 use std::panic::Location;
 
@@ -45,10 +45,27 @@ impl std::error::Error for Conflict {}
 #[derive(Debug)]
 pub struct Commands(BTreeMap<&'static str, Command>);
 
+/// Build one table from the commands visible to this installation.
+pub fn table() -> Provider {
+    fn collect(parts: &[Contribution<'_, Command>]) -> Result<Commands, Conflict> {
+        // Two placements of the same literal have different installation sites.
+        Commands::merge(parts.iter().map(|part| Command {
+            origin: part.origin,
+            ..*part.value
+        }))
+    }
+
+    assemble(collect)
+}
+
 impl Commands {
     pub fn collect<'a>(commands: impl IntoIterator<Item = &'a Command>) -> Result<Self, Conflict> {
+        Self::merge(commands.into_iter().copied())
+    }
+
+    fn merge(commands: impl Iterator<Item = Command>) -> Result<Self, Conflict> {
         let mut table = BTreeMap::new();
-        for &command in commands {
+        for command in commands {
             if let Some(previous) = table.insert(command.verb, command) {
                 return Err(Conflict {
                     verb: command.verb,

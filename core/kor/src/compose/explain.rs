@@ -53,7 +53,7 @@ impl fmt::Display for Explained {
         } else if self.owner.is_some() {
             write!(f, " has unknown owner activity")?;
         } else {
-            write!(f, " is installed")?;
+            write!(f, " is declared")?;
         }
         write!(f, ".")?;
         if let Some(site) = &row.selected_at {
@@ -107,15 +107,10 @@ pub struct Explanation {
 }
 
 impl App {
-    /// Explain what this app chose and what is keeping resources alive.
-    /// Reads each owner once. Concurrent owners can change independently.
-    pub fn explain(&self) -> Explanation {
+    pub(super) fn static_explanation(&self) -> Explanation {
         let modules = self.modules();
         let slots = &self.catalog.slots;
         let mut providers: Vec<Explained> = Vec::with_capacity(slots.len());
-        let mut owners = HashMap::new();
-        #[cfg(feature = "watch")]
-        let observations = self.app.host.capabilities.observed_readiness();
         let mut modules_in_order = modules.iter().peekable();
 
         for (id, slot) in slots.iter().enumerate() {
@@ -125,7 +120,44 @@ impl App {
             let managed = item.value::<Managed>().is_some()
                 || function.is_some_and(|f| f.lifecycle.is_some());
             let owner = role.or_else(|| managed.then_some(id));
-            let resource = owner.and_then(|key| {
+            let dependency = modules_in_order
+                .next_if(|m| m.id == id)
+                .and_then(|m| m.dependency.clone())
+                .or_else(|| {
+                    slot.parent
+                        .and_then(|parent| providers[parent].dependency.clone())
+                });
+            providers.push(Explained {
+                provider: self.catalog.fact(&self.app, id, None),
+                module: slot.parent,
+                dependency,
+                owner,
+                resource: None,
+                active_inputs: 0,
+                opaque: function.is_some(),
+            });
+        }
+        Explanation {
+            modules,
+            providers,
+            edges: self.edges(),
+            deferred: self.catalog.deferred_facts().collect(),
+            closed: false,
+        }
+    }
+
+    /// Explain what this app chose and what is keeping resources alive.
+    /// Reads each owner once. Concurrent owners can change independently.
+    pub fn explain(&self) -> Explanation {
+        let mut facts = self.static_explanation();
+        let slots = &self.catalog.slots;
+        let mut owners = HashMap::new();
+        #[cfg(feature = "watch")]
+        let observations = self.app.host.capabilities.observed_readiness();
+        for (id, row) in facts.providers.iter_mut().enumerate() {
+            let item = self.app.root.at(&slots[id].path);
+            row.active_inputs = item.active_inputs.load(Ordering::Relaxed);
+            row.resource = row.owner.and_then(|key| {
                 *owners.entry(key).or_insert_with(|| {
                     if slots[key].stopped {
                         return Some(ResourceEvidence {
@@ -139,43 +171,24 @@ impl App {
                     crate::Scope::within(None, || owner.evidence())
                 })
             });
-            let dependency = modules_in_order
-                .next_if(|m| m.id == id)
-                .and_then(|m| m.dependency.clone())
-                .or_else(|| {
-                    slot.parent
-                        .and_then(|parent| providers[parent].dependency.clone())
-                });
-            let mut provider = self.catalog.fact(&self.app, id, None);
-            if let Some(state) = resource {
+            let provider = &mut row.provider;
+            if let Some(state) = row.resource {
                 provider.phase = Some(state.phase);
                 provider.leases = state.leases;
             }
             #[cfg(feature = "watch")]
-            if let Some(&(phase, leases, readiness)) = observations.get(owner.unwrap_or(id))
-                && resource.is_none_or(|state| Some(state.phase) == phase && state.leases == leases)
+            if let Some(&(phase, leases, readiness)) = observations.get(row.owner.unwrap_or(id))
+                && row
+                    .resource
+                    .is_none_or(|state| Some(state.phase) == phase && state.leases == leases)
             {
                 provider.phase = phase;
                 provider.leases = leases;
                 provider.readiness = readiness;
             }
-            providers.push(Explained {
-                provider,
-                module: slot.parent,
-                dependency,
-                owner,
-                resource,
-                active_inputs: item.declaration.active_inputs.load(Ordering::Relaxed),
-                opaque: function.is_some(),
-            });
         }
-        Explanation {
-            modules,
-            providers,
-            edges: self.edges(),
-            deferred: self.catalog.deferred_facts().collect(),
-            closed: self.app.host.closed(),
-        }
+        facts.closed = self.app.host.closed();
+        facts
     }
 }
 

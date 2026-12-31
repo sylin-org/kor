@@ -355,7 +355,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`require::<Report>()` commits the application to being able to produce a report. The signature already describes the readings it needs. If any reading has an unsatisfied dependency, `build()` returns an error and leaves you with no partially built host. Providers stay idle until a call runs.
+`require::<Report>()` commits the application to being able to produce a report. The signature already describes the readings it needs. If any reading has an unsatisfied dependency, `build()` returns an error and leaves you with no partially built host. Runtime providers stay idle until a call or startup requests them.
 
 | In a function | At build time | What the app checks |
 | --- | --- | --- |
@@ -390,6 +390,71 @@ fn main() -> Result<(), CompositionError> {
 ```
 
 Each choice belongs to one binding. Its dependencies must resolve before the caller can run it. A call cannot replace a fixed choice.
+
+## Combine declarations before startup
+
+Two libraries add file formats to an import tool. A third library owns the menu. It can accept an empty menu and reject duplicate extensions while the application builds.
+
+```rust
+use kor::{App, Contribution, assemble};
+use std::collections::BTreeSet;
+
+struct Format(&'static str);
+struct Menu(BTreeSet<&'static str>);
+
+fn menu(formats: &[Contribution<'_, Format>]) -> Result<Menu, std::io::Error> {
+    let mut names = BTreeSet::new();
+    for format in formats {
+        if !names.insert(format.value.0) {
+            return Err(std::io::Error::other(
+                format!("Duplicate format at {}", format.origin),
+            ));
+        }
+    }
+    Ok(Menu(names))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = App::builder()
+        .with(assemble(menu))
+        .with(Format("csv"))
+        .with(Format("json"))
+        .build()?;
+    assert!(app.run(|menu: &Menu| menu.0.contains("csv"))?);
+    Ok(())
+}
+```
+
+`assemble(menu)` sees the plain `Format` values visible where you installed the menu, including declarations added later. Each entry carries its installation ID, path, optional name and declaration site. The menu author decides how to interpret them. A function returning `Format` stays idle, as do runtime acquisitions. Settings and managed resources have their own lifetimes and stay out of the slice.
+
+Build calls the function once per installation, even if nobody requests the menu. Keep it free of side effects. A failure stops the build before any `Lifecycle::installed` callback runs. Retrieve the contributor's error through `std::error::Error::source`. On success, a caller borrows the result as `&Menu`. Adding another format requires a new composition.
+
+Use `provide` for ordinary work on demand. A parameter of type `Vec<&Format>` receives all visible sources, including runtime providers, and requires at least one. Use `assemble` when the declarations themselves must form a valid set before the application starts.
+
+## Review choices before installation
+
+An embedded host can check the actual choice before a contributor opens a resource. The same `Explanation` you get from `app.explain()` describes the resolved application here, without runtime observations.
+
+```rust
+use kor::{App, acquire, explain::Explanation};
+use std::net::TcpListener;
+
+fn embedded(facts: &Explanation) -> Result<(), Box<dyn std::error::Error>> {
+    if facts.why("inbox")?.provider.startup {
+        return Err("The embedding host owns the listener".into());
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let _app = App::builder()
+        .with_named("inbox", acquire(|| TcpListener::bind(("127.0.0.1", 0))))?
+        .build_if(embedded)?;
+    Ok(())
+}
+```
+
+Adding `.on_start::<TcpListener>()` before `.build_if(embedded)` makes this host decline the request. The check runs once after validating inputs and combining declarations. If it succeeds, KoR installs the reviewed choices without resolving them a second time. Ordinary `build()` skips this review and its snapshot. A choice deferred to a call still belongs to that call.
 
 ## Ask about a change
 
@@ -464,7 +529,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `acquire(load)` offers a `Document`. The counter borrows it directly. `app.run(words)` checks every input before opening the file. It releases the document before returning the count. The next call reads the file again.
 
-`on_start::<Document>()` asks the host to retain the document and the provider results it depends on. A reusable module can make this request too. Building, inspecting and dropping an unstarted application opens nothing. A call made before `start()` owns its temporary results as usual. After a successful start, calls borrow the retained values. Starting again does nothing. Dropping the host releases dependents before their prerequisites.
+`on_start::<Document>()` asks the host to retain the document and the provider results it depends on. A reusable module can make this request too. The document stays unopened until requested. An installed owner can do its own work in `Lifecycle::installed` during build. A call made before `start()` owns its temporary results as usual. After a successful start, calls borrow the retained values. Starting again does nothing. Dropping the host releases dependents before their prerequisites.
 
 `require` and `select` check the composition. Neither creates startup work. In a capability snapshot, `startup` marks explicit requests and `retained` marks provider results the host currently owns. Readiness still needs an observation from the owner.
 
@@ -715,7 +780,7 @@ let blocked = affected.query(|input| input.blocked).count()?;
 
 `why` looks up an exact address, including a named local installation. The result describes the selection, current demand and latest reported change. Its `provider` holds the source location, settings provenance and selection. A role points to its shared `owner`. Follow `module` to its parent and `dependency` to the Cargo key. Use `facts.providers()` for unnamed installations and `facts.dependents(id)` to inspect their impact.
 
-`without` follows the selections in this capture. A lost optional input affects its consumer. A required input is blocked when no selected provider survives, including through prerequisites. This tells you what the current bindings require. Whether a surviving route is healthy is a separate question. Use `app.if_removed("inbox")?` to validate a new composition.
+`without` follows the selections in this capture. A lost optional input affects its consumer. A required input is blocked when no selected provider survives, including through prerequisites. This tells you what the current bindings require. Whether a surviving route is healthy is a separate question. Use `app.if_removed("inbox")?` to check the surviving requirements. Only a new build evaluates the contributor's rules for the changed set of declarations.
 
 ### Compare two rules on one capture
 

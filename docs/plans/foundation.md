@@ -6,7 +6,7 @@
 
 Start with the application the author wants to run. Add an independently published capability and ask what had to change in `main.rs`. One Cargo declaration should usually suffice. An embedded host should be able to choose a smaller set. Both hosts must be able to explain what loaded and keep a question about it open only while someone wants the answer.
 
-[F12.0](#f120-verification) tested the public API in a [separate workspace](../../core/kor/tests/extensions/Cargo.toml). [F12.1](#f121--close-only-demonstrated-gaps) is next. An application can already pass typed facts to independent consumers. Two decisions need to happen earlier, before installation callbacks run.
+[F12.1](#f121-verification) lets contributors check a set of declarations and lets a host inspect its choices before installation. [F12.2](#f122--exercise-one-composition-across-crates) brings the two together in the [independent command host](../../core/kor/tests/extensions/Cargo.toml).
 
 ## Capability waves
 
@@ -59,7 +59,7 @@ flowchart TD
 
 ## Functional milestones
 
-The [current library](../../core/kor/README.md) implements `F0` through [F11.1](#f111-verification). [Wave 1A](#f61-verification) and [Wave 1B](#f7-verification) precede the new application entry points. Earlier sections preserve the names used at each milestone. Since F7.1, `AppBuilder::build` returns `App` and `Plan` remains an alias. The optional `watch` feature adds live observation. See the [F0 graph](f0-root-scope.md#dependency-graph) for initial prerequisites and the results for [host ownership](f0-root-scope.md#what-the-implementation-proved), [settings](#f2-verification), [independent modules](#f3-verification), [plan validation](#f4-verification), [resource ownership](#f5-verification) and [concurrent use](#f6-verification) for checks and limits.
+The [current library](../../core/kor/README.md) implements `F0` through [F12.1](#f121-verification). [Wave 1A](#f61-verification) and [Wave 1B](#f7-verification) precede the new application entry points. Earlier sections preserve the names used at each milestone. Since F7.1, `AppBuilder::build` returns `App` and `Plan` remains an alias. The optional `watch` feature adds live observation. See the [F0 graph](f0-root-scope.md#dependency-graph) for initial prerequisites and the results for [host ownership](f0-root-scope.md#what-the-implementation-proved), [settings](#f2-verification), [independent modules](#f3-verification), [plan validation](#f4-verification), [resource ownership](#f5-verification) and [concurrent use](#f6-verification) for checks and limits.
 
 | Wave and stage | What another author can do | What belongs in the build |
 | --- | --- | --- |
@@ -579,6 +579,20 @@ Treat the following as proposed behavior. A type name is provisional until a con
 - **Host choices and advisories.** Test production as the conservative default for the conventional host. Require an explicit development choice for development-only conveniences. Distinguish an accepted local fallback from an unsupported guarantee. An acknowledgement cannot create missing provider support. Resolve known commitments before [installation effects](../../core/kor/tests/shutdown.rs), and deferred ones before the requested effect. Honor the host's explicit choices. Expose structured facts to LinqR without requiring `report`. A `BootReport` can render the same facts. Turning it off must change no decision.
 - **Scope requirements.** Keep the existing typed transport. Introduce a declaration only for an otherwise invisible requirement needed by validation or explanation. Allow runtime values to arrive with their operation. The consumers own all rules for interpreting a region.
 - **Independent extensions.** Let the target crate decide how to combine typed contributions, validate conflicts and publish an immutable result. If a result must exist at build, record each contributing installation and reject late mutation. Do not call ordinary resource factories merely to inspect a definition. Require a second subject before generalizing a common two-phase protocol.
+
+### F12.1 verification
+
+A target can [combine declarations](../../core/kor/README.md#combine-declarations-before-startup) before the application starts. The target receives `&[Contribution<'_, T>]`. The [catalog](../../core/kor/src/compose/catalog.rs) resolves this as one collection of zero or more literal values. The [assembly function](../../core/kor/src/compose/assembly.rs) receives those exact placements. It runs outside any caller scope, after checking fixed requirements. The host then has one ordinary value to supply as `&U`.
+
+- [Two command tables](../../core/kor/tests/extensions/tests/declarations.rs) use the same definition inside a suite. The east branch receives two local commands and the west branch receives none. Both work in either declaration order. A runtime factory offering another command stays idle. Two copies of one literal report their distinct placement sites through the contributor's typed error. No installation callback runs on failure.
+- [A second target](../../core/kor/tests/assembly.rs) sums declared costs. A setting, a managed instance and a fallible source of the same Rust type contribute nothing. Neither inspection nor a removal preview reruns the function. `if_removed` tests structural viability. A rebuild can still reject the new set under a contributor's own rule.
+- A host can [review its choices](../../core/kor/README.md#review-choices-before-installation) using `build_if`. The [review checks](../../core/kor/tests/review.rs) confirm that the acquired route is visible without acquiring it. A refusal preserves the host's error and prevents installation. Acceptance uses the reviewed settings after a single parse. Plain `build` creates no review snapshot.
+
+[Selection and isolation tests](../../core/kor/tests/assembly.rs) caught two errors during review. Checking every declaration set had marked an unused output as uniquely selected. A setting parser in a nested build had also been able to read the calling application's context. The catalog now keeps validation separate from output selection and runs deployment parsers outside the caller's scope.
+
+In a disposable workspace the tests detected eight regressions. Two reproduced those errors. The others read live evidence before review, attached owners before acceptance, parsed settings twice, leaked a caller's scope into assembly, included runtime providers among declarations or skipped the empty case.
+
+Both operations accept ordinary Rust functions. Their bodies are opaque. Contributors must keep assembly free of external effects. A target owns the mutability of its result, including any interior mutability it chooses to expose. KoR fixes the input list at build. Neither placement nor a positive review grants a request permission.
 
 ### F12.2 · Exercise one composition across crates
 

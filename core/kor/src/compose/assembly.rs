@@ -1,0 +1,121 @@
+//! A target interprets the plain values visible at its own installation.
+//! The checked input list is also the source of its explanation.
+use std::any::Any;
+use std::error::Error;
+use std::panic::Location;
+use std::sync::OnceLock;
+
+use super::{Catalog, Factory, HeldValue, Input, Need, Provider};
+use crate::{AppBuilder, CompositionError, Scope};
+
+/// A borrowed declaration and its position in this application. The same
+/// library source can supply two different installations.
+pub struct Contribution<'a, T> {
+    pub value: &'a T,
+    pub id: usize,
+    pub path: &'a [usize],
+    pub name: Option<&'a str>,
+    pub origin: &'static Location<'static>,
+}
+
+type Cause = Box<dyn Error + Send + Sync>;
+type Collect = dyn Fn(&AppBuilder, &Catalog, &[usize]) -> Result<HeldValue, Cause> + Send + Sync;
+
+pub(super) struct Assembly {
+    collect: Box<Collect>,
+    pub value: OnceLock<HeldValue>,
+}
+
+/// Combine zero or more visible declarations into one owned value at build.
+/// The slice follows declaration order. The receiving contributor interprets
+/// order, checks conflicts and chooses the meaning of an empty set.
+///
+/// Only literal offers of `T` participate. Providers, settings and managed
+/// resources are separate. Keep this function free of side effects. It runs
+/// before installation callbacks and can reject the entire composition.
+/// Consumers request `&U` in the same way as any other input.
+///
+/// ```
+/// use kor::{App, Contribution, assemble};
+/// use std::convert::Infallible;
+///
+/// struct Extension(&'static str);
+/// struct Formats(Vec<&'static str>);
+///
+/// fn formats(items: &[Contribution<'_, Extension>]) -> Result<Formats, Infallible> {
+///     Ok(Formats(items.iter().map(|item| item.value.0).collect()))
+/// }
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let app = App::builder().with(assemble(formats)).with(Extension("csv")).build()?;
+/// assert!(app.run(|formats: &Formats| formats.0.contains(&"csv"))?);
+/// # Ok(())
+/// # }
+/// ```
+pub fn assemble<T, U, E>(
+    collect: impl Fn(&[Contribution<'_, T>]) -> Result<U, E> + Send + Sync + 'static,
+) -> Provider
+where
+    T: Any + Send + Sync,
+    U: Any + Send + Sync,
+    E: Into<Cause>,
+{
+    let make = move |app: &AppBuilder, catalog: &Catalog, ids: &[usize]| {
+        let parts = ids
+            .iter()
+            .map(|&id| {
+                let item = catalog.item(app, id);
+                Contribution {
+                    id,
+                    value: item.value::<T>().expect("checked literal input"),
+                    path: catalog.path(Some(id)),
+                    name: item.name(),
+                    origin: item.origin(),
+                }
+            })
+            .collect::<Vec<_>>();
+        collect(&parts).map(HeldValue::new).map_err(Into::into)
+    };
+    Provider {
+        lifecycle: None,
+        role_owner: None,
+        output: Input::of::<U>(Need::One),
+        inputs: vec![Input::of::<T>(Need::Declarations)],
+        make: Factory::Assemble(Assembly {
+            collect: Box::new(make),
+            value: OnceLock::new(),
+        }),
+    }
+}
+
+impl Catalog {
+    // Only the consuming build reaches this step. A bind or a removal
+    // preview can validate the declarations but never calls their author.
+    pub(super) fn assemble(&self, app: &AppBuilder) -> Result<(), CompositionError> {
+        for (id, slot) in self.slots.iter().enumerate() {
+            let item = self.item(app, id);
+            let Some(Provider {
+                make: Factory::Assemble(target),
+                ..
+            }) = item.value::<Provider>()
+            else {
+                continue;
+            };
+            let inputs = &slot.inputs[0].providers;
+            let value =
+                Scope::within(None, || (target.collect)(app, self, inputs)).map_err(|source| {
+                    CompositionError::Assembly {
+                        output: slot.output.name,
+                        address: app.diagnostic_label(item.path()),
+                        origin: item.origin(),
+                        source,
+                    }
+                })?;
+            assert!(
+                target.value.set(value).is_ok(),
+                "one assembly per installation"
+            );
+        }
+        Ok(())
+    }
+}

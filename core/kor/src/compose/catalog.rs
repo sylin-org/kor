@@ -71,40 +71,41 @@ impl Catalog {
                 parents.push(id);
             }
             let mut setting = None;
-            let output =
-                if let Some(owner) = item.value::<crate::Managed>() {
-                    Input {
-                        id: owner.value.as_ref().type_id(),
-                        name: owner
-                            .constructor
-                            .as_ref()
-                            .map_or(owner.name, |p| p.output.name),
-                        need: Need::One,
-                    }
-                } else if let Some(offer) = item.value::<SettingOffer>() {
-                    let scopes = app.root.ancestors(catalog.path(parent)).map(|m| &m.config);
-                    setting = Some(offer.resolve(scopes).map_err(|source| {
+            let output = if let Some(owner) = item.value::<crate::Managed>() {
+                Input {
+                    id: owner.value.as_ref().type_id(),
+                    name: owner
+                        .constructor
+                        .as_ref()
+                        .map_or(owner.name, |p| p.output.name),
+                    need: Need::One,
+                }
+            } else if let Some(offer) = item.value::<SettingOffer>() {
+                let scopes = app.root.ancestors(catalog.path(parent)).map(|m| &m.config);
+                setting = Some(
+                    crate::Scope::within(None, || offer.resolve(scopes)).map_err(|source| {
                         CompositionError::Setting {
                             path: item.path.clone(),
                             address: app.diagnostic_label(item.path()),
                             origin: item.origin(),
                             source,
                         }
-                    })?);
-                    Input {
-                        id: offer.id,
-                        name: offer.name,
-                        need: Need::One,
-                    }
-                } else if let Some(provider) = item.value::<Provider>() {
-                    provider.output
-                } else {
-                    Input {
-                        id: item.declaration.value.as_ref().type_id(),
-                        name: item.declaration.rust_type,
-                        need: Need::One,
-                    }
-                };
+                    })?,
+                );
+                Input {
+                    id: offer.id,
+                    name: offer.name,
+                    need: Need::One,
+                }
+            } else if let Some(provider) = item.value::<Provider>() {
+                provider.output
+            } else {
+                Input {
+                    id: item.declaration.value.as_ref().type_id(),
+                    name: item.declaration.rust_type,
+                    need: Need::One,
+                }
+            };
             catalog.by_type.entry(output.id).or_default().push(id);
             catalog.slots.push(Slot {
                 output,
@@ -203,6 +204,26 @@ impl Catalog {
         Ok(())
     }
 
+    // A fixed root must be checked even when no call asks for its output.
+    pub(super) fn fixed_roots<'a>(
+        &'a self,
+        app: &'a AppBuilder,
+    ) -> impl Iterator<Item = (usize, Input, bool)> + 'a {
+        self.slots.iter().enumerate().filter_map(move |(id, slot)| {
+            let item = self.item(app, id);
+            let startup = match item.value::<Provider>() {
+                Some(provider) if provider.lifecycle.is_some() => true,
+                Some(provider) if matches!(provider.make, super::Factory::Assemble(_)) => false,
+                Some(_) => return None,
+                None => {
+                    item.value::<crate::Managed>()?.constructor.as_ref()?;
+                    false
+                }
+            };
+            Some((id, slot.output, startup))
+        })
+    }
+
     fn validate(
         &mut self,
         app: &AppBuilder,
@@ -229,9 +250,9 @@ impl Catalog {
                 });
             }
         }
-        for (id, input) in self.managed_roots(app) {
-            graph.check_owner(id, input)?;
-            if self.item(app, id).value::<Provider>().is_some() {
+        for (id, input, starts) in self.fixed_roots(app) {
+            graph.check_root(id, input, starts)?;
+            if starts {
                 startup.push(id);
             }
         }
@@ -244,7 +265,9 @@ impl Catalog {
             self.slots[id].order = position + 1;
         }
         for dependency in dependencies {
-            if let Some(id) = dependency.slot {
+            if let Some(id) = dependency.slot
+                && dependency.selection != Selection::Unselected
+            {
                 let slot = &mut self.slots[id];
                 slot.required |= !dependency.optional;
                 slot.all |= dependency.selection == Selection::All;
@@ -380,6 +403,23 @@ impl Catalog {
             .filter(move |&id| self.visible_to(id, scope))
     }
 
+    pub fn visible_inputs<'a>(
+        &'a self,
+        app: &'a AppBuilder,
+        scope: Scope,
+        input: Input,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.visible(scope, input.id).filter(move |&id| {
+            if input.need != Need::Declarations {
+                return true;
+            }
+            let item = self.item(app, id);
+            self.slots[id].setting.is_none()
+                && item.value::<Provider>().is_none()
+                && item.value::<crate::Managed>().is_none()
+        })
+    }
+
     pub fn candidates(&self, id: TypeId) -> &[usize] {
         self.by_type.get(&id).map_or(&[], Vec::as_slice)
     }
@@ -469,5 +509,25 @@ impl Catalog {
             item.path(),
             item.origin()
         )
+    }
+}
+
+impl Graph<'_, '_> {
+    pub(super) fn check_root(
+        &mut self,
+        id: usize,
+        input: Input,
+        starts: bool,
+    ) -> Result<(), CompositionError> {
+        self.request = "installation";
+        // Checking the inputs of an assembly or lazy owner doesn't pick
+        // that output for a consumer. Only startup actually requests it.
+        let selection = if starts {
+            Selection::Unique
+        } else {
+            Selection::Unselected
+        };
+        self.use_slot(self.request, input, id, selection)
+            .map(|_| ())
     }
 }

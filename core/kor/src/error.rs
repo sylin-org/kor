@@ -27,6 +27,13 @@ impl crate::AppBuilder {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum CompositionError {
+    /// A contributor rejected its visible declarations during build.
+    Assembly {
+        output: &'static str,
+        address: String,
+        origin: &'static Location<'static>,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// This host is no longer admitting work.
     Closed,
     /// A host must own this resource before its first use.
@@ -115,11 +122,22 @@ pub enum CompositionError {
 impl fmt::Display for CompositionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Assembly {
+                output,
+                address,
+                origin,
+                ..
+            } => {
+                write!(
+                    f,
+                    "Could not assemble {output} in {address} ({origin}). Check the contributor's declarations."
+                )
+            }
             Self::Closed => {
                 f.write_str("Host shutdown has begun. Use a running host for new work.")
             }
             Self::NeedsHost { input } => {
-                write!(f, "Call app.build() before using managed {input}.")
+                write!(f, "Call app.build() before using {input}.")
             }
             Self::NeedsStartup { input } => {
                 write!(f, "Call app.start() before using managed {input}.")
@@ -249,6 +267,7 @@ impl fmt::Display for CompositionError {
 impl std::error::Error for CompositionError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Assembly { source, .. } => Some(source.as_ref()),
             Self::Setting { source, .. } => Some(source),
             Self::Requirement { cause, .. } => Some(cause.as_ref()),
             _ => None,

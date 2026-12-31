@@ -26,6 +26,17 @@ pub(super) enum Need {
     One,
     Optional,
     All,
+    Declarations,
+}
+
+impl Need {
+    pub(super) fn optional(self) -> bool {
+        matches!(self, Self::Optional | Self::Declarations)
+    }
+
+    pub(super) fn all(self) -> bool {
+        matches!(self, Self::All | Self::Declarations)
+    }
 }
 
 trait Argument {

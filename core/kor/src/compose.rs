@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use crate::lifecycle::{HeldValue, Value};
 use crate::{AppBuilder, CompositionError, Installation};
 
+mod assembly;
+pub use assembly::{Contribution, assemble};
 mod catalog;
 mod demand;
 mod explain;
@@ -411,7 +413,7 @@ impl<'app, 'index> Graph<'app, 'index> {
                 .collect()
         };
         let missing = || CompositionError::MissingDependency { path: path() };
-        if input.need != Need::All
+        if !input.need.all()
             && let Some(choice) = self.catalog.choice(scope, input.id)
         {
             let id = match choice {
@@ -434,13 +436,14 @@ impl<'app, 'index> Graph<'app, 'index> {
         }
         let providers = self
             .catalog
-            .visible(scope, input.id)
+            .visible_inputs(self.app, scope, input)
             .filter(|&id| !self.catalog.within(id, self.removed))
             .collect::<Vec<_>>();
         let selection = match providers.as_slice() {
+            [] if input.need == Need::Declarations => Selection::All,
             [] if input.need == Need::Optional => Selection::Unselected,
             [] => return Err(missing()),
-            _ if input.need == Need::All => Selection::All,
+            _ if input.need.all() => Selection::All,
             [_] => Selection::Unique,
             many => {
                 return Err(CompositionError::AmbiguousDependency {
@@ -471,7 +474,7 @@ impl<'app, 'index> Graph<'app, 'index> {
         self.dependencies.push(Dependency {
             consumer,
             input: input.name,
-            optional: input.need == Need::Optional,
+            optional: input.need.optional(),
             installation: Some(item),
             selection,
             slot: Some(id),
@@ -490,6 +493,14 @@ impl<'app, 'index> Graph<'app, 'index> {
         } else {
             return Ok(Source::Installed(value));
         };
+        if let Factory::Assemble(target) = &provider.make {
+            if let Some(value) = target.value.get() {
+                return Ok(Source::Installed(value.as_ref()));
+            }
+            if self.dispatch {
+                return Err(CompositionError::NeedsHost { input: input.name });
+            }
+        }
         if self.removed.is_none()
             && let Some(held) = self.app.startup.as_ref().and_then(|owner| owner.get(id))
         {

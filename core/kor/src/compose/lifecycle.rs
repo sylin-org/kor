@@ -1,26 +1,11 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use super::{App, Catalog, Graph, Input, Provider, Selection};
+use super::{App, Catalog, Provider};
 use crate::lifecycle::{Cleanup, HeldValue, Inspect, Owner};
-use crate::{AppBuilder, CompositionError, Managed, Scope, ShutdownTimeout, Status};
+use crate::{AppBuilder, Managed, Scope, ShutdownTimeout, Status};
 
 impl Catalog {
-    pub(super) fn managed_roots<'a>(
-        &'a self,
-        app: &'a AppBuilder,
-    ) -> impl Iterator<Item = (usize, Input)> + 'a {
-        self.slots.iter().enumerate().filter_map(move |(id, slot)| {
-            let item = self.item(app, id);
-            if let Some(provider) = item.value::<Provider>() {
-                provider.lifecycle?;
-            } else {
-                item.value::<Managed>()?.constructor.as_ref()?;
-            }
-            Some((id, slot.output))
-        })
-    }
-
     pub(super) fn managed_value<'a>(
         &self,
         app: &'a AppBuilder,
@@ -45,14 +30,6 @@ impl Catalog {
             app.installation_scope(self.path(Some(id)))
                 .enter(|| owner.observe()),
         )
-    }
-}
-
-impl Graph<'_, '_> {
-    pub(super) fn check_owner(&mut self, id: usize, input: Input) -> Result<(), CompositionError> {
-        self.request = "installation";
-        self.use_slot(self.request, input, id, Selection::Unique)
-            .map(|_| ())
     }
 }
 

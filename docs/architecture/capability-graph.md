@@ -92,7 +92,12 @@ flowchart LR
 | Explain an application's choices | Detached LinqR rows and an optional reader | Can the host explain a selected fallback and its consequences without rendering a report? |
 | React to a change | Each watch keeps its own filter over a source | Can another author reuse the source without changing the publisher? |
 
-[F12.0](../plans/foundation.md#f120-verification) exercised the existing public contracts. The [regional key and path](../../core/kor/tests/extensions/tests/context.rs) require no new scope machinery. The host and command target both need information before installation. In F12.1 the host needs the actual selections, while the target needs the visible declarations in its own branch. The target owns the meaning of a conflict.
+[F12.0](../plans/foundation.md#f120-verification) exercised the existing public contracts. The [regional key and path](../../core/kor/tests/extensions/tests/context.rs) require no new scope machinery. The host and command target both need information before installation. [F12.1](../plans/foundation.md#f121-verification) gives each author access to the facts they need.
+
+- A target calls [`assemble(menu)`](../../core/kor/README.md#combine-declarations-before-startup). The existing catalog selects the literal inputs visible at that installation. The target's function gets a slice with their origins and returns one owned result. It can accept zero declarations. The target defines conflicts and meaningful ordering.
+- An embedding host can use [`build_if(review)`](../../core/kor/README.md#review-choices-before-installation). It sees the resolved choices and their origins after assembly, while every owner is still unattached. The host has no need to run a fallible acquisition just to inspect its route. A successful review installs that same composition. Plain `build()` skips the snapshot.
+
+Assembly works on definitions. `provide`, `acquire` and role constructors remain demand-driven. A contributor can use `Scope` to interpret a request when the work runs. No one needs to pass a region through the catalog to get it to both consumers.
 
 ## App establishes the root scope
 
@@ -142,8 +147,11 @@ flowchart TD
         C["Explicit choices and settings"] --> D["Effective configuration with origins"]
         D --> E
         E --> F["Selected bindings and reasons"]
+        F --> F1["Targets combine visible declarations"]
+        F1 --> F2["Optional host review of fixed choices"]
+        F2 --> F3["Attach owners after acceptance"]
         E --> E1["Check each private owner's fixed inputs"]
-        E --> S["Participating modules and provenance per installation"]
+        F3 --> S["Participating modules and provenance per installation"]
         S -.-> V["Optional banner or other public reader"]
     end
     subgraph Runtime
@@ -152,7 +160,7 @@ flowchart TD
         N2 --> G["Call, reaction or startup obligation"]
         G --> H["Demand in an execution scope"]
         R --> H
-        F --> I["Acquire required resources when permitted"]
+        F3 --> I["Acquire required resources when permitted"]
         H --> I
         E1 --> I2["Construct once per installation"]
         H -->|First request for a role| I2
@@ -228,7 +236,7 @@ An integration can become available once both its inputs are present. Its availa
 
 [F5](../plans/foundation.md#f5--establish-demand-and-ownership) gives a provider two ways to offer a function that returns `Result<T, E>`. With `provide`, the consumer handles the result. With `acquire`, the consumer asks for `&T`. A failure reaches the owner of the attempt before the consumer runs.
 
-`app.run(f)` owns a finite call. `on_start::<T>()` commits the host to obtaining `T` when the application explicitly calls `app.start()`. Build validates both the selection and its prerequisites without invoking providers. Startup acquires its requested roots together. Only a successful attempt passes ownership to the host. This gives the application a retry point without exposing a partly started host.
+`app.run(f)` owns a finite call. `on_start::<T>()` commits the host to obtaining `T` when the application explicitly calls `app.start()`. Build validates both the selection and its prerequisites without invoking runtime providers. Contributors can assemble plain declarations during build. Startup acquires its requested roots together. Only a successful attempt passes ownership to the host. This gives the application a retry point without exposing a partly started host.
 
 After startup, an operation can borrow a retained result and acquire another input for this call alone. Failure releases only the values this attempt acquired. Dependents drop before their prerequisites. A binding's dependency list stops at a value already held by the host. The plan's `startup` and `retained` facts show which installations the host requested and which provider results it owns. Neither implies readiness or authority.
 
