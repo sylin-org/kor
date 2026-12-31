@@ -151,6 +151,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [Entering or leaving a set](../plans/prototype.md#p6b-membership-without-extra-derives) requires record identity and the last matching value. An unchanged key can carry a new value for a later departure. Only asking which values changed requires comparing those values.
 
+[An independently searchable record](../plans/prototype.md#p6c-independent-search-evidence) needs a stable key, a declared comparison, the active partition and the permitted candidates. Data can supply the candidates and reopen ranked IDs. The vector family uses the same tenant without inheriting record writes. Two PostgreSQL bindings share a driver and server. They have separate sessions and no common transaction owner.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.

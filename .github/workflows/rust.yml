@@ -217,6 +217,18 @@ jobs:
           python -B scripts/check_postgres.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings
 
+      - name: Compare the record store with and without vector search
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p6-colors)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          if grep -Eq '^(kor-data-vector|kor-data-pgvector|kor-data-sqlite) ' <<< "$tree"; then exit 1; fi
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+          docker pull pgvector/pgvector:pg17-trixie
+          python -B scripts/check_postgres.py --vector cargo +1.89.0 test "${args[@]}" --features vector
+          python -B scripts/check_postgres.py --vector cargo test "${args[@]}" --features vector
+          cargo clippy "${args[@]}" --all-targets --features vector -- -D warnings
+
   document:
     runs-on: ubuntu-latest
     steps:

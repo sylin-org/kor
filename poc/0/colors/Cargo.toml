@@ -1,0 +1,26 @@
+[package]
+name = "p6-colors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+vector = ["dep:kor-data-vector", "dep:kor-data-pgvector", "dep:kor-data-postgres"]
+
+[dependencies]
+kor-data-vector = { path = "../../../families/kor-data-vector", optional = true }
+kor-data-pgvector = { path = "../../../adapters/kor-data-pgvector", optional = true }
+kor-data-postgres = { path = "../../../adapters/kor-data-postgres", optional = true }
+
+[dev-dependencies]
+futures-executor = "0.3"
+kor = { workspace = true, features = ["entity"] }
+kor-data = { workspace = true, features = ["blob", "guard"] }
+kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
+linqr.workspace = true
+p1-relational = { path = "../relational", default-features = false, features = ["postgres"] }
+
+[lints]
+workspace = true

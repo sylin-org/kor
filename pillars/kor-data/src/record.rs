@@ -19,6 +19,18 @@ use crate::{AccessError, Records, rules};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tenant(pub i64);
 
+impl Tenant {
+    /// Resolve the same partition for records and any independent contributor.
+    /// Only an application without an explicit partition uses the default.
+    pub fn current() -> Result<Self, kor::ScopeError> {
+        match Scope::get::<Self>() {
+            Ok(tenant) => Ok(*tenant),
+            Err(kor::ScopeError::Missing { .. }) => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 pub(crate) struct Source<T: HasKey> {
     pub read: Arc<dyn Read<T>>,
     pub write: Option<Arc<dyn Write<T>>>,
@@ -26,7 +38,7 @@ pub(crate) struct Source<T: HasKey> {
 
 pub(super) fn current<T: HasKey>() -> Result<(Arc<Source<T>>, Tenant), Error> {
     let source = Scope::get::<Source<T>>().map_err(|_| Error::NoSource)?;
-    let tenant = Scope::get::<Tenant>().map(|t| *t).unwrap_or_default();
+    let tenant = Tenant::current().map_err(|_| Error::NoSource)?;
     Ok((source, tenant))
 }
 

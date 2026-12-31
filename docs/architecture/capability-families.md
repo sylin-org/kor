@@ -86,7 +86,7 @@ PostgreSQL record adapter  →  Relational  →  Data
 pgvector search adapter    →  Vector      →  Data
 ```
 
-Each adapter can use the same PostgreSQL client infrastructure. Installing the record adapter alone must leave vector dependencies and provisioning out of the application. The application can also choose a different vector provider. Losing vector search should affect only operations that require it.
+The [gallery](../../poc/0/colors/README.md) exercises these two bindings independently. Each adapter can use the same PostgreSQL client infrastructure. Installing the record adapter alone must leave vector dependencies and provisioning out of the application. The application can also choose a different vector provider. Losing vector search should affect only operations that require it.
 
 A shared server, pool or credential says nothing about whether two operations commit together. An indivisible operation needs one actual transaction owner. Otherwise the application can choose an explicit workflow with its own recovery rules. See [ADR-013](decisions.md?plain=1#L363).
 

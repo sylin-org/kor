@@ -92,10 +92,14 @@ flowchart TD
     Media --> Recipe["P6 · Share a decode"]
     Picture --> Recipe
     Recipe --> Preview["Publish a current preview"]
-    Common --> Preview
-    Preview --> Live["Observe a permitted list"]
+    Common --> Work["Latest matching request"]
+    Work --> Preview
+    Common --> Live["Observe a permitted list"]
     F --> Live
     Recipe --> Color["Search by color"]
+    Data --> Vector["Typed vector space"]
+    Vector --> PgVector["PostgreSQL vector adapter"]
+    PgVector --> Color
     PG --> Color
 ```
 
@@ -415,6 +419,14 @@ An author could project a filename, then watch it. Receiving a complete attachme
 Start PostgreSQL without pgvector. Save and reopen images. On a suitably configured database, add a separate vector adapter and index a small color histogram computed from actual decoded pixels. Query by color similarity and reopen a permitted result through Data. Verify exact nearest neighbors against direct distances on the same inputs, including a closer image outside the caller's scope. Keep the original record adapter unchanged. This result says nothing about semantic relevance.
 
 Remove the vector binding and rerun record operations without provisioning an extension. Inspect dependencies and connection ownership. Try an operation requiring a single commit across the adapters. Accept it only with demonstrated rollback under one transaction owner. Otherwise verify refusal before either write. An explicitly chosen asynchronous index may lag the record.
+
+### P6c independent search evidence
+
+The [gallery](../../poc/0/colors/README.md) runs first on PostgreSQL 17 without the extension. Its second build adds the [pgvector adapter](../../adapters/kor-data-pgvector/README.md). Record operations still leave the extension absent. Only the [space](../../families/kor-data-vector/README.md) asks to create it. Each adapter opens its own connection. An operation that asks for a single owner of both writes finds none and leaves both stores untouched.
+
+The caller chooses eight bins and computes a histogram from decoded pixels. The record query supplies eligible IDs. The search ranks only those IDs in the active tenant. Direct distances over the same colors gave the same three hits in the same order. A closer private image and another tenant's perfect match stayed out. Equal distances broke by UUID. Revoking a grant before reopening a hit left an empty slot. An HNSW index could coexist with this exhaustive query. Close distances can tie in pgvector's single precision even when double precision distinguishes them.
+
+The application demonstrates lag after both a create and a replacement by inspecting the results before and after an explicit index write. It supplies no competing-refresh ordering, cross-adapter snapshot or automatic repair. A color histogram cannot establish semantic relevance.
 
 ### Follow-up with real inference
 

@@ -7,9 +7,11 @@ members = [
     "pillars/kor-storage",
     "families/kor-data-relational",
     "families/kor-data-document",
+    "families/kor-data-vector",
     "adapters/kor-data-mongodb",
     "adapters/kor-storage-file",
     "adapters/kor-data-postgres",
+    "adapters/kor-data-pgvector",
     "adapters/kor-data-sqlite",
 ]
 resolver = "3"

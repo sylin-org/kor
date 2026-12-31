@@ -6,9 +6,16 @@ Suppose you've written a Rust method that says which support tickets need attent
 
 That's the experience we're designing for KoR. It also gives the person writing the reporting crate a way to work with rules from applications they've never seen.
 
-> In the [current library](core/kor/README.md) you can compose modules, borrow their values, [resolve settings](core/kor/README.md#resolve-a-setting) and query the installed structure. You can [connect Rust functions](core/kor/README.md#bind-a-consumer), [keep inputs local](core/kor/README.md#keep-inputs-local), [ask who depends on a provider and what happens if you remove it](core/kor/README.md#ask-about-a-change), [carry a choice across tasks](core/kor/README.md#run-work-in-context), [share a resource](core/kor/README.md#share-a-resource) and [let the host finish cleanup](core/kor/README.md#let-the-host-finish-cleanup). The `watch` feature supports [events and live answers](core/kor/README.md#watch-a-changing-answer). In PoC 0 you can also [give a Todo an identity and query a collection](core/kor/README.md#give-a-model-an-identity), save and edit it on [SQLite or PostgreSQL](poc/0/relational/README.md) or [MongoDB](poc/0/document/README.md), [protect a shared limit](families/kor-data-relational/README.md#protect-the-last-slot), [copy immutable files](pillars/kor-storage/README.md), [keep a document's bytes in SQL or in a directory](poc/0/placement/README.md), [save a picture independently](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [make two previews from one image](poc/0/assets/recipe.md) or [follow the live preview queue](poc/0/live/README.md). The ticket and storage APIs below are proposals. [Build and test KoR](CONTRIBUTING.md#rust-checks).
+## What you can try today
 
-[Run a function today](core/kor/README.md#run-a-rust-function) · [Start with a Todo](docs/guides/support.md#save-a-todo) · [Build a capability](#build-something-another-team-can-use) · [Vision](VISION.md) · [Documentation](docs/README.md)
+- [Run a function](core/kor/README.md#run-a-rust-function), [connect modules](core/kor/README.md#bind-a-consumer) and [ask what would break if you removed one](core/kor/README.md#ask-about-a-change).
+- [Give a Todo an identity](core/kor/README.md#give-a-model-an-identity). Save it on [SQLite or PostgreSQL](poc/0/relational/README.md) or [MongoDB](poc/0/document/README.md). [Protect the last slot](families/kor-data-relational/README.md#protect-the-last-slot) when two people claim it at once.
+- [Watch a queue](poc/0/live/README.md) and [prepare previews](poc/0/previews/README.md). Close the queue. The worker still has a job to do.
+- [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md) or [find similar colors](poc/0/colors/README.md).
+
+These are working Prelude experiments. The support story below also shows proposed syntax for domain methods, reporting and serving an application.
+
+[Build and test KoR](CONTRIBUTING.md#rust-checks) · [Start with a Todo](docs/guides/support.md#save-a-todo) · [Build a capability](#build-something-another-team-can-use) · [Vision](VISION.md) · [Documentation](docs/README.md)
 
 ## What changes when you add a capability?
 

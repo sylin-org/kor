@@ -34,7 +34,8 @@ def wait_for_postgres(container):
     raise SystemExit("PostgreSQL did not become ready in 60 seconds.")
 
 
-def run(command):
+def run(command, *, vector=False):
+    image = "pgvector/pgvector:pg17-trixie" if vector else "postgres:17-alpine"
     name = "kor-postgres-" + secrets.token_hex(16)
     label = "org.sylin.kor.test=" + name
     password = secrets.token_hex(24)
@@ -44,7 +45,7 @@ def run(command):
             "create", "--pull=never", "--name", name, "--label", label,
             "--log-driver=none", "--publish", "127.0.0.1::5432",
             "--tmpfs", "/var/lib/postgresql/data", "--env", "POSTGRES_PASSWORD",
-            "postgres:17-alpine", env=dict(os.environ, POSTGRES_PASSWORD=password),
+            image, env=dict(os.environ, POSTGRES_PASSWORD=password),
         ).stdout.strip()
         docker("start", container)
         port = wait_for_postgres(container)
@@ -64,9 +65,13 @@ def run(command):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        raise SystemExit("Usage: python -B scripts/check_postgres.py cargo test ...")
+    command = sys.argv[1:]
+    vector = command[:1] == ["--vector"]
+    if vector:
+        command = command[1:]
+    if not command:
+        raise SystemExit("Usage: python -B scripts/check_postgres.py [--vector] cargo test ...")
     try:
-        sys.exit(run(sys.argv[1:]))
+        sys.exit(run(command, vector=vector))
     except (subprocess.SubprocessError, OSError) as error:
         raise SystemExit(f"PostgreSQL test setup or cleanup failed. {error}") from None

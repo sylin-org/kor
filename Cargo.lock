@@ -702,6 +702,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kor-data-pgvector"
+version = "0.0.0"
+dependencies = [
+ "blocking",
+ "kor-data-vector",
+ "postgres",
+ "uuid",
+]
+
+[[package]]
 name = "kor-data-postgres"
 version = "0.0.0"
 dependencies = [
@@ -729,6 +739,14 @@ version = "0.0.0"
 dependencies = [
  "kor-data-relational",
  "rusqlite",
+]
+
+[[package]]
+name = "kor-data-vector"
+version = "0.0.0"
+dependencies = [
+ "kor-data",
+ "linqr",
 ]
 
 [[package]]

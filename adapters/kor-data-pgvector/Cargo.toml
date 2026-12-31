@@ -1,0 +1,18 @@
+[package]
+name = "kor-data-pgvector"
+version = "0.0.0"
+description = "Exact vector search on PostgreSQL for KoR Prelude"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+blocking = "1.7"
+kor-data-vector = { path = "../../families/kor-data-vector" }
+postgres = { version = "=0.19.15", features = ["with-uuid-1"] }
+uuid = { version = "=1.29.3", default-features = false }
+
+[lints]
+workspace = true
