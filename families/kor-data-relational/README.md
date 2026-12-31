@@ -4,7 +4,7 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 ## Choose a table
 
-`db.table::<Order>()?` resolves the model's mapping. `db.named_table::<Order>("purchases")?` gives the host the final say. Construction checks that the flat model accounts for every declared field. A skipped field would otherwise come back with a default value. Nested and skipped fields need a separate representation before this family can edit them.
+`db.table::<Order>()?` resolves the model's mapping. `db.named_table::<Order>("purchases")?` gives the host the final say. Construction checks every declared path before flattening required `#[value]` fields. [A book with nested details](../../poc/0/relational/tests/records.rs) can be saved, edited and filtered without Media. Skipped fields and nullable nested leaves are refused. Flattening those shapes could turn an absent value into a fabricated one.
 
 - `table.verify().await?` inspects the catalog without changing the schema.
 - `table.ensure().await?` explicitly creates a missing table for a host with no required rules. To install rules from the start use `table.ensure_with(&policy).await?`.

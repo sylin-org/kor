@@ -29,6 +29,35 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Check that a mapping can account for every declared leaf, including
+/// fields omitted by the query derive. The returned columns are owned
+/// content. A provider must preserve their bytes or refuse the mapping.
+pub fn owned_content<T: crate::Entity>() -> Result<Vec<FieldId>, Error> {
+    let columns = &T::schema().columns;
+    let paths = T::declared_paths();
+    if columns.len() != paths.len() || columns.len() > u16::MAX as usize {
+        return Err(Error::Schema);
+    }
+    let content = super::content_fields::<T>();
+    for (index, (column, declared)) in columns.iter().zip(&paths).enumerate() {
+        // A physical provider may separate a verified binary slot from its
+        // bytes. A UUID with a matching name alone never earns that right.
+        let path = if content.contains(&FieldId(index as u16)) {
+            declared.strip_suffix(&["bytes"]).ok_or(Error::Schema)?
+        } else {
+            declared.as_slice()
+        };
+        if !path
+            .iter()
+            .copied()
+            .eq(column.path.iter().map(|s| s.trim_start_matches("r#")))
+        {
+            return Err(Error::Schema);
+        }
+    }
+    Ok(content)
+}
+
 /// Metadata and model fields of [`Stored`], each in decoder order.
 /// Check path and provenance before assigning any provider-specific names.
 pub fn fields<T: HasKey>() -> Result<(Vec<FieldId>, Vec<FieldId>), Error> {

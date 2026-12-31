@@ -141,6 +141,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [Reading the exact version](../plans/prototype.md#p3-content-integrity) needs an independent check when the object store and catalog can disagree. A version number and length both survived a same-length file replacement. The relational binding now records a checksum in the transaction that owns the reference.
 
+[An independently saved picture](../plans/prototype.md#p4-ownership-evidence) joins Media and Data. A host supplies a table for `Artwork` and chooses placement for its image bytes. An embedded picture needs no separate catalog entry. An exhibition that selects a work needs only its ID. A query over dimensions has no dependency on decoding the PNG.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.

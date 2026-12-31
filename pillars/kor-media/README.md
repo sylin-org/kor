@@ -44,3 +44,27 @@ cargo test --locked -p kor-media
 cargo test --locked -p kor-media --no-default-features
 cargo tree --locked -p kor-media --no-default-features --edges normal,build
 ```
+
+## Save the picture or the work that owns it
+
+Enable `library` to keep a PNG with its title and dimensions. The [picture](src/library.rs) is an ordinary embedded value. Saving a handbill with a picture creates a handbill. Save the picture itself when you want a work you can find again independently.
+
+```rust
+# #[cfg(feature = "library")]
+# async fn exhibit(bytes: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
+use kor_media::library::{Artwork, Picture};
+use kor_data::Record;
+
+let cover = Picture::from_png("North", bytes)?;
+let work = cover.save().await?;
+let found = Artwork::require(work.id).await?;
+let original = found.image.open().await?;
+let labels = Artwork::query(|a| a.image.width > a.image.height)
+    .select(|a| a.image.title).all().await?;
+# Ok(())
+# }
+```
+
+The [host](../../poc/0/assets/README.md) chooses where the bytes live. The catalog uses Data's ordinary identity, query and edit operations. `Picture::save` borrows the value. Your next line can still render the whole handbill. It shares fresh encoded bytes and copies an observed version into the new owner's care. Neither case encodes the PNG again. A refused save returns the proposed artwork, including its generated ID.
+
+`Picture::encode(title, &image)` starts from pixels. `open` checks the stored dimensions against the decoded image. The library feature needs Data and PNG support. Media still has no database driver or Storage dependency.

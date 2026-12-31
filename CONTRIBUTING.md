@@ -144,6 +144,10 @@ Run the [placement checks](poc/0/placement/README.md#run-the-checks) with the in
 
 The same Storage builds include the [process interruption tests](poc/0/placement/README.md#interrupt-the-save-or-move). Run the file adapter's tests with both feature sets as well. Keep the temporary database, directory and all child processes private to the test.
 
+### Test owned pictures and catalog entries
+
+Run the [asset tests](poc/0/assets/README.md) and `cargo test --locked -p kor-media --features library`. Check the tree of `kor-media` separately. The library feature needs Data. Placement and a concrete database belong to the host.
+
 ### Other checks
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.

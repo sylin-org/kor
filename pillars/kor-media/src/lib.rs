@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+#[cfg(feature = "library")]
+pub mod library;
+
 use image::error::{ParameterError, ParameterErrorKind};
 use image::imageops::FilterType;
 pub use image::{DynamicImage as Image, GenericImageView, ImageError, RgbaImage};

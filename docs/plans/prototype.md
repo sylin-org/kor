@@ -81,7 +81,11 @@ flowchart TD
     Private --> Interrupted
     Interrupted --> Relocate["Move one field without a domain write"]
     Relocate --> Asset["P4 · Stored assets and references"]
-    Media --> Asset
+    Media --> Picture["Named picture with dimensions and bytes"]
+    Inline --> Nested["Verify embedded field paths"]
+    Nested --> Picture
+    Picture --> Asset
+    Asset --> Choice["P5 · Choose where to save new work"]
 ```
 
 ## P1 · Separate the two small beginnings
@@ -333,6 +337,14 @@ Combine the Media branch with P2 and P3. Run each case with inline and external 
 Give two works identical bytes and different titles. Change one title. Check the other, then query their dimensions without fetching either payload. Inspect what LinqR can query and what a particular answer may include. Repeat with two binary fields on one entity and move only one to external storage.
 
 Decide whether the second case can reuse a managed asset or needs a smaller public reference. Compare both against actual reads and edits. Reject an additional universal identity if the existing ones suffice.
+
+### P4 ownership evidence
+
+The [three-process application](../../poc/0/assets/README.md) uses [`Picture` and `Artwork`](../../pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it). Saving a handbill leaves the catalog empty. Saving a picture borrows it and creates a work with the same bytes. An exhibition keeps only the work's ordinary ID. Changing its selection leaves the two titles and identities independent even when their PNGs match. No extra asset identifier was necessary.
+
+A permit withheld the image bytes. The caller could filter on width and height and read titles, but could not retrieve the full work. Title edits and label reads made zero payload selections. Reopening three pictures and checking both the exact PNG and the decoded pixels made six explicit selections. Moving a cover left the proof in the database. The [application tests](../../poc/0/assets/tests/pictures.rs) repeat these checks across SQLite and PostgreSQL, with and without a file library.
+
+The reusable change is smaller than the example. [Data checks declared paths](../../pillars/kor-data/src/provider/managed.rs) before either family chooses a layout. A [book](../../poc/0/relational/tests/records.rs) uses the same nested mapping without a picture, a codec or Storage. Existing relational adapters needed no changes. Removing `library` still leaves thumbnail generation. Removing `png` still leaves borrowed pixel operations. An optional nested object remains a separate representation question.
 
 ## P5 · Give authors control over destination
 

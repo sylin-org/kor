@@ -741,6 +741,9 @@ name = "kor-media"
 version = "0.0.0"
 dependencies = [
  "image",
+ "kor",
+ "kor-data",
+ "linqr",
 ]
 
 [[package]]

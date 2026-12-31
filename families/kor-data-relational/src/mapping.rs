@@ -74,15 +74,16 @@ impl Database {
         &self,
         name: impl Into<String>,
     ) -> Result<Table<T>, Error> {
-        // A skipped field would decode to its default. Until there is a
-        // separate persisted representation, accept complete flat rows only.
-        let columns = &T::schema().columns;
-        if columns.len() != T::DECLARED_FIELDS.len()
-            || columns.iter().zip(T::DECLARED_FIELDS).any(|(column, field)| {
-                !matches!(column.path.as_slice(), [leaf] if leaf.trim_start_matches("r#") == *field)
-            })
+        let content =
+            kor_data::provider::managed::owned_content::<T>().map_err(|_| Error::Incomplete)?;
+        // Required embedded values flatten safely. An absent parent needs
+        // a presence convention distinct from each nullable leaf.
+        if T::schema()
+            .columns
+            .iter()
+            .any(|c| c.required_in().is_some() || (c.path.len() > 1 && c.nullable))
         {
-            return Err(Error::Incomplete);
+            return Err(Error::Unsupported);
         }
         crate::read::fields::<T>()?;
         let name = name.into();
@@ -138,7 +139,6 @@ impl Database {
             unique.push(vec![TENANT.into(), name]);
         }
         unique.sort();
-        let content = kor_data::provider::content_fields::<T>();
         for id in &content {
             let column = &columns[2 + usize::from(id.0)];
             if !cfg!(feature = "blob")

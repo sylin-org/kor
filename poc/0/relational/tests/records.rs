@@ -44,6 +44,34 @@ struct Incomplete {
     private: String,
 }
 
+#[value]
+struct Credits {
+    by: String,
+    #[linqr(skip)]
+    _note: String,
+}
+
+#[entity]
+struct Work {
+    credit: Credits,
+}
+
+#[value]
+struct Details {
+    title: String,
+    pages: u64,
+}
+
+#[entity]
+struct Book {
+    details: Details,
+}
+
+#[entity]
+struct Draft {
+    details: Option<Details>,
+}
+
 async fn save<T: Record>(value: T) -> Result<Tracked<T>, kor_data::Refused<T>> {
     value.save().await
 }
@@ -60,6 +88,39 @@ async fn contract(db: Database) -> Test {
         .private,
         "kept"
     );
+    assert!(matches!(
+        db.table::<Work>(),
+        Err(kor_data_relational::Error::Incomplete)
+    ));
+    assert!(matches!(
+        db.table::<Draft>(),
+        Err(kor_data_relational::Error::Unsupported)
+    ));
+    let books = db.table::<Book>()?;
+    books.ensure().await?;
+    let library = App::builder().store(books).build()?;
+    library
+        .scope(async {
+            let saved = new!(Book {
+                details: Details {
+                    title: "The Book".into(),
+                    pages: 12
+                }
+            })
+            .save()
+            .await?;
+            let mut loaded = Book::require(saved.id).await?;
+            assert_eq!(loaded.details.title, "The Book");
+            loaded.details.pages += 1;
+            loaded.save().await?;
+            let titles = Book::query(|b| b.details.pages > 12)
+                .select(|b| b.details.title)
+                .all()
+                .await?;
+            assert_eq!(titles, ["The Book"]);
+            Test::Ok(())
+        })
+        .await??;
     let items = || db.named_table::<Todo>("work_items");
     let countries = || db.named_table::<Country>("country list");
     items()?.ensure().await?;

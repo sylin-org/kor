@@ -49,14 +49,9 @@ impl Layout {
         if schema.key != T::KEY_FIELDS || schema.key.is_empty() {
             return Err(Error::Schema);
         }
-        let paths = T::declared_paths();
-        if paths.len() != schema.columns.len()
-            || !paths.iter().zip(&schema.columns).all(|(declared, col)| {
-                declared
-                    .iter()
-                    .copied()
-                    .eq(col.path.iter().map(|s| s.trim_start_matches("r#")))
-            })
+        if !managed::owned_content::<T>()
+            .map_err(|_| Error::Incomplete)?
+            .is_empty()
         {
             return Err(Error::Incomplete);
         }

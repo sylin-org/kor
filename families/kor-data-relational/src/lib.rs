@@ -126,7 +126,7 @@ impl std::fmt::Display for Error {
             Self::Busy => "A competing transaction prevented the operation. Retry the whole operation.",
             Self::Unavailable => "Could not access this store. Check its location and credentials.",
             Self::InvalidValue => "A value is outside the supported column domain.",
-            Self::Incomplete => "Map every declared field to one column. This binding cannot yet store skipped or nested fields.",
+            Self::Incomplete => "This mapping cannot preserve every declared field. Check for skipped or unrecognized values.",
             Self::Unsupported => "This operation needs a capability the binding cannot supply.",
             Self::Schema => "The catalog does not match the requested mapping. Verify the table before writing.",
             Self::UnknownCommit => "The commit result is unknown. Check the original operation before retrying.",

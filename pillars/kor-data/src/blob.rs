@@ -45,6 +45,12 @@ enum Content {
     Stored(Arc<OnceLock<Reader>>),
 }
 
+impl From<Arc<[u8]>> for Blob {
+    fn from(bytes: Arc<[u8]>) -> Self {
+        Self::new(bytes)
+    }
+}
+
 impl From<Vec<u8>> for Blob {
     fn from(bytes: Vec<u8>) -> Self {
         Self::new(bytes.into())

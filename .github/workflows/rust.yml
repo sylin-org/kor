@@ -141,6 +141,15 @@ jobs:
           cargo test --locked -p p2-placement
           cargo +1.89.0 test --locked -p p2-placement --features storage
           cargo test --locked -p p2-placement --features storage
+      - name: Save owned pictures and select artwork
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p4-assets)
+          cargo +1.89.0 test "${args[@]}"
+          cargo test "${args[@]}"
+          cargo +1.89.0 test "${args[@]}" --features storage
+          cargo test "${args[@]}" --features storage
+          tree=$(cargo tree --locked -p kor-media --features library --edges normal,build --prefix none)
+          if grep -Eq '^(kor-storage|kor-data-relational|rusqlite|postgres|mongodb) ' <<< "$tree"; then exit 1; fi
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |
@@ -179,6 +188,13 @@ jobs:
       - name: Restart both layouts on both databases
         run: |
           args=(--manifest-path poc/0/Cargo.toml --locked -p p2-placement --all-features)
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings
+
+      - name: Verify image ownership and placement on both engines
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p4-assets --all-features)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings
