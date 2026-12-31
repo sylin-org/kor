@@ -257,6 +257,10 @@ Record the mapping and every dependency required by each host. Reject a design t
 
 Test the [family default for object copy](../architecture/capability-families.md#what-a-default-may-promise) with a real filesystem store. Copy the same immutable version by streaming and by the filesystem's native copy operation. Verify bytes, promised metadata and destination behavior. Request a condition neither path can enforce and confirm the destination stays untouched. Removing the native optimization should leave the public copy call usable for the contracts the streamed path supports.
 
+### P2 copy evidence
+
+[Storage](../../pillars/kor-storage/README.md) takes a reader, a fresh version and a library. The [file provider](../../adapters/kor-storage-file/README.md) supplies the directory identity, the conditional publication and an optional native copy. The [two feature builds](../../poc/0/storage/README.md) use the same caller. On Rust 1.89 and stable the native operation opened zero streams through the provider. Removing the shortcut cost one open per attempt and preserved the bytes, length and collision behavior. An explicit same-binding requirement rejected a reopened directory and a different directory before either side did I/O. The provider tests also inject a read error after a prefix and race two first openers.
+
 ## P3 · Interrupt a save across two stores
 
 Interrupt P2 at the boundaries where different owners can disagree. Test the [proposed publication sequence](../study/value-placement.md#what-happens-when-a-save-fails) against a real restart.

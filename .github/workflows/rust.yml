@@ -122,6 +122,16 @@ jobs:
           cargo +1.89.0 test --locked --workspace
           cargo test --locked --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Copy immutable objects with and without native copy
+        run: |
+          for flag in '' '--no-default-features'; do
+            cargo +1.89.0 test --locked -p kor-storage-file $flag
+            cargo test --locked -p kor-storage-file $flag
+            cargo +1.89.0 test --locked --manifest-path poc/0/Cargo.toml -p p2-storage $flag
+            cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-storage $flag
+          done
+          tree=$(cargo tree --locked -p kor-storage --edges normal,build --prefix none)
+          if grep -Eq '^(kor|kor-storage-file|kor-data|linqr) ' <<< "$tree"; then exit 1; fi
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |

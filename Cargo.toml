@@ -4,9 +4,11 @@ members = [
     "core/kor-macros",
     "pillars/kor-data",
     "pillars/kor-media",
+    "pillars/kor-storage",
     "families/kor-data-relational",
     "families/kor-data-document",
     "adapters/kor-data-mongodb",
+    "adapters/kor-storage-file",
     "adapters/kor-data-postgres",
     "adapters/kor-data-sqlite",
 ]

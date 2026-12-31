@@ -133,6 +133,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [A second family](../plans/prototype.md#p1c-dependencies) needs the same managed mapping from domain paths to a scoped question. The `store` feature on Data provides that step without selecting a dialect. [The same caller](../plans/prototype.md#p1c-document-evidence) now works with a document collection. Its native query returns only the requested title. The document family checks nested value paths and MongoDB enforces the required shape. Neither SQL family code nor SQL drivers enter the document build.
 
+[Immutable publication](../plans/prototype.md#p2-copy-evidence) stands alone. A provider that can open a version and conditionally publish a new one inherits streamed copy. The filesystem can replace the transfer within one binding. No part of this operation needs Data or Media.
+
 Field placement can now start with a narrower question. Which operation needs to open the bytes, and which owner can publish a new version? A title projection needs no content reader. A full record edit must preserve its content.
 
 ## App establishes the root scope

@@ -1,0 +1,21 @@
+[package]
+name = "p2-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native-copy"]
+native-copy = ["kor-storage-file/native-copy"]
+
+[dependencies]
+tempfile = "3"
+
+[dev-dependencies]
+kor-storage = { path = "../../../pillars/kor-storage" }
+kor-storage-file = { path = "../../../adapters/kor-storage-file", default-features = false }
+futures-executor = "0.3"
+
+[lints]
+workspace = true

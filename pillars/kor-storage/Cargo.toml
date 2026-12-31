@@ -1,0 +1,15 @@
+[package]
+name = "kor-storage"
+version = "0.0.0"
+description = "Immutable object storage and streamed copies for KoR Prelude"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+blocking = "1.7"
+
+[lints]
+workspace = true

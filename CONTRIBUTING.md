@@ -134,6 +134,10 @@ The first helper command builds PostgreSQL alone. The second builds both adapter
 
 Use the [MongoDB fixture](poc/0/document/README.md#run-the-checks). The driver needs a replica set for managed writes. The helper supplies one on a disposable local server. The application cases in [p1-records](poc/0/records/src/lib.rs) run unchanged here and on both relational engines. Keep `p1-document` free of SQL dependencies. Check the provider's native operations separately.
 
+### Test immutable objects
+
+Run the [copy checks](poc/0/storage/README.md) and `cargo test --locked -p kor-storage-file` with and without `--no-default-features`. A real directory is enough. Keep both the caller and provider independent of Data.
+
 ### Other checks
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.
