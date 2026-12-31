@@ -84,6 +84,8 @@ cargo test --locked --manifest-path "$manifest" --workspace --all-features
 cargo clippy --locked --manifest-path "$manifest" --workspace --all-targets --all-features -- -D warnings
 ```
 
+For a [declared write](pillars/kor-data/README.md#declare-a-write), run the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. Then run `python -B scripts/check_prototype.py --mutate --postgres`. This cuts the examples out of a disposable workspace and checks that the remaining tests fail when each responsibility is removed. The PostgreSQL checks use Docker.
+
 For [F11](docs/plans/foundation.md#f11-verification), [run the same program](scripts/subtraction/retained.rs) against a disposable copy of the library with the examples omitted. [The check](scripts/check_subtraction.py) tests the renderer as an independent Cargo package and removes optional sources only inside that copy. It verifies the target dependency tree at each step. Run after the all-features build.
 
 ```sh

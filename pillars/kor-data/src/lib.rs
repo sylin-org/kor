@@ -26,9 +26,36 @@ use std::any::type_name;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
+use kor::{AppBuilder, Contribution, Module, Provider, Scope, ScopeError, assemble, provide};
 use linqr::HasKey;
-use linqr::policy::{Policy, RuleError};
+use linqr::policy::Policy;
+
+/// Declare that an operation saves `T`. The host checks for one writable
+/// store when it builds, without running the operation or opening a connection.
+/// Pass the function item itself so errors can name the operation.
+#[track_caller]
+pub fn writes<T: HasKey>(operation: impl Copy + Send + Sync + 'static) -> Module {
+    #[track_caller]
+    fn declare<T: HasKey, F: Copy + Send + Sync + 'static>(operation: F) -> Module {
+        #[derive(Clone, Copy)]
+        struct Operation<F>(F);
+        Module::new()
+            .local(requires_writer::<T>(Operation(operation)))
+            .require::<Operation<F>>()
+    }
+    declare::<T, _>(operation)
+}
+
+/// Offer a choice that needs a writable store when selected. For example,
+/// use `requires_writer::<Photo>(Edition::Original)` for one named alternative.
+/// [`writes`] makes the requirement unconditional when its module participates.
+pub fn requires_writer<T: HasKey>(choice: impl Copy + Send + Sync + 'static) -> Provider {
+    provide(move |_: &Writer<T>| choice)
+}
+
+// Keep the input private. Only store() can offer the writer used by Record::save.
+// A factory that promises a future writer must not satisfy a fixed requirement.
+struct Writer<T: HasKey>(Arc<dyn provider::Write<T>>);
 
 /// Choose the models managed by this application.
 pub trait Manage {
@@ -40,6 +67,13 @@ pub trait Manage {
 
     /// Read and write through one binding. The host owns the rules for T.
     fn store<T: HasKey>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self;
+
+    /// Keep the same binding available to the host, for example to check its
+    /// schema against the rules assembled during build.
+    fn store_shared<T: HasKey>(
+        self,
+        store: Arc<impl provider::Read<T> + provider::Write<T>>,
+    ) -> Self;
 }
 
 // A build creates a fresh slot for each registration. The assembly supplies
@@ -69,26 +103,42 @@ impl Manage for AppBuilder {
 
     #[track_caller]
     fn store<T: HasKey>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self {
-        let store = Arc::new(store);
-        self.manage::<T>().context(record::Source::<T> {
-            read: store.clone(),
-            write: Some(store),
-        })
+        self.store_shared(Arc::new(store))
+    }
+
+    #[track_caller]
+    fn store_shared<T: HasKey>(
+        self,
+        store: Arc<impl provider::Read<T> + provider::Write<T>>,
+    ) -> Self {
+        let writer = Writer::<T>(store.clone());
+        self.manage::<T>()
+            .context(record::Source::<T> {
+                read: store,
+                write: Some(writer.0.clone()),
+            })
+            .with(writer)
     }
 
     #[track_caller]
     fn manage<T: HasKey>(self) -> Self {
+        // Fixed consumers get to report ambiguous inputs first. Assembly
+        // still rejects duplicate registrations without any consumers.
+        let duplicate = self.values::<Binding<T>>().next().is_some();
         let binding = Arc::new(OnceLock::new());
         self.context(Binding::<T>(binding.clone()))
+            .with(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
+                if duplicate {
+                    return Err(format!("Register {} only once per host.", type_name::<T>()).into());
+                }
                 let combined = parts
                     .iter()
                     .try_fold(Policy::new(), |rules, part| rules.and(part.value))?;
                 let rules = Arc::new(combined);
                 assert!(binding.set(rules.clone()).is_ok(), "assembled twice");
-                Ok::<_, RuleError>(Rules(rules))
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Rules(rules))
             }))
-            .require::<Rules<T>>()
     }
 }
 

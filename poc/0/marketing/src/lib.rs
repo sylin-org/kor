@@ -64,6 +64,11 @@ impl Campaign {
     }
 }
 
+/// Opt in to saving campaign originals. Making a layout needs no module.
+pub fn module() -> kor::Module {
+    kor_data::writes::<Artwork>(Campaign::render_and_save_original).package(kor::package!())
+}
+
 /// Recover the proposed layout on a rendering error, or the exact artwork
 /// proposal and its generated identity on a refused save.
 pub enum ReleaseError {

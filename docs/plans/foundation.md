@@ -54,7 +54,7 @@ flowchart TD
     Calls --> Review["P7.1c · Compare with direct calls"]
     Outside --> Review
     Review --> Pref["P7.2 · Change one preference"]
-    Review --> Need["P7.3 · Supply the selected operation"]
+    Review --> Need["P7.3 · Check the writer an operation needs"]
     Pref --> Subtract["P8 · Remove the examples"]
     Need --> Subtract
 ```
@@ -114,7 +114,7 @@ The four waves closed under the seven laws in force at the time. The added rows 
 | F8–F10, reactions and explanation | Clear a report on departure. Then change the request to require confirmed recovery. | Demonstrate the difference with unknown readiness, an existing outage and lost authority. Explain what a bare `when` guarantees and when the caller needs immediate registration confirmation. |
 | F12.0–F12.3, independent authors | Add a third route, report which one won, then remove it. | Compare the host's own warning list with a general question about selected inputs. Keep policy in the contributor. Show what can be learned without resolving a deferred input. |
 
-Use [P7.1](prototype.md#p71-write-the-first-attempt) to select the cases that matter to current callers. [P7.2](prototype.md#p72-results) used the existing typed scope to let a caller override a contributor's default. Both picture and recording authors kept selection in Data. [P7.3](prototype.md#p73-let-the-host-satisfy-the-request) separately challenges installation. Try ordinary Rust and existing contracts first. Change the smallest owner that can serve the second caller. For a Core change, reproduce the failure outside the workspace, rerun the affected wave and remove both examples. A successful experiment can end with no Core diff.
+Use [P7.1](prototype.md#p71-write-the-first-attempt) to select the cases that matter to current callers. [P7.2](prototype.md#p72-results) used the existing typed scope to let a caller override a contributor's default. Both picture and recording authors kept selection in Data. [P7.3](prototype.md#p73-results) used a local provider and a required input for an operation, then the existing deferred selection for a later choice. Data owns the writer declaration. The relational family checks installed requirements. Neither change needed new Core behavior. Try ordinary Rust and existing contracts first. Change the smallest owner that can serve the second caller. For a Core change, reproduce the failure outside the workspace, rerun the affected wave and remove both examples. A successful experiment can end with no Core diff.
 
 ### What the foundation owes an async caller
 

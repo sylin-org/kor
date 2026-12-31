@@ -29,7 +29,9 @@ async fn work(db: Database) -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-A file-backed host calls `work(kor_data_sqlite::sqlite(path)).await?`. A local server host calls `work(kor_data_postgres::postgres(config)).await?`. The [PostgreSQL adapter](../../../adapters/kor-data-postgres/README.md) uses a trusted local server without TLS. Provisioning is explicit. A process opening a provisioned store can omit `ensure_with`. The [writer requirements](../../../families/kor-data-relational/README.md#choose-a-table) still apply to every managed write.
+A file-backed host calls `work(kor_data_sqlite::sqlite(path)).await?`. A local server host calls `work(kor_data_postgres::postgres(config)).await?`. The [PostgreSQL adapter](../../../adapters/kor-data-postgres/README.md) uses a trusted local server without TLS. Provisioning is explicit. A process opening a provisioned store can call `table.verify_with(&completion).await?` to check it without creating tables. The [approval test](tests/approval.rs) includes a matching legacy table with no writer agreement. The [writer requirements](../../../families/kor-data-relational/README.md#choose-a-table) still apply to every managed write.
+
+The [task writer](tests/writer.rs) declares `kor_data::writes::<Todo>(add_task)`. Omitting the store or supplying two writers names `add_task` and `Todo` before SQLite creates a file.
 
 For read access only, choose `App::builder().read_from(table).build()?`. Use `Todo::records().ask(&Todo::pending().all()).await?` to reuse a question defined by the domain. [Data](../../../pillars/kor-data/README.md) resolves the active host and tenant on first poll.
 

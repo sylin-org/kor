@@ -69,6 +69,24 @@ pub(crate) fn install(
     Ok(())
 }
 
+/// Observe the installed contract without taking a writer's lock.
+pub(crate) fn inspect(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    expected: &[u8],
+) -> Result<(), Error> {
+    if session.columns("__kor_writers")?.is_empty() {
+        return Err(Error::Incompatible);
+    }
+    let sql = match dialect {
+        Dialect::SqliteHeadless => "SELECT required FROM __kor_writers WHERE model = ?1",
+        Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1",
+        _ => return Err(Error::Unsupported),
+    };
+    verify(session, sql, table, expected)
+}
+
 pub(crate) fn check(
     session: &mut dyn Session,
     dialect: Dialect,

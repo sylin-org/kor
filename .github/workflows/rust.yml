@@ -164,12 +164,24 @@ jobs:
       - name: Compose independent contributors and compare print paths
         working-directory: poc/0
         run: |
-          args=(--locked -p p7-poster -p p7-marketing -p p7-press -p p7-sound -p p7-exhibit)
+          args=(--locked -p p7-poster -p p7-marketing -p p7-press -p p7-sound -p p7-exhibit -p p7-studio)
           cargo +1.89.0 test "${args[@]}"
           cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings
           tree=$(cargo tree --locked -p p7-marketing -p p7-sound --edges normal,build --prefix none)
           if grep -Eq '^(kor-ai|kor-data-relational|kor-storage-file|p6-illustrator|p7-exhibit) ' <<< "$tree"; then exit 1; fi
+      - name: Render a proof and check optional originals without a driver
+        working-directory: poc/0
+        run: |
+          args=(--locked -p p7-studio --no-default-features)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          if grep -Eq '^p7-marketing ' <<< "$tree"; then exit 1; fi
+          for flag in '' '--features originals'; do
+            tree=$(cargo tree "${args[@]}" $flag --prefix none)
+            if grep -Eq '^(kor-ai|p1-relational|kor-data-relational|kor-data-sqlite|kor-data-postgres|rusqlite|postgres) ' <<< "$tree"; then exit 1; fi
+            cargo +1.89.0 test "${args[@]}" $flag
+            cargo test "${args[@]}" $flag
+          done
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |
@@ -240,11 +252,17 @@ jobs:
 
       - name: Verify campaign destinations and recording reads on both engines
         run: |
-          args=(--manifest-path poc/0/Cargo.toml --locked -p p7-marketing -p p7-sound --all-features)
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p7-marketing -p p7-sound -p p7-studio --all-features)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings
 
+      - name: Host two independent catalogs on PostgreSQL alone
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p7-studio --no-default-features --features postgres)
+          tree=$(cargo tree "${args[@]}" --prefix none)
+          if grep -Eq '^(kor-data-sqlite|rusqlite|libsqlite3-sys) ' <<< "$tree"; then exit 1; fi
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
       - name: Check the inference example without installing a model
         run: |
           args=(--manifest-path poc/0/Cargo.toml --locked -p p6-captions -p p6-illustrator)

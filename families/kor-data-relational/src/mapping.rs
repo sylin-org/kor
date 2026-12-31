@@ -211,10 +211,7 @@ impl Layout {
                 session.execute(&work.create(dialect), &[])?;
             }
         }
-        self.verify(session)?;
-        for work in auxiliary {
-            work.verify(session)?;
-        }
+        self.verify_all(session, &auxiliary)?;
         if missing {
             contract::install(session, dialect, &self.name, required)?;
             Ok(SchemaChange::Created)
@@ -261,6 +258,14 @@ impl Layout {
         )
     }
 
+    fn verify_all(&self, session: &mut dyn Session, auxiliary: &[Layout]) -> Result<(), Error> {
+        self.verify(session)?;
+        for table in auxiliary {
+            table.verify(session)?;
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, session: &mut dyn Session) -> Result<(), Error> {
         let columns = session.columns(&self.name)?;
         if columns.len() != self.columns.len() || !self.columns.iter().all(|c| columns.contains(c))
@@ -299,17 +304,27 @@ impl<T: HasKey> Table<T> {
         &self.layout.name
     }
 
-    /// Check a table owned by somebody else. Never issue DDL.
+    /// Check the physical layout without requiring a managed writer.
     pub async fn verify(&self) -> Result<(), Error> {
         let layout = self.layout.clone();
         let auxiliary = self.auxiliary()?;
         self.db
-            .run(move |session| {
-                layout.verify(session)?;
-                for table in auxiliary {
-                    table.verify(session)?;
-                }
-                Ok(())
+            .run(move |session| layout.verify_all(session, &auxiliary))
+            .await
+    }
+
+    /// Check the layout and installed writer contract in one read snapshot.
+    /// This never creates tables or installs rules. Each subsequent write
+    /// still checks the active contract inside its own transaction.
+    pub async fn verify_with(&self, policy: &Policy<T>) -> Result<(), Error> {
+        let layout = self.layout.clone();
+        let auxiliary = self.auxiliary()?;
+        let required = self.requirements(policy)?;
+        let dialect = self.db.dialect;
+        self.db
+            .snapshot(move |session| {
+                layout.verify_all(session, &auxiliary)?;
+                contract::inspect(session, dialect, &layout.name, &required)
             })
             .await
     }

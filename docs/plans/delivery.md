@@ -147,7 +147,7 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 
 #### Composition in M0.3
 
-**Acceptance plan.** The [P7 probes](prototype.md#what-p7-hands-to-the-four-stars) stop at two hosts and the inputs a contributor can declare. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [today's single binding](../../pillars/kor-data/src/lib.rs#L62-L92) as the control. Use real stores provisioned by the host.
+**Acceptance plan.** [P7.3](prototype.md#p73-results) checked one fixed writer per model in two concurrent hosts. A deferred choice selects an operation. It leaves each host’s store in place. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [today's single binding](../../pillars/kor-data/src/lib.rs#L95-L121) as the control. Use real stores provisioned by the host.
 
 Use the same typed composition with `app.with(domain)` and the F7.1 convention. Bind policies and enforced relationships independently of publication. Install the staffing relationship once. Derive the required contracts for both writers. Reject missing or ambiguous fixed owners at build. Check decisions that depend on a call when the relevant facts are available.
 
@@ -258,7 +258,7 @@ Give a team an HTTP API, live updates over SSE and MCP tools from the operations
 
 > Give the team a REST API for its task list. Later, let supervisors assign a ticket from their branch queue.
 
-Reproduce the small authoring cost of [Koan's controller](../architecture/capability-graph.md#source-evidence). Use the [M0.3 app](#composition-in-m03) and a separate Todo resource. Keep the same domain, scope requirements, providers and Data operations. Start with no public routes or tools. Today's [`manage::<T>()`](../../pillars/kor-data/src/lib.rs#L34-L91) assembles policy and is already called by `store` and `read_from`. The [one-line REST sketch](../study/serving.md#what-an-application-author-should-experience) sets an authoring budget. Its spelling is open. Publication must neither register Data twice nor grant a caller access.
+Reproduce the small authoring cost of [Koan's controller](../architecture/capability-graph.md#source-evidence). Use the [M0.3 app](#composition-in-m03) and a separate Todo resource. Keep the same domain, scope requirements, providers and Data operations. Start with no public routes or tools. Today's [`manage::<T>()`](../../pillars/kor-data/src/lib.rs#L95-L143) assembles policy and is already called by `store` and `read_from`. The [one-line REST sketch](../study/serving.md#what-an-application-author-should-experience) sets an authoring budget. Its spelling is open. Publication must neither register Data twice nor grant a caller access.
 
 | Step | What the author decides | Acceptance |
 | --- | --- | --- |

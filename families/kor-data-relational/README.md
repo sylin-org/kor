@@ -6,7 +6,8 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 `db.table::<Order>()?` resolves the model's mapping. `db.named_table::<Order>("purchases")?` gives the host the final say. Construction checks every declared path before flattening required `#[value]` fields. [A book with nested details](../../poc/0/relational/tests/records.rs) can be saved, edited and filtered without Media. Skipped fields and nullable nested leaves are refused. Flattening those shapes could turn an absent value into a fabricated one.
 
-- `table.verify().await?` inspects the catalog without changing the schema.
+- `table.verify().await?` checks the physical layout. It accepts a matching table managed outside KoR.
+- `table.verify_with(&policy).await?` also checks the installed writer requirements in the same read snapshot. A missing table, a [different required rule](../../poc/0/relational/tests/approval.rs) or a [different library behind the same name](../../poc/0/marketing/tests/approval.rs) fails the check. Neither verification method creates tables or adopts a legacy table. Opening SQLite can create the database file.
 - `table.ensure().await?` explicitly creates a missing table for a host with no required rules. To install rules from the start use `table.ensure_with(&policy).await?`.
 - Reopening an existing managed table checks the mapping and the stored writer requirements. To change a requirement use `table.change_rules(&old, &new).await?`. Audit existing rows separately.
 

@@ -67,7 +67,7 @@ flowchart TD
 
 Start with a request. “Show me a proof” and “keep the artwork” can use the same picture. Only the second asks for a write. Under [law eight](../../VISION.md#make-intent-executable-in-practice), a caller should be able to tell which work an expression requests, even when several contributors cooperate.
 
-This graph follows **operations**. An arrow points from a supplied capability or result to a consumer. A working path through ordinary Rust needs no module registration. The dashed edge is the [open composition experiment](../plans/prototype.md#p73-let-the-host-satisfy-the-request).
+This graph follows **operations**. An arrow points from a supplied capability or result to a consumer. A working path through ordinary Rust needs no module registration. [P7.3](../plans/prototype.md#p73-results) adds an optional check for a host that promises to save originals.
 
 ```mermaid
 flowchart TD
@@ -84,7 +84,10 @@ flowchart TD
     Catalog --> Save
     Choice --> Binding["Separate Poster binding"]
     Binding --> Composition
-    Requirements["Contributors declare what selected operations need"] -.-> Catalog
+    Required["Marketing declares that saving originals writes Artwork"] --> Check["Host checks for one writer at build"]
+    Catalog --> Check
+    Catalog --> Verify["Relational checks installed layout and writer on request"]
+    Approval["Host approves creation"] --> Create["Relational provisions a missing table"]
 ```
 
 [The exhibit](../../poc/0/exhibit/src/main.rs) supplies the catalog explicitly. [Press](../../poc/0/press/src/lib.rs) runs after the host has gone away. Saving a Poster is an independent branch. [Sound](../../poc/0/sound/README.md) reaches Data through a value and a blob without depending on any of these image operations. Keep those paths independent.
@@ -95,7 +98,7 @@ flowchart TD
 | --- | --- | --- |
 | “Render this picture.” | Poster owns layout. Media owns opening a picture. | Fresh pixels need no running host, generator or writer. A stored picture uses its recorded reader. |
 | “Use press unless I choose another gallery.” | Marketing offers a preference. The caller can override it. Data resolves the requested name and the family checks the binding. | [P7.2](../plans/prototype.md#p72-results) checks the same behavior with a recording. A missing name fails. A fresh host can reconcile a lost reply by ID, tenant and version. |
-| “Make this operation available in my app.” | The contributor knows the typed inputs. The host knows approved routes. Only a family understands its physical schema. | Try F3 binding, F6.1 locality and F12.1 assembly with a second host. Validate known requirements without connecting. Make permission to create or change storage explicit. Check dynamic facts at use. |
+| “Make this operation available in my app.” | The contributor knows the typed inputs. The host knows approved routes. Only a family understands its physical schema. | [Two hosts](../../poc/0/studio/README.md) check a declared writer without connecting. A deferred choice is checked at selection. Verification reads the installed contract. Creation requires a separate call. |
 | “Explain why my request failed.” | The operation owns its refusal. The scope knows whether work ran. The host knows the chosen input and origin. | Preserve the exact recoverable proposal, identify the author's next decision and keep an unknown commit distinct from a refusal. |
 
 This changes how we [revisit the foundation](../plans/foundation.md#revisit-the-foundation-from-the-call-site). Begin at the public call and walk backwards until an author has to repeat a decision. Try the fix there. A graph of declarations can explain explicit inputs. It cannot infer which functions a Rust body will call. Importing an image type must never authorize inference or schema creation.

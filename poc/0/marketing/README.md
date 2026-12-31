@@ -24,6 +24,10 @@ Use `Campaign::new("Night Market")` to follow the application's ordinary placeme
 
 The [campaign](src/lib.rs) asks [Poster](../poster/README.md) to render before it saves anything. It catalogs only the original artwork. Another contributor can use the returned page, poster or editable catalog entry independently. A failed render returns the proposed poster. A failed save returns the proposed artwork, including its generated ID. Reconcile an unknown commit by that ID before retrying.
 
+## Offer to save originals
+
+Call `campaign.poster(picture).render().await?` for a proof. It needs no module. A host that promises to save originals can install `p7_marketing::module()`. Marketing declares `kor_data::writes::<Artwork>(Campaign::render_and_save_original)`. The [studio](../studio/README.md) checks the store at startup, both explicitly and through Cargo discovery. The host chooses whether to create a catalog.
+
 ## Check the boundary
 
 The [outside host](tests/publish.rs) supplies pixels, an encoded PNG and a picture reopened from the catalog. It checks the page and original pixels, then inspects the recorded placements in SQLite and PostgreSQL. It also makes a render and a save fail separately.

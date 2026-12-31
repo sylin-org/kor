@@ -67,6 +67,33 @@ struct Order { id: i64, units: i64 }
 let _ = Order::query(|o| o.units > 0).distinct().all();
 ```
 
+## Declare a write
+
+If a host promises to offer `restock`, it can check the store before accepting work. Pass the function itself so the error names the operation. The declaration never calls the function.
+
+```rust
+use kor::App;
+use kor_data::{Manage, Record, writes};
+use linqr::Queryable;
+
+#[derive(Queryable)]
+struct Order { id: i64, units: i64 }
+
+async fn restock(id: i64) -> Result<(), kor_data::Error> {
+    let mut order = Order::require(id).await?;
+    order.units += 2;
+    order.save().await
+}
+
+let inventory = writes::<Order>(restock);
+let host = App::builder().with(inventory).manage::<Order>();
+assert!(host.build().is_err()); // Rules alone cannot save an order.
+```
+
+Supply `.store(table)` in place of `.manage::<Order>()`. A read-only source or a second writer fails the check. A host that needs the same table after building can pass `.store_shared(table.clone())` with an `Arc`. It can then [check the table against the assembled rules](../../poc/0/studio/README.md#open-an-approved-catalog).
+
+Keep ordinary calls to `restock` when the host makes no startup promise. KoR has no way to read the body of a future. For a choice made later, [give only the option that saves a writer requirement](../../poc/0/studio/tests/hosts/choice.rs) with `requires_writer`. In either case the check establishes that the host supplied a writer. The store still checks the actual write.
+
 ## Keep binary content with a record
 
 Enable `kor-data/blob` and choose a store that supports [owned content](src/blob.rs). The model stays the same whether the host keeps the bytes in the database or in a separate object store.

@@ -129,8 +129,11 @@ flowchart TD
     Intent --> Fallback["P7.2 · Inherit a preference"]
     Choice --> Fallback
     Sound --> Fallback
-    Intent --> Bind["P7.3 · Satisfy requirements"]
+    Intent --> Bind["P7.3 · Check the writer an operation needs"]
     F --> Bind
+    Marketing --> Bind
+    Common --> Verify["Verify the installed writer without creating a table"]
+    Verify --> Bind
     Fallback --> Remove["P8 · Remove the examples"]
     Bind --> Remove
     Remove --> Delivery["M0 · Same entity, independent scope and archive rules"]
@@ -493,7 +496,7 @@ The [first-use review](../study/2026-12-31-intent/README.md#follow-one-applicati
 | [Press](../../poc/0/press/README.md) | An editor's description and an escaped HTML figure. | A self-contained page preview and the source ID after the application scope ends. |
 | [Sound](../../poc/0/sound/README.md) | Duration and encoded WAV bytes in a value. | A queryable field with either placement, using the same contracts as a document. |
 
-The [exhibit](../../poc/0/exhibit/src/main.rs) uses the independent [illustrator](../../poc/0/illustrator/src/lib.rs). Its local model supplies drawing instructions. Rust renders them. Marketing can receive the resulting picture or an existing PNG unchanged. The application still has to know that Media needs an `Artwork` store. [P7.1](#p71-results) clarified what gets saved. [P7.2](#p72-results) removed the scope check from Marketing. [P7.3](#p73-let-the-host-satisfy-the-request) takes up the host's remaining setup work.
+The [exhibit](../../poc/0/exhibit/src/main.rs) uses the independent [illustrator](../../poc/0/illustrator/src/lib.rs). Its local model supplies drawing instructions. Rust renders them. Marketing can receive the resulting picture or an existing PNG unchanged. The application still has to know that Media needs an `Artwork` store. [P7.1](#p71-results) clarified what gets saved. [P7.2](#p72-results) removed the scope check from Marketing. [P7.3](#p73-results) lets Marketing declare the need for a writer and leaves the catalog choice with the host.
 
 ### P7.1 Write the first attempt
 
@@ -596,6 +599,26 @@ The [four stars](../architecture/capability-graph.md#four-stars-one-entity-opera
 
 **Exit.** Run the same contributor explicitly and through an opted-in participating module. An existing host can supply its own runtime. A render-only program works with no writer or AI. Two concurrent hosts may choose different stores. A missing or ambiguous fixed input names the consumer and the choice needed before any effect. A deferred choice is checked when known. Discovery grants no authority to provision, migrate, infer or publish. Test explicit schema approval separately from opening a verified store. Remove the contributor and check that its requirements disappear.
 
+#### P7.3 results
+
+“Show me the page. If we offer to keep originals, tell me at startup whether we have somewhere to save them.”
+
+Rendering a [proof](../../poc/0/studio/tests/hosts.rs) needs only a supplied picture. For a fixed promise [Marketing](../../poc/0/marketing/src/lib.rs) declares `kor_data::writes::<Artwork>(Campaign::render_and_save_original)`. [Data](../../pillars/kor-data/README.md#declare-a-write) uses an ordinary local provider and a required input. The method's type identifies the consumer. Only the host's actual writable binding supplies the input. The method stays directly callable. KoR cannot infer other effects from its body.
+
+| Decision | Evidence |
+| --- | --- |
+| Check a fixed operation | [Todo](../../poc/0/relational/tests/writer.rs) caught the first design reporting duplicate rules instead of the operation. Missing and ambiguous writers now name `add_task` and `Todo`, even with registration reversed. A read source, table offered as a value, different model or the operation itself cannot satisfy the declaration. SQLite creates no file. Duplicate stores still fail without a consumer. |
+| Choose an operation later | [An edition](../../poc/0/studio/tests/hosts/choice.rs) offers a proof and `requires_writer::<Artwork>(Edition::SaveOriginal)`. Without a writer the host starts and prints a proof. Selecting the original fails at binding, before opening a picture. |
+| Run two independent hosts | [The studio](../../poc/0/studio/tests/hosts/catalog.rs) installs Marketing explicitly and by discovery. Building and inspecting each host opened zero sessions. Both ran on the caller's executor and matched the plain proof pixel for pixel. After shutdown each catalog held one original, with different IDs and identical bytes. This worked with two files, two PostgreSQL tables and one of each. |
+| Verify an existing catalog | [Relational](../../families/kor-data-relational/README.md#choose-a-table) checks the layout and installed writer in one snapshot. A [legacy table or changed literal](../../poc/0/relational/tests/approval.rs) and a [rebound gallery](../../poc/0/marketing/tests/approval.rs) passed the relevant shape check but failed writer verification. The host explicitly approved creation with `ensure_with`. After a rule change an already verified host failed to save a valid draft and left no row. |
+| Remove the promise | Excluding the module leaves no module or requirement edge. Direct Marketing calls still render. Removing the dependency altogether leaves Poster, no AI and neither database driver. Discovery grants no authority to change a schema, run inference or expose a route. |
+
+**Author cost.** The [host guide](../../poc/0/studio/README.md) compares `App::builder().with(kor_marketing::module())` with `kor::app!()?`. Discovery uses `kor/discovery` and a participating Cargo name, here `kor-marketing` for `p7-marketing`. The host imports `kor_data::Manage`, picks the adapter and binds `Artwork`. It can take the default table name and inline bytes. Custom names and external placements still require the table or field and library choices. A caller needs `Record` for direct entity operations and `LinqSource` for queries. Calling the campaign needs neither trait nor a store handle.
+
+`.store(table)` remains enough for an ordinary host. If the host verifies rules assembled by other contributors, `.store_shared` lets it keep the exact binding for `verify_with`. The host still obtains the assembled policy separately. A startup check of the declaration says nothing about connectivity. No Core or adapter change was needed.
+
+**Verification.** The [studio commands](../../poc/0/studio/README.md#run-from-the-repository-root) passed on Rust 1.89.0 and 1.100.1 with SQLite and PostgreSQL. Both driver-free builds passed. The [subtraction check](../../scripts/check_prototype.py) ran 14 test commands without the studio or Marketing and caught all nine deliberate faults. Deleting the fixed requirement allowed a missing writer. Skipping inspection accepted an incompatible catalog. Both changes failed the expected test.
+
 #### What P7 hands to the four stars
 
 Use these probes to identify what the [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) still need. Keep a failing example or a missing decision for the milestone that owns it.
@@ -613,7 +636,7 @@ Carry the repeated setup choices into [composition in M0.3](delivery.md#composit
 
 First remove any P7.1 forwarding traits, imports and optional generation. Run the explicit calls on the same inputs and check their effects again. The direct Todo save must still refuse the same proposal. Remove the campaign preference and check the application's default on a new save. Reopen the earlier work at its recorded location.
 
-After P7.2 and P7.3, remove Exhibit, Press, Marketing, Poster and Sound from a disposable assembly. Leave the actual checkout intact. Repeat P1 and P2. Check the retained Cargo graph and run each provider independently so feature unification cannot supply missing dependencies. Confirm that Media can still resize borrowed pixels, a document can change placement and the same outside rule guards direct saves. Run the [foundation removal checks](foundation.md#f123-verification) if an experiment touched Core. Compare the surviving author's manifest and first call with P7.1. Remove each proposed shared mechanism in turn and name the independently reproducible failure that returns.
+After P7.2 and P7.3, remove Studio, Exhibit, Press, Marketing, Poster and Sound from a disposable assembly. Leave the actual checkout intact. Repeat P1 and P2. Check the retained Cargo graph and run each provider independently so feature unification cannot supply missing dependencies. Confirm that Media can still resize borrowed pixels, a document can change placement and the same outside rule guards direct saves. Run the [foundation removal checks](foundation.md#f123-verification) if an experiment touched Core. Compare the surviving author's manifest and first call with P7.1. Remove each proposed shared mechanism in turn and name the independently reproducible failure that returns.
 
 | Candidate responsibility | First place to try it | Question before sharing it |
 | --- | --- | --- |
