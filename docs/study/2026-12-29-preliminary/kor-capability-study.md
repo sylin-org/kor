@@ -19,7 +19,7 @@ Porting all 75+ `.NET` packages mechanically 1:1 into Rust would waste years rep
 
 ## 2. Pillar-by-pillar capability matrix
 
-Read the KoR targets under the [six founding laws](../../../VISION.md#eight-founding-laws) and the [Revision 8 amendment](../../architecture/developer-sovereignty.md). A leaf such as REST supplies defaults only where the application has left a choice open. The guarantees the developer selects still apply across every participating path.
+Read the KoR targets under the [six founding laws](../../../VISION.md#nine-founding-laws) and the [Revision 8 amendment](../../architecture/developer-sovereignty.md). A leaf such as REST supplies defaults only where the application has left a choice open. The guarantees the developer selects still apply across every participating path.
 
 ### 2.1 Core composition, activation, and runtime facts
 

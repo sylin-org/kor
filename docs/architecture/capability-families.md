@@ -1,6 +1,6 @@
 # What should an adapter author have to write?
 
-[First founding law](../../VISION.md#irreducible-declaration-in-practice) · [Decision ledger](decisions.md#6-revision-8-decision-ledger) · [PoC 0](../plans/prototype.md)
+[Nine founding laws](../../VISION.md#nine-founding-laws) · [Open decisions](open-decisions.md) · [Decision ledger](decisions.md#6-revision-8-decision-ledger) · [PoC 0](../plans/prototype.md)
 
 ```rust
 #[entity]
@@ -17,6 +17,8 @@ A shop wants each email address to identify at most one customer. The applicatio
 The [first law](../../VISION.md#irreducible-declaration-in-practice) applies recursively. An author consumes the work of other contributors and can make the result available to the next author on the same terms. A family is a framework for authors who share a particular set of concepts. It supplies working defaults and tests, alongside the contracts its members implement.
 
 The [eighth law](../../VISION.md#make-intent-executable-in-practice) also applies at the family boundary. Ask a new provider author to state what their engine can do. Let them try the ordinary case and then replace one default. For instance, a Storage author can supply a native copy when the source and destination allow it. The caller still asks for a copy. Test that a provider inheriting the streaming path keeps the same bytes and handles a failed transfer. Expose a provider difference to callers only when it changes a choice or an observable promise.
+
+Under the [ninth law](decisions.md#7-ninth-law-amendment), a family owns the choices that depend on its shared concepts. It offers a meaningful default and a public way to contribute another choice. An adapter author inherits those choices. A contributor using that adapter can offer the combination to the next author without asking them to reconstruct it.
 
 This is the adopted division of responsibilities under ADRs 001, 005, 013, 017 and 018. The [outside customer test](../../poc/0/relational/tests/unique.rs) exercises this declaration and save on both relational adapters. [PoC 0](../plans/prototype.md) keeps the other families and guarantees separate.
 
@@ -46,6 +48,38 @@ The family owns the meaning of a successful save, conflict and query result with
 [M0.3b](../plans/delivery.md#composition-in-m03) adds a second test. Keep both databases available in one running host. Resolve a ticket in East against SQLite and one in West against PostgreSQL. The application chooses the allowed placements. Data binds the operation to a particular source. Each family supplies its mapping, and the selected adapter must support the requested work. Neither adapter needs to know how this application decides which branch is active. The [running host](../../poc/0/partitions/tests/routes.rs) changes West’s store without restarting East. A [grouped edit](../../poc/0/partitions/tests/together.rs) requires one connection factory, even on a single engine.
 
 Selecting another store never copies data. A tracked edit belongs to the binding that issued its observation. Moving an existing application requires an [explicit handoff](../plans/prototype.md#p1-offline-handoff-evidence), including a way to stop the former writers. A return to the original provider must carry the intervening edits and reject handles from the earlier deployment.
+
+## Who chooses the destination?
+
+**Through M0.3c.** The [MongoDB application](../../adapters/kor-data-mongodb/README.md) explicitly selects a database, provisions a collection and binds it to the model. [Named stores](../../pillars/kor-data/src/route.rs) are fixed at build. A callback can choose among them for each request. Without an applicable selection or default, several destinations are ambiguous.
+
+**Adopted target.** In a conventionally launched application already using Data, adding `kor-data-mongodb` as a direct Cargo dependency and supplying applicable configuration should suffice to make MongoDB available for ordinary saves. The application keeps its entry point, models and queries. The contributor describes its offer. Configuration identifies eligible resources. The current scope can narrow the choice. Demand opens the selected resource. Schema changes still require the application's authorization.
+
+| Decision | Who supplies the answer? |
+| --- | --- |
+| Which provider can serve new work? | Honor the application's choice subject to the operation's requirements. When it leaves the choice open, the capability owner supplies a deterministic default even with several eligible providers. For example, use documented priority and break ties by stable provider ID. Explain the choice. Incidental discovery order has no say. |
+| Which database or library? | The host or a contributor supplies named resources. Use an explicit choice, a designated default or the sole eligible resource. If several remain and no convention can safely identify the destination, ask for that one decision. |
+| What changes while the app runs? | A contributor can update the inventory of named resources for an installed provider. Resolve new requests against that inventory without rebuilding the module graph. Preserve existing allocations. An unavailable destination must never redirect an edit, watch or retry to a different record. |
+
+An explicit choice that cannot satisfy the operation gets a refusal. A new provider winning the default for fresh work leaves the existing catalog where it is. Changing its home needs an explicit [handoff](../plans/prototype.md#p1-offline-handoff-evidence).
+
+## Which dimensions does a store separate?
+
+Under [law nine](open-decisions.md#partitioning-belongs-with-data), Data must supply partitioning. A fresh model uses its ordinary destination. A [History contributor](../../VISION.md#open-decisions-in-practice) can choose a separate partition for earlier versions and inherit the model’s naming and placement conventions. A tenancy contributor can require an account. A different contributor can require a branch. [Core](../../core/kor/src/scope_keys.rs) supplies the complete identity to each consumer. The [attachment library](../../poc/0/library/src/lib.rs) uses that identity to distinguish names even if Data uses a separate database for each account.
+
+The [review before M0.4](../plans/delivery.md#review-before-m04) calls for a fresh application without tenancy to incur no tenant column, fallback value or predicate. Today's [tenant coordinate](../../pillars/kor-data/src/record.rs) defaults to zero and [relational mapping](../../families/kor-data-relational/src/mapping.rs) adds columns for every supplied scope key. Existing stores need a deliberate transition.
+
+For each dimension, the host or its contributor chooses the required separation. The family maps it on the selected binding. The adapter verifies what the provider can enforce.
+
+| Separation | What distinguishes records? |
+| --- | --- |
+| Logical | Shared table or collection with a required row or document key. Apply it before the first caller stage and on every write. |
+| Container | A dedicated table or collection for that value within its parent scope. Provisioning, queries, writes and audits use the same resolved container. |
+| Physical | A dedicated database or store for that value. Verify the allocation before relying on exclusivity. Two store names can lead to the same database. |
+
+For example, a tenant can have a dedicated database with a table per branch. Keep both values in the observation. Omit a row predicate only for a dimension the binding already separates. The [routing test](../../poc/0/partitions/tests/routes.rs#L135-L165) deliberately puts both branches in every store with the same ticket ID. Even a required route to the West store leaves both records in play.
+
+Separation must preserve the scope of a rule. An email [unique across a tenant](../../poc/0/partitions/tests/unique.rs) can still collide across two branch tables with separate indexes. Require a shared enforcement mechanism or refuse that combination before accepting a write.
 
 ## The capability matrix
 
@@ -92,7 +126,7 @@ pgvector search adapter    →  Vector      →  Data
 
 The [gallery](../../poc/0/colors/README.md) exercises these two bindings independently. Each adapter can use the same PostgreSQL client infrastructure. Installing the record adapter alone must leave vector dependencies and provisioning out of the application. The application can also choose a different vector provider. Losing vector search should affect only operations that require it.
 
-A shared server, pool or credential says nothing about whether two operations commit together. An indivisible operation needs one actual transaction owner. Otherwise the application can choose an explicit workflow with its own recovery rules. See [ADR-013](decisions.md?plain=1#L363).
+A shared server, pool or credential says nothing about whether two operations commit together. An indivisible operation needs one actual transaction owner. Otherwise the application can choose an explicit workflow with its own recovery rules. See [ADR-013](decisions.md?plain=1#L374).
 
 ## What a default may promise
 
@@ -110,6 +144,8 @@ Check the actual binding, including the mapping, available features, permissions
 The [foundation](capability-graph.md#where-linqr-fits) already uses LinqR in its design for rules, observations and event routing. Database execution is one use of those questions.
 
 LinqR owns typed questions and query semantics. KoR can reuse [physical lowering](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/plan/lower.rs#L397), [relational compilation](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/sql/chunks/query.rs#L276) and [predicate compilation](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/sql/chunks/predicate.rs#L5) from LinqR 0.4.1 where they preserve the required behavior. Verify the emitted operation on the actual backend. Compilation alone establishes neither provider support nor isolation.
+
+The [SQL read path](../../families/kor-data-relational/src/execute.rs#L134-L199) renders a LinqR question against an alias and selects the concrete table in the surrounding query. This allows the name to vary independently of the question. The same binding must govern the [writer contract and edit](../../families/kor-data-relational/src/write.rs) and administrative work.
 
 KoR owns its database adapters and their execution paths. Connect them directly to the appropriate database libraries. No LinqR database adapter is a dependency, wrapper, fallback or reference implementation for KoR. If useful compiler logic is coupled to a driver, isolate the reusable part upstream on its own merits. Keep transactions, connection lifetimes, native codecs, schema inspection and error translation with the KoR implementation that knows the provider.
 

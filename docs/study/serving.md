@@ -1,6 +1,6 @@
 # Serving a business capability in KoR
 
-[Study index](2026-12-29-preliminary/README.md) · [Independent review brief](2026-12-29-preliminary/kor-serving-business-capabilities-review-prompt.md) · [Founding laws](../../VISION.md#eight-founding-laws)
+[Study index](2026-12-29-preliminary/README.md) · [Independent review brief](2026-12-29-preliminary/kor-serving-business-capabilities-review-prompt.md) · [Founding laws](../../VISION.md#nine-founding-laws)
 
 **Design proposal.** [Revision 8](../architecture/decisions.md#6-revision-8-decision-ledger) remains the engineering baseline. The Rust below sketches the experience under review. The names, defaults and chaining are open questions. KoR has no running implementation of this surface.
 

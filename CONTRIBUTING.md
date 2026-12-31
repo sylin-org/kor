@@ -12,6 +12,8 @@ Use the [eighth law](VISION.md#make-intent-executable-in-practice) in both direc
 
 For a new convention, show what happens by default and how the author makes a different choice. For a new mechanism, explain what fails when you remove it. Link a small example, compiler result or test when you have one. Be explicit about what remains untested.
 
+Use the [ninth law](docs/architecture/open-decisions.md) to test a new extension. Show the default, the change one independent author can make and the result another author inherits without extra wiring. Reverse the installation order. Remove the contribution. Tell us which dependencies, calls and stored fields disappeared and how existing records stay safe.
+
 Start with the [foundation epic](docs/plans/foundation.md). For a new source, identify the first consumer and the owner that keeps the work alive. Check [law seven](VISION.md#demand-driven-activation-in-practice) with no listener, two compatible listeners and the last one leaving. Include a change that races the initial read. The [LinqR probe notes](docs/study/linqr-watch.md) explain how an apparently working watch can miss it.
 
 If you're adding an adapter, start with the [family's existing behavior](docs/architecture/capability-families.md). What does this provider do differently? Show the inherited tests on the real provider and one case that exercises its particular behavior. If two adapters repeat a decision, try moving it to the family and run both again.

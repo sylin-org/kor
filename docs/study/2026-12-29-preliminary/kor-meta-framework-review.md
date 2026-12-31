@@ -1,6 +1,6 @@
 # KoR as a meta-framework, independent review
 
-[Study index](README.md) · [Review brief](kor-meta-framework-review-prompt.md) · [Founding laws](../../../VISION.md#eight-founding-laws)
+[Study index](README.md) · [Review brief](kor-meta-framework-review-prompt.md) · [Founding laws](../../../VISION.md#nine-founding-laws)
 
 ## Pass 1. Independent conclusions
 
@@ -135,7 +135,7 @@ Keep the [caller query distinction](kor-sixth-law-review.md#technical-constraint
 
 ### 2. Share the question about capability, leave the answer with its owner
 
-The [synthesis](kor-meta-framework-capabilities-and-lifecycle.md#the-capability-elevation-rule-across-all-pillars) makes a strong case for ordinary business rules surviving an adapter change. Its reading of [ADR-017](../../architecture/decisions.md?plain=1#L369) is too restrictive. The ledger already requires refusal of an **unsupported guarantee**. [The contributor guidance on unsupported work](../../../AGENTS.md#rust-boundaries) excludes silent residual filtering. An explicitly selected equivalent plan satisfies both. No relaxation of the decision is necessary.
+The [synthesis](kor-meta-framework-capabilities-and-lifecycle.md#the-capability-elevation-rule-across-all-pillars) makes a strong case for ordinary business rules surviving an adapter change. Its reading of [ADR-017](../../architecture/decisions.md#6-revision-8-decision-ledger) is too restrictive. The ledger already requires refusal of an **unsupported guarantee**. [The contributor guidance on unsupported work](../../../AGENTS.md#rust-boundaries) excludes silent residual filtering. An explicitly selected equivalent plan satisfies both. No relaxation of the decision is necessary.
 
 `NativeLeaf → LocalBridge(cap) → PostureGate` mixes three questions. Where can the work run? What does that execution guarantee? Under what deployment conditions may it run? A native service can be ineligible because of locality. A local transform may be the application's first choice. Some operations need both. A simulator can exercise a client's contract without being eligible to serve real customers.
 

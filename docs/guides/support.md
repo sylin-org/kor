@@ -283,6 +283,8 @@ For a field included in a conventional REST answer, show the value to a caller w
 
 In the [branch example](../../poc/0/partitions/README.md#open-the-branchs-recycle-bin), East and West each have a ticket `#43`. A supervisor in East can assign East's ticket without learning whether West has one. Including archived tickets still shows only East's records. Moving between branches while editing leaves the proposed change in hand and both records untouched.
 
+Now imagine a customer moves to a dedicated database. Under the [proposed placement rules](../architecture/open-decisions.md#let-a-session-establish-scope), the owner arranges the transfer. The next verified session uses that allocation. The supervisor still asks for ticket `#43`. A worker processing every customer runs the same operation once per authorized scope. Neither has to choose an adapter.
+
 | Next requirement | How the application changes |
 | --- | --- |
 | Separate tenant or branch data | Add a scope contributor. Reads, writes, jobs and streams must all honor the scope. |

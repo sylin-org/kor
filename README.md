@@ -170,7 +170,7 @@ When two edits belong together, say so in the call.
 save_together([&mut agent, &mut ticket]).await?;
 ```
 
-[The two edits](poc/0/partitions/tests/together.rs) commit together or roll back together. A split across databases fails before either opens. This works today for [plain tracked records](pillars/kor-data/README.md#save-edits-together). The next [test of four capabilities together](docs/architecture/capability-graph.md#four-stars-one-entity-operation) adds a branch recycle bin and a proposed supervisor API.
+[The two edits](poc/0/partitions/tests/together.rs) commit together or roll back together. A split across databases fails before either opens. This works today for [plain tracked records](pillars/kor-data/README.md#save-edits-together). The [branch recycle bin](poc/0/partitions/README.md#open-the-branchs-recycle-bin) also works today. [Publishing the supervisor API](docs/plans/delivery.md#the-entitycontroller-test) is planned.
 
 | The team needs | What you decide |
 | --- | --- |
@@ -212,6 +212,8 @@ Our eighth founding law is [make intent executable](VISION.md#make-intent-execut
 
 Apply the same test to the person writing a storage adapter. If the library can already copy an object by reading and writing it, a new store gets that behavior for free. A store that can copy the same object on the server can supply a faster implementation. [Capability families](docs/architecture/capability-families.md) describe how we want that reuse to work across KoR.
 
+Now suppose a gallery gets its own database. Should the author of Marketing have to change how a poster is saved? Our [ninth founding law](VISION.md#open-decisions-in-practice) says the choice should reach every applicable save through Data. [Branch routing](poc/0/partitions/README.md#choose-the-database) already works with explicitly configured stores. Letting the owner add that database while the app runs is a [design requirement](docs/architecture/open-decisions.md#choose-a-provider-and-a-resource).
+
 ## Six months later, change one decision
 
 > Include priority-seven tickets in the supervisor queue. Leave the backlog alone when generating drafts.
@@ -230,7 +232,7 @@ The dashboard and report now include older priority-seven tickets. Only tickets 
 
 ## Explore KoR
 
-- [Vision and eight founding laws](VISION.md#eight-founding-laws) explain what belongs to the author, the contributor and the core.
+- [Vision and nine founding laws](VISION.md#nine-founding-laws) explain what belongs to the author, the contributor and the core.
 - [Documentation](docs/README.md) separates the adopted design, proposed experiments and earlier reviews.
 - [Contributing](CONTRIBUTING.md) explains how to challenge a design with a concrete example. See the [agent guide](AGENTS.md), [Claude entry point](CLAUDE.md) and [compact index](llms.txt) for assisted work.
 

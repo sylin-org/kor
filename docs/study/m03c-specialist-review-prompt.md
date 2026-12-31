@@ -8,7 +8,7 @@ Read [AGENTS.md](../../AGENTS.md). Save your independent findings in `docs/study
 
 ## 1. Start with the authors and draw your own graph
 
-Read the [application story](../../README.md), [eight founding laws](../../VISION.md#eight-founding-laws), [capability graph](../architecture/capability-graph.md), [working goal and review discipline](../plans/delivery.md#working-goal) and [decision ledger](../architecture/decisions.md#6-revision-8-decision-ledger). Treat proposals, adopted decisions, compiled examples, test results and production readiness as distinct claims.
+Read the [application story](../../README.md), [eight founding laws](../../VISION.md#nine-founding-laws), [capability graph](../architecture/capability-graph.md), [working goal and review discipline](../plans/delivery.md#working-goal) and [decision ledger](../architecture/decisions.md#6-revision-8-decision-ledger). Treat proposals, adopted decisions, compiled examples, test results and production readiness as distinct claims.
 
 KoR should let independent Rust authors build capabilities that other authors can combine without prior coordination. Our test is recursive. Poster can be an application of Media, AI and Storage while supplying a capability to Marketing. An application can itself be a module. Someone building a bot, feed processor or ETL tool should be able to use the same foundation without taking Data, a server or even a running host for a pure operation.
 

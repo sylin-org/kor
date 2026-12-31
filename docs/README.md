@@ -41,7 +41,9 @@ A contributor can use other frameworks and make the result available to the next
 
 ## Find a decision
 
-The [eight founding laws](../VISION.md#eight-founding-laws) guide the design. The [architecture and decision ledger](architecture/decisions.md#6-revision-8-decision-ledger) records what we've adopted.
+The [nine founding laws](../VISION.md#nine-founding-laws) guide the design. The [architecture and decision ledger](architecture/decisions.md#6-revision-8-decision-ledger) records what we've adopted.
+
+[Open decisions, inherited composition](architecture/open-decisions.md) sets requirements for defaults, named resources, scoped placement and optional contributors. Follow the [dependency graph](architecture/capability-graph.md#from-availability-to-an-operation) and the [review through M0.3c](plans/delivery.md#review-before-m04) to see what already works and what needs a new proof.
 
 - [Capability graph](architecture/capability-graph.md). See [how an app hosts modules](architecture/capability-graph.md#app-establishes-the-root-scope) and trace a declaration through selection and first demand to last release.
 - [Capability families](architecture/capability-families.md). Follow a uniqueness requirement from Data through a family to an adapter, then see how one provider can have two adapters.

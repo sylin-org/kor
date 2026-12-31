@@ -20,7 +20,7 @@ In KoR, a method on a subscription can say who qualifies for renewal. As the app
 4. **Inherit rigorous engineering.** A simple call should carry the guarantees the application depends on. If the chosen environment cannot deliver one, learn which operation is affected and how to resolve it before the effect occurs.
 5. **Understand what you built.** A human or coding agent should be able to explain what will happen, what changed, who can observe it and where the evidence ends.
 
-These are product promises. The [eight founding laws](#eight-founding-laws) guide how we design for them. The [application experience study](docs/guides/application-experience.md) proposes ways to tell whether we are succeeding.
+These are product promises. The [nine founding laws](#nine-founding-laws) guide how we design for them. The [application experience study](docs/guides/application-experience.md) proposes ways to tell whether we are succeeding.
 
 ## Why a meta-framework?
 
@@ -63,7 +63,9 @@ This is our test of **context efficiency**. Measure how much knowledge a person 
 
 A small diff that silently disables manual renewal fails. A convenient macro that requires reading its expansion for every routine change moves the burden elsewhere. For a contributor, count upstream edits, duplicated facts and private hooks needed to ship a new combination. The [delivery plan](docs/plans/delivery.md#milestone-6--measure-the-cost-of-change-and-assess-10-readiness) proposes a benchmark. We have no measured productivity claim yet.
 
-## Eight founding laws
+<a id="eight-founding-laws"></a>
+
+## Nine founding laws
 
 1. **Irreducible declaration.** Application authors and contributors need only state the decisions that Rust types, signatures, active scope and existing capabilities leave open. This applies recursively. Each layer supplies the defaults it can derive so the next author only has to implement what their contribution adds.
 2. **Guarantee-driven composition.** Developers state the guarantees an operation needs, such as ordering, isolation, locality or durability. Contributors and adapters supply mechanisms. Check known requirements at `app.build()`. Check facts that depend on a particular call when they become available. Refuse an unsupported operation before it can take effect and explain the remedy.
@@ -73,6 +75,15 @@ A small diff that silently disables manual renewal fails. A convenient macro tha
 6. **Developer sovereignty.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
 7. **Demand-driven activation.** Declaration is inexpensive. Consumption creates demand. Demand determines activation. Ownership determines lifetime.
 8. **Make intent executable.** Start with the Rust a person or coding agent would write from the purpose alone. Use their vocabulary. Inherit choices they leave open. Each extra word should express a decision, clarify an effect or carry meaning that Rust requires. Apply this test to applications, contributors, families and adapters.
+9. **Open decisions, inherited composition.** Give each decision that admits legitimate variation a natural owner, a useful default and a public way for independent contributors to participate. A capability that uses another inherits the choices that apply to that use. With no contributions, the ordinary operation stands on its own.
+
+### Open decisions in practice
+
+A developer writes `todo.save().await?`. A database contributor can supply the default destination. Partitioning can change the collection name. Tenancy can select a dedicated database for one customer and share a collection for others. The developer still writes the same line.
+
+Now History wants to keep the previous version. Its author should be able to choose an archive partition and inherit the same customer's placement and restrictions. If History has to recognize MongoDB, look up a tenant or copy the naming rules, the framework has left a decision in the wrong hands.
+
+Try the reverse. Remove History and its work disappears. Remove Tenancy from a fresh application and there is no tenant field, lookup or synthetic tenant. The [requirements for contributors](docs/architecture/open-decisions.md) describe how to test this, including what must happen to data that already exists. The [review through M0.3c](docs/plans/delivery.md#review-before-m04) records where Prelude still falls short.
 
 ### Make intent executable in practice
 

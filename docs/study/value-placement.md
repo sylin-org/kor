@@ -9,7 +9,7 @@ let artwork = artwork.save().await?;
 
 An illustrator expects to find that artwork again tomorrow, by its identity or by searching its name and characteristics. A file left somewhere in a bucket would answer only half the request. Saving the artwork should preserve the content and enough structured information to recognize, query and reopen it.
 
-This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. No change to the [seven laws](../../VISION.md#eight-founding-laws) or decision ledger is implied.
+This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. No change to the [seven laws](../../VISION.md#nine-founding-laws) or decision ledger is implied.
 
 ## One verb, a choice of destination
 
@@ -55,7 +55,7 @@ Resolve the choice when the operation executes and keep it stable across retries
 | `poster.save()` with a reference to an existing artwork | Persist the relationship. The referenced artwork has its own lifecycle. |
 | `tracked.save()` after editing a loaded entity | Match that observation's identity, route, scope and revision. A destination override cannot turn an edit into a move, copy or upsert. |
 
-A contributor can make a plain image independently saveable without requiring every transient image to carry an entity ID. An independent save of a poster's image should not silently edit the poster. Whether the returned asset is itself a managed entity or a smaller library reference is a prototype question. An entity follows [ADR-004](../architecture/decisions.md?plain=1#L356). A low-level object receipt alone cannot represent a tracked entity.
+A contributor can make a plain image independently saveable without requiring every transient image to carry an entity ID. An independent save of a poster's image should not silently edit the poster. Whether the returned asset is itself a managed entity or a smaller library reference is a prototype question. An entity follows [ADR-004](../architecture/decisions.md#saving-a-value). A low-level object receipt alone cannot represent a tracked entity.
 
 The verb belongs to the subject. Media can define what persists for an image. Data owns the write for a managed entity. Storage should not install a competing `.save()` on every value that can yield bytes. Adding a crate must leave an existing call unambiguous.
 
@@ -126,7 +126,7 @@ Changing the physical layout **within** Monday's library is a separate operation
 
 ### What happens when a save fails?
 
-Inline storage can sometimes share one database transaction. An external object service and a database have different commit owners. [ADR-013](../architecture/decisions.md?plain=1#L365) still applies. The host must explicitly choose a workflow for this combination. The prototype should test one possible composition.
+Inline storage can sometimes share one database transaction. An external object service and a database have different commit owners. [ADR-013](../architecture/decisions.md#6-revision-8-decision-ledger) still applies. The host must explicitly choose a workflow for this combination. The prototype should test one possible composition.
 
 1. Prepare immutable, independently addressable content before publishing the new reference. Keep external I/O outside the database write lock.
 2. Inside the owning transaction, recheck the observation, apply the invariants and record the new reference and any required cleanup work. The previously committed reference remains usable on failure.

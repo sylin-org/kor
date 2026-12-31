@@ -8,7 +8,7 @@ Begin with the [foundation epic](foundation.md) and its [four capability waves](
 
 ## Working goal
 
-Deliver KoR as a general-purpose Rust meta-framework. Start with [P8](prototype.md#p8--remove-the-examples-and-account-for-the-machinery), then follow the [capability graph](../architecture/capability-graph.md) through M0 to M6 in dependency order. Keep the smallest set of parts that gives independent authors useful choices. Apply the [eight founding laws](../../VISION.md#eight-founding-laws) to applications, contributors, families and adapters alike.
+Deliver KoR as a general-purpose Rust meta-framework. Build on [P8](prototype.md#p8-architectural-review) and the [review through M0.3c](#review-before-m04). Follow the [capability graph](../architecture/capability-graph.md) through M0 to M6 in dependency order. Keep the smallest set of parts that gives independent authors useful choices. Apply the [nine founding laws](../../VISION.md#nine-founding-laws) to applications, contributors, families and adapters alike.
 
 Keep the [four stars](../architecture/capability-graph.md#four-stars-one-entity-operation) in view. Follow one Entity as an outside contributor supplies scope, Data selects its adapter and applies the pipeline, and the application decides what EntityController may serve. Other kinds of applications must be able to leave those capabilities out.
 
@@ -22,7 +22,7 @@ Close every major milestone with three questions. Record the answers alongside i
 
 1. **What can an independent author express today that they couldn't express before?** Show the first useful call and a second author using it through the same public surface. Include imports and startup.
 2. **What machinery can we now eliminate?** Remove it in a disposable build. If a real failure returns, name the smallest owner that can address it. Keep the simpler working version when nothing breaks.
-3. **What infrastructure knowledge is still leaking into application code?** Distinguish a deliberate choice from facts an author has to repeat. Trace each repeated fact back to the component that already knows it.
+3. **What infrastructure knowledge is still leaking into application code?** Distinguish a deliberate choice from facts an author has to repeat. Trace each repeated fact back to the component that already knows it. Under [law nine](../architecture/open-decisions.md), vary that decision from an outside crate. Show what a second consumer inherits, what disappears on removal and which existing obligations remain.
 
 Include commands, results and gaps. Name the decision that changes the next dependency, or explain why the current order still holds. Put a remaining question with its owner in the epic. A review can close without a new abstraction.
 
@@ -34,6 +34,7 @@ Include commands, results and gaps. Name the decision that changes the next depe
 4. **Respect [developer sovereignty](../../VISION.md#developer-sovereignty-in-practice).** Conventions fill the gaps left by developer intent. They never supersede it. Test each default alongside an explicit application choice. Caller input cannot grant access. Honor the scope, invariants and guarantees the developer chose. See the [sixth-law audit of all 18 decisions](../architecture/developer-sovereignty.md).
 5. **[Activate on demand](../../VISION.md#demand-driven-activation-in-practice).** Measure source work with zero, one and two consumers, then after each one leaves. Keep explicit startup and durable commitments in the test even when no live observer remains.
 6. **[Make intent executable](../../VISION.md#make-intent-executable-in-practice).** Write the caller's first attempt before choosing a mechanism. Ask a second reader to predict the effects of the actual code. Resolve differences in the contributor that owns the decision. Include the work to start the app, change a default and recover from a failure.
+7. **[Open decisions, inherited composition](../architecture/open-decisions.md).** Establish the ordinary path first. Show how a contributor can vary one decision through its owner and how a second consumer inherits the result. Keep the empty case free of unused work.
 
 ## 2. Cargo workspace topology
 
@@ -96,7 +97,7 @@ flowchart TD
 
 ## 3. Query compilation and database execution
 
-The initial assessment used LinqR 0.4.0. Start PoC 0 from [0.4.1](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/Cargo.toml#L31). Test [query lowering](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/plan/lower.rs#L397) and [relational compilation](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/sql/chunks/query.rs#L276) directly. Inspect the emitted plan, parameters and results against KoR's actual bindings. No LinqR database driver belongs in the dependency graph. The [lineage and bounded local completion work](https://github.com/sylin-org/LinqR/commit/8b8c472ad254edb0a89b52cf4a7d5800fcc94c95) grants no implicit permission to evaluate a query locally.
+The initial assessment used LinqR 0.4.0. PoC 0 and M0.3c use [0.4.1](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/Cargo.toml#L31). Test [query lowering](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/plan/lower.rs#L397) and [relational compilation](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/storage/linqr-store/src/sql/chunks/query.rs#L276) directly. Inspect the emitted plan, parameters and results against KoR's actual bindings. No LinqR database driver belongs in the dependency graph. The [lineage and bounded local completion work](https://github.com/sylin-org/LinqR/commit/8b8c472ad254edb0a89b52cf4a7d5800fcc94c95) grants no implicit permission to evaluate a query locally.
 
 **[M0.2 binds policies and delivers native queries](#m02-expression-evidence).** Resolve the model's own rules on the concrete type. Data combines them with the host's declarations. Never ask LinqR 0.4.1’s [blanket implementation](https://github.com/sylin-org/LinqR/blob/c5340a48be85303570ecc5c64bfce6265b8c4d35/core/linqr/src/policy.rs#L193-L199) whether a model declared a rule.
 
@@ -106,7 +107,7 @@ Keep LinqR's native rules, plans and questions. A [Rust 1.89 probe on `50987378`
 
 At M0.4, the family submits one complete operation to the selected adapter. The SQLite adapter uses a native library and starts `BEGIN IMMEDIATE` before decision reads. The PostgreSQL adapter uses a transaction on one session with protection for all decision reads. Roll back on refusal or preview. Retire an unusable session if cleanup fails. Test cancellation before admission and after it, including a lost commit reply.
 
-Inspect the actual catalog against the family's expected schema and fetch the complete entity and stamp in one statement on each engine. Test [remapping the question](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/question.rs#L85) through a generated projection onto the stored fields. Check that tenant, lifecycle and [the permit's row restriction](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/guard/restricted.rs#L159) apply before ordering and limits. [`Permit::check`](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/guard/permit.rs#L318) only checks column access. Compare projected and complete reads against the same permitted keys. Establish what the existing mapping cannot express before proposing any upstream change. Matching column prefixes alone cannot prove correct hydration.
+Inspect the actual catalog against the family's expected schema and fetch the complete entity and stamp in one statement on each engine. Test [remapping the question](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/question.rs#L85) through a generated projection onto the stored fields. Check that applicable scope restrictions, lifecycle rules and [the permit's row restriction](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/guard/restricted.rs#L159) apply before ordering and limits. [`Permit::check`](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/core/linqr/src/guard/permit.rs#L318) only checks column access. Compare projected and complete reads against the same permitted keys. Establish what the existing mapping cannot express before proposing any upstream change. Matching column prefixes alone cannot prove correct hydration.
 
 For capacity, count active assignments for the affected scoped parent inside the transaction. Audit excess counts with LinqR's existing [join and grouping](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/docs/QUERY.md?plain=1#L526). An agent with zero matching tickets cannot exceed an unsigned capacity. A lower bound needs explicit coverage of absent groups.
 
@@ -125,7 +126,9 @@ Start with the [P7 observations](prototype.md#p7-observations-from-the-working-t
 | Stage | Give the author this request | Check the prediction against the running system |
 | --- | --- | --- |
 | M0.1–M0.2 | “Assign this ticket. Show the queue only what staff may see.” | Keep a plain method callable. Apply the same rule on a value and in a query. Check the restricted result at the store. A local projection of an unauthorized whole record fails the test. |
-| M0.3–M0.4 | “Use this staffing rule with our store. Save my edit.” | Install the requirement once. Exercise one store, then both branches in the same host. Distinguish detached creation, tracked editing and deliberate replacement. Recover the proposal on conflict. |
+| M0.3a–M0.3c | “Give each branch its own queue and recycle bin.” | Reuse the declaration for membership, routing and authorized reads. Keep both branches active in one host. |
+| M0.3d–M0.3f | “Save my Todo with the adapter I added. Let me give one customer a separate database.” | Check the ordinary collection, inherited partition naming and the schema used by verification. Remove tenancy from a fresh app. |
+| M0.4 | “Use this staffing rule with our store. Save my edit.” | Install the requirement once. Exercise one store, then both branches in the same host. Distinguish detached creation, tracked editing and deliberate replacement. Recover the proposal on conflict. |
 | M0.5–M0.7 | “Either complete the assignment or leave it alone. Tell me why.” | Race for the last slot. Explain the refusal under current authority. Compare a transient observer with work owed after a restart. The author chooses the promise without picking an isolation level. |
 | M1 | “Let staff read this queue on the web. Let this tool submit a reply.” | Select the operation and audience independently. Check the default mask and the author's explicit output. Enabling one entry point must leave the other unpublished. |
 | M2 | “Move this catalog and tell me which clients must change.” | Keep application calls stable. Show ownership transfer, the stale writer's refusal and a failed transfer. Index advice must require a separate decision to apply it. |
@@ -160,6 +163,9 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 | **[M0.3a · Scope contributor](#m03a-scope-evidence)** | An outside crate can require a branch. Data and a storage consumer honor it independently. |
 | **[M0.3b · Entity routing](#m03b-routing-evidence)** | Given those requirements and the chosen stores, bind the right adapter for each concurrent operation in one host. Preserve the identity of the actual source on a tracked edit. |
 | **[M0.3c · Data pipeline](#m03c-pipeline-evidence)** | Combine the bound source, scope, domain rules and an independent Archive contribution. Carry the read and write cases through M0.4–M0.7. |
+| **[M0.3d · Subtraction](#review-before-m04)** | Remove duplicate rule machinery and move archive vocabulary to its contributor. Reproduce today's gaps from an independent crate. |
+| **[M0.3e · Placement](#review-before-m04)** | Exercise conventional discovery, deterministic defaults, named resources, built-in partitioning and optional tenancy through public contributions. |
+| **[M0.3f · Consistency](#review-before-m04)** | Apply the assembled mapping to administration, auxiliary writes, audits and handoff. |
 | **M0.4 · Persistence** | Exercise both KoR relational adapters through one mapping and save contract. Read complete values and revisions in one snapshot. Expose committed observations only and recover proposals on refusal. Reject indivisible work across different transaction owners, even on the same engine. |
 | **M0.5 · Guarantees** | Execute each attempt in one transaction on the selected adapter. Protect affected parents and decision reads. Check final state in business scope, read stability and active-owner entry. Pin time and IDs for replay. |
 | **M0.6 · Consequences** | Commit required outbox rows with the write, even without listeners. After commit use the foundation's watches to route relevant changes, reauthorize and apply `selection.change`. Run reaction work outside the lock and recheck eligibility and revision before saving the result. |
@@ -206,7 +212,7 @@ A [document reader](../../poc/0/document/tests/embedded.rs) selects `draft.summa
 
 **LinqR handoff.** LinqR owns predicate capture, rule metadata and fallible construction. KoR owns the optional declaration and Data owns composition. In a disposable build against LinqR `053d16e`, we removed KoR’s [temporary builder](../../core/kor-macros/src/rules.rs) and `Invariants` trait. Forwarding the annotated impl to `linqr::rules` and selecting `DeclaredPolicy::declared_policy()` passed the domain, generic host and SQLite ticket tests. A separate application with only `kor` in its manifest also passed on Rust 1.89 and stable using LinqR’s configurable macro paths. The trials caught private-method warnings and disabled methods referenced by generated code. Both fixes passed with warnings denied.
 
-**What still reaches the author?** The workspace pins published LinqR 0.4.1. A domain crate still lists `linqr`. When a release includes both changes, repeat the removal, route derives and nested expressions through KoR, and keep the one-dependency consumer as a regression test. An author using raw `Queryable` now supplies `Entity` for managed registration. A host adding rules must pass the combined policy to `ensure_with`. The optional embedded read ran on MongoDB and the enum tests ran on SQL. Neither proves support for those shapes on the other family.
+**What still reaches the author?** The workspace pins published LinqR 0.4.1. A domain crate still lists `linqr`. The [M0.3d review](#review-before-m04) schedules the removal against published 0.4.2 and keeps the one-dependency consumer as a regression test. An author using raw `Queryable` now supplies `Entity` for managed registration. A host adding rules must pass the combined policy to `ensure_with`. The optional embedded read ran on MongoDB and the enum tests ran on SQL. Neither proves support for those shapes on the other family.
 
 The reduced build checked ten dependency trees, passed 18 test commands and detected 19 deliberate faults. The added faults hid a capture error, lost a model rule, omitted it from schema checks, accepted a corrupt symbol and let a protected source through a renamed field. Run from the repository root.
 
@@ -221,7 +227,7 @@ python -B scripts/check_prototype.py --mutate --postgres --mongodb
 
 #### Composition in M0.3
 
-**Acceptance plan.** [P7.3](prototype.md#p73-results) checked one fixed writer per model in two concurrent hosts. A deferred choice selects an operation. It leaves each host’s store in place. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [today's single binding](../../pillars/kor-data/src/lib.rs) as the control. Use real stores provisioned by the host.
+**Acceptance plan.** [P7.3](prototype.md#p73-results) checked one fixed writer per model in two concurrent hosts. A deferred choice selects an operation. It leaves each host’s store in place. Here one running host must serve East and West, two branches of the same tenant. Give them the same ticket ID and different subjects. Keep the entity, the query and the edit unchanged. Start with [a single binding](../../pillars/kor-data/src/lib.rs) as the control. Use real stores provisioned by the host.
 
 Use the same typed composition with `app.with(domain)` and the F7.1 convention. Bind policies and enforced relationships independently of publication. Install the staffing relationship once. Derive the required contracts for both writers. Reject missing or ambiguous fixed owners at build. Check decisions that depend on a call when the relevant facts are available.
 
@@ -334,7 +340,66 @@ cargo test --frozen --manifest-path poc/0/Cargo.toml -p p1-partitions --no-defau
 python -B scripts/check_prototype.py --mutate --postgres --mongodb
 ```
 
-**Next dependency.** M0.4 should test the persistence boundary for an independent caller. Compare the ordinary edit, deliberate replacement, retained observation and grouped refusal on both engines. Include cancellation, an uncertain commit and a writer with an older contract. Decide which provisioning choices Data can inherit. M0.5 owns final-state and retry semantics, M0.6 owns durable consequences and M0.7 owns their explanation.
+**Next dependency.** Recheck the full operation under the ninth law before expanding persistence.
+
+#### Review before M0.4
+
+The [ninth law](../architecture/open-decisions.md) changes the order of work. M0.3c proved that an outside author could change membership while a caller kept the same query. It also left Data assuming a tenant, application code assembling stores and administrative paths reconstructing only part of the binding. Expanding the writer surface now would spread those assumptions. The following is a review of existing code and reported experiments. All three new stages are **planned**.
+
+| Checkpoint | Keep | Reopen |
+| --- | --- | --- |
+| [F0–F7.1](foundation.md#open-decisions-across-the-foundation) | One root per host, local choices, demand, acquired resources and scope tied to work. | Separate a loaded provider from a mutable inventory of resources. Validate the [same nested use](f0-root-scope.md#what-a-nested-consumer-inherits) in two hosts. Keep tenant identity and placement out of Core. |
+| [F8–F12.3](foundation.md#open-decisions-across-the-foundation) | Passive inspection, owned observations, typed inputs and assembly across crates. | Observe an inventory change without opening every resource. Explain the winning default and why an explicit choice failed. Use the same public input for built-in and outside contributors. |
+| [P0–P8](prototype.md#recheck-the-prototype-under-the-ninth-law) | Compare direct Rust, reuse families, carry caller preferences, test recovery, remove the example. | Trace through a consumer of a consumer. Vary Storage without changing Marketing. Vary Data without moving an existing image. |
+| [M0.1](#m01-domain-evidence) | Identity, complete field paths and optional presentation hints belong to the model. | Add partitioning, tenancy and history with no domain fields or extra derives. Keep projection, permission and persistence distinct. |
+| [M0.2](#m02-expression-evidence) | One predicate works locally and in a query. Generic hosts add independent checks. | Remove the temporary policy implementation and direct LinqR dependency from ordinary model crates. Carry the same policy to administration. |
+| [M0.3a](#m03a-scope-evidence) | Independent authors declare required facts once. Data and an attachment consumer can use them differently. | Retire [implicit tenant zero](../../pillars/kor-data/src/record.rs#L19-L33) and the compulsory [SQL](../../families/kor-data-relational/src/mapping.rs) and [MongoDB](../../adapters/kor-data-mongodb/src/catalog.rs) tenant fields. A required fact does not prescribe a column. |
+| [M0.3b](#m03b-routing-evidence) | A tracked edit retains its actual source. A group needs a single transaction owner. | [Named bindings](../../pillars/kor-data/src/route.rs) are fixed at assembly. Separate provider election, resource allocation, per-use routing and proof of exclusive placement. |
+| [M0.3c](#m03c-pipeline-evidence) | Visibility changes without weakening capacity checks. Writer contracts protect peer-only writers. | Archive verbs still belong to every [record](../../pillars/kor-data/src/record.rs#L486-L496) and [query](../../pillars/kor-data/src/query.rs#L41-L47). [Verification](../../families/kor-data-relational/src/mapping.rs#L412-L490) and [relationship audits](../../families/kor-data-relational/src/limit.rs) need the same assembled layout as the write. |
+
+Use the [specialist review](../README.md#check-the-evidence) and its counterexamples as regression inputs. Keep the [25 cases](#m0-acceptance-cases) and their numbers. These checks vary the composition under the cases. They do not count as completed cases.
+
+##### M0.3d · Remove accidental requirements
+
+> I want to write model rules with KoR alone. A model that does not use Archive should never have to learn its vocabulary.
+
+1. Isolate the dependency change. Upgrade the LinqR family and affected locks together from the current registry pin to published [0.4.2](https://github.com/sylin-org/LinqR/releases/tag/v0.4.2) with no path overrides. Use `<T as linqr::policy::DeclaredPolicy>::declared_policy()` for fallible retrieval. Remove the [temporary builder](../../core/kor-macros/src/rules.rs) and [private stand-in](../../core/kor/src/declared.rs) where upstream now suffices. Keep KoR's concrete optional binding for models without declarations and generic `Policy::and` composition for host contributions. Forward the re-export path through derives, `#[rules]` and nested `q!`.
+2. Compile an external domain crate with only KoR. Cover private and configuration-gated predicates, an entity with no invariants, a generic host, duplicate codes and predicates, and capture errors. Repeat the [SQLite ticket behavior](../../poc/0/relational/tests/tickets.rs). Keep tracked keyset pagination independent of this removal.
+3. Return `is_archived`, `archive`, `restore`, `archived_only` and `including_archived` to the Archive contributor. An outside crate without that dependency should fail to find those methods. Importing the extension grants no authority. Refuse unsaved local edits before opening a transaction. Report a different failure when the stored revision has advanced. Preserve the proposal and measure the cost on models that never install retention.
+4. Reproduce the administrative mismatch before changing placement. Record the current refusal on a scoped store, a child-only archive with a parent-only writer, split lookups with `keys_per_query(1)` and the restricted whole-record watch. Preserve safe refusals until the positive cases below work. Do not relax schema verification to make a test pass.
+
+##### M0.3e · Let contributors decide where work belongs
+
+> I added a database. Let me save a Todo. When I add a second one, let me choose the default.
+
+Prove each dependency separately. No dashboard, identity provider or cluster manager is needed for this stage.
+
+| Order | Outside proof | Counterexample |
+| --- | --- | --- |
+| 1. Provider and resource | Start with a direct eligible adapter and configuration through conventional startup. Repeat with SQLite and PostgreSQL together. Confirm automatic election, an owner override, a model preference and a scoped selection against actual data. Add another named instance of an installed provider to a running host. | Reverse discovery order. Add a private transitive adapter. Offer two unrelated databases of one kind without a default. An explicit unavailable name must fail before dispatch. A new default cannot redirect a tracked edit or existing allocation. |
+| 2. Absence and naming | Start fresh with no tenancy on both SQL engines and MongoDB. Inspect actual schemas, indexes, filters and documents. Use [built-in partitioning](../architecture/open-decisions.md#partitioning-belongs-with-data) with an independent naming contribution. Read colliding IDs in base, archive and nested partitions. | Remove partitioning input. No synthetic tenant, residual tenant predicate or empty suffix may remain. Reject collisions, unsupported fixed mappings and attempts to reinterpret an old tenant-bearing store. |
+| 3. Scope and placement | Use the same declaration for shared rows, independent tables or collections, and verified dedicated databases. Vary one dimension at a time. Mix tenant database, branch container and a residual field. Clear just the partition. | Keep both branches on each store as in [the existing probe](../../poc/0/partitions/tests/routes.rs). Alias two bindings to one database. Refuse an unprovable split of [tenant-wide uniqueness](../../poc/0/partitions/tests/unique.rs). Never treat a different URL as proof of isolation. |
+| 4. Inherited use | Let a second contributor select an archive partition. Show that naming, remaining restrictions, authority and ownership follow the operation without tenant code in that contributor. | Change scope or retire the resource during use. Finish or refuse under the bound ownership. No write may drift into another customer's destination. |
+
+Exercise the common document operations on real MongoDB. Where a family cannot meet a requested capability, verify the refusal and keep positive support open. Show the unscoped, shared and isolated query shapes. [Managed lowering](../../pillars/kor-data/src/provider/managed.rs#L121-L167) currently starts with a tenant predicate. [SQL execution](../../families/kor-data-relational/src/execute.rs#L140-L187) expects mandatory scope and renders a source alias. Bind the actual physical relation and allow a genuinely empty set of restrictions without losing even one required guard. A late-bound name alone cannot meet this test.
+
+##### M0.3f · Use one effective mapping everywhere
+
+> Verify and change the rules on the very stores this application writes.
+
+Derive the binding for each configured placement from the same declarations used by the operation. An authorized administrator can inspect a physical layout without impersonating a member. State the intended coverage of a whole-store action. If a binding cannot be enumerated or verified, report the gap and refuse an incomplete change.
+
+* Provision, verify without mutation, check installed rules, change rules, audit relationships, adopt existing stores and [hand off ownership](../../families/kor-data-relational/src/handoff/mod.rs) with the same names, fields, retention and contracts. Include indexes, blobs, outbox and any other affected auxiliary state. Recheck compatible contracts in the transaction or under a barrier excluding older writers.
+* On SQLite and PostgreSQL, exercise `verify`, `verify_with`, `change_rules` and `Related::audit` on ordinary, branched and archived tables. Count only live rows in each full business scope. A hidden live assignment counts. An archived one does not. Seed matching IDs across branches. Corrupt one branch and require the audit to find precisely that violation. A parent-only writer must respect child retention and vice versa.
+* Repeat equality, count, projection, ordered windows and split key lookups with the same permit. Cover edits, grouped refusals and restore. Vary independently the container, a required predicate, a writer contract and the audit grouping. Each deliberate fault must make the relevant outside assertion fail.
+
+**Exit.** Record real provider results, unavailable prerequisites, remaining refusals and the cost of the unscoped path. Repeat the [workspace checks](../../CONTRIBUTING.md#rust-checks), bootstrap and subtraction checks and `python -B scripts/check_prototype.py --mutate --postgres --mongodb`. Keep artifacts disposable. The results must distinguish today's archive flag, selecting a partition and actually transferring data.
+
+##### What M0.4 inherits
+
+* **Cases 3, 15, 18, 19, 22 and 23.** Before hard deletion, ensure that a stale observation cannot match a recreated `Country("BR")` even after a restart. A revision starting at one again is insufficient. Check two relationships, a shared catalogue parent, related edits and parent plus child creation against final state on one owner. Keep cross-owner refusal. Retain proposed values and restrict conflict details under current authority, including `Conflict::Unavailable`.
+* **Cases 10 and 11.** Distinguish cancellation before admission, rollback, a lost reply and a recoverable commit. Keep ownership stable across reconciliation. Prove any promised History copy or Recycle Bin move rolls back with the edit and does not trigger itself. Do not require every entity to carry history.
+* **M0.5–M0.7.** Carry the same decisions into command retries and active-owner checks, durable consequences, projected watches and explanations. A caller with only a projection grant must never need to read the full record. Keep the current refusal until the store projects under that grant. A scope change or revocation requires a fresh authorized answer or termination. Keep enforcement effective without the CLI.
 
 #### M0 contracts
 
@@ -375,7 +440,7 @@ Compare the original and final active owners for each ticket in scope. A missing
 
 #### M0 acceptance cases
 
-Use the same 25 base cases on both engines wherever a store participates. The [M0.3 variations](#composition-in-m03) also exercise both adapters in a single host. Run pure compile-time cases once. Record failures or missing prerequisites per engine. Use local permits and revoke them at controlled points without an HTTP server. Cases 12 and 24 need one real inference route for the [drafting example](../guides/support.md). A [thumbnail job](prototype.md#a-real-reaction-and-a-live-answer) can exercise the same recovery mechanism in PoC 0 but cannot close those cases. The wider provider matrix belongs to later milestones. [Case 26](#case-26-index-advice) checks index advice.
+Use the same 25 base cases on both engines wherever a store participates. Apply the [M0.3d through M0.3f variations](#review-before-m04) to the relevant cases. Run an unscoped control and install an optional tenancy contributor for cases that require it. The [M0.3 variations](#composition-in-m03) also exercise both adapters in a single host. Run pure compile-time cases once. Record failures or missing prerequisites per engine. Use local permits and revoke them at controlled points without an HTTP server. Cases 12 and 24 need one real inference route for the [drafting example](../guides/support.md). A [thumbnail job](prototype.md#a-real-reaction-and-a-live-answer) can exercise the same recovery mechanism in PoC 0 but cannot close those cases. The wider provider matrix belongs to later milestones. [Case 26](#case-26-index-advice) checks index advice.
 
 | Case | Required observation |
 | --- | --- |
@@ -411,6 +476,8 @@ Use the same 25 base cases on both engines wherever a store participates. The [M
 
 Give a team an HTTP API, live updates over SSE and MCP tools from the operations it chooses to publish. The team should be able to test who can use each operation without writing a controller for every entity.
 
+Establish the authorized session at each boundary. Prove that a direct call, REST request, job and MCP tool inherit the same applicable resource and membership decisions. A request field naming a tenant is insufficient. Keep resource administration separate from publishing a business operation.
+
 #### The EntityController test
 
 > Give the team a REST API for its task list. Later, let supervisors assign a ticket from their branch queue.
@@ -440,10 +507,12 @@ Keep the audience and accepted operation independent of the wire format. Have a 
 
 Extend [M0.3b](#composition-in-m03) to branches on different families. Exercise the common operations on MongoDB and a relational store in one host. Request a guarantee unavailable on one route. Only that operation should refuse. Selecting among provisioned sources leaves existing data in place.
 
+Exercise a deliberate change to the default with existing allocations. Compare a new tenant and an existing one after restart. Verify an interrupted transfer, old-writer exclusion and recovery before switching the existing allocation. Reusing a familiar resource name cannot authorize a different physical owner.
+
 Separately, try moving the same domain model between relational, document, key-value and columnar stores. Record which operations transfer unchanged and where an adapter must refuse a request.
 
 - **Providers.** Extend the SQLite and PostgreSQL suite to existing schemas and partitions. Expand MongoDB coverage. Exercise key-value, document and columnar families with KoR adapters for redb, JSON documents and Parquet. On PostgreSQL, serialize affected parents with a lock or guarded revision advance. A decision about a population, including the absence of a match, needs serializable protection or an equivalent guarantee before its first decision read. Refuse unsupported operations and bound retries to replay-safe work. Only accept `#[unique_per]` when the adapter can enforce the scoped constraint.
-- Use `ParadigmShift` to exercise `Data::partition("2026_12")`. Bind physical relations through `relations: &[String]`, provision partitions separately and retain the partition on shared Outbox entries. Try an existing table with `#[relational]`, two-way `#[stored(...)]` codecs and `StorageLifecycle::External` to prevent schema changes.
+- Use `ParadigmShift` to extend the [built-in partition trials](#review-before-m04) to time-based naming, legacy tables and cross-family transfers. Bind physical relations through `relations: &[String]`, provision partitions separately and retain the partition on shared Outbox entries. Try an existing table with `#[relational]`, two-way `#[stored(...)]` codecs and `StorageLifecycle::External` to prevent schema changes.
 - **Legacy data audit.** Use the same bound `Policy<T>` as the save path. [LinqR pushes down one failure predicate](https://github.com/sylin-org/LinqR/blob/50987378027fc9f9a2c9c3369c6a391656bdfc83/docs/QUERY.md?plain=1#L619) and explains matching rows in Rust. Restrict a blocking audit to `RuleSeverity::Must`, include warnings in a review, and bound retrieval on large tables. Default to redacting protected values from generated explanations.
 - Extend the [offline round trip](prototype.md#switching-with-existing-records) to `kor-cutover` with `CloseAndDrain`. Stream through `Rows::pull` and measure peak memory as row counts grow. Verify canonical `Scalar` values with BLAKE3 digests across SQLite, PostgreSQL and MongoDB. Archive older partitions in Parquet and repeat the same tenant-scoped LinqR queries.
 - Port `ParadigmShift`. Adopt a legacy SQL table, publish REST, OpenAPI, SSE and MCP, then move data to document and Parquet storage. Record any domain edits the move requires.
@@ -460,6 +529,7 @@ On representative seeded data, capture the provider's `EXPLAIN` for the executed
 
 An application should be able to choose where a prompt runs, retrieve the evidence behind an answer and find out whether an interrupted call can be retried safely.
 
+- Vary the approved AI route and Media queue independently of Data and Storage in the same session. Repeat through Poster and Marketing. The higher-level consumers should need no knowledge of tier names or provider settings.
 - **`kor-ai` and connectors.** Bind `#[prompt("...")]` to its concrete `Policy<Output>` for validation and bounded repair. Default to local processing for protected inputs. Test an explicitly selected remote route and refusal when a required locality guarantee cannot be met. By default, omit prompt and reply text from `AiReceipt` telemetry. Exercise `AiElection` across local ONNX and Ollama, shared `OpenAiWire` providers, Anthropic and Gemini.
 - Test `#[embed("{name}. {description}")]` against LinqR `Vector<N>` columns through separate KoR vector adapters for SQLite vector functions, pgvector with HNSW and Qdrant. For `#[searchable]`, compare SQLite FTS5 and PostgreSQL `tsvector` results. Record how ranking and reciprocal rank fusion affect the final order, including which providers can supply BM25 scores.
 - **Durable playbooks.** Resume from the last durably recorded step. If a provider completed a call before a worker crashed and its result was never recorded, require provider idempotency or reconciliation before promising a single charge. Cron and interval scheduling belong to `kor-jobs`.
@@ -480,6 +550,8 @@ Use the same rule change to test what a reviewer can predict, which failures can
 ### Milestone 5 · Add identity, storage and optional integrations
 
 Test a standalone application first. Then enable the integrations it needs and verify what happens when an optional service disappears.
+
+Exercise the [optional tenancy contributor](../architecture/open-decisions.md#let-a-session-establish-scope) end to end. Let an owner list and add resources of installed kinds, grant eligible choices, provision a dedicated deployment and onboard a customer while the shared host continues serving others. Keep the administrative registry independently reachable. Test concurrent users, revocation, ingress to the dedicated deployment and a runner selecting all basic-tier tenants. Require a fresh authorized scope per job. Remove tenancy entirely from the standalone application.
 
 Reuse [Branches](#composition-in-m03) in an outside crate. Carry the same branch through a job, an attachment lookup, a cache key and a vector search. Seed matching IDs and names in both branches. Inspect the returned bytes and search candidates as well as the final answer. Remove each optional consumer independently. Keep the scope declaration and entity unchanged.
 

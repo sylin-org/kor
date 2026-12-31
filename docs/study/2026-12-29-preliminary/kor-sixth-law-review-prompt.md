@@ -10,7 +10,7 @@ KoR has adopted [developer sovereignty](../../../VISION.md#developer-sovereignty
 
 ## First pass · Reach your own conclusions
 
-Read [AGENTS.md](../../../AGENTS.md), [README.md](../../../README.md), the [six founding laws](../../../VISION.md#eight-founding-laws) and [study index](README.md). Before reading our sixth-law audit, write down your own answers to these cases.
+Read [AGENTS.md](../../../AGENTS.md), [README.md](../../../README.md), the [six founding laws](../../../VISION.md#nine-founding-laws) and [study index](README.md). Before reading our sixth-law audit, write down your own answers to these cases.
 
 ```rust
 #[entity]

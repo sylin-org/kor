@@ -24,7 +24,7 @@ Explain how the controller stays small as the application grows. Where do REST a
 
 ### Make an independent KoR proposal
 
-Use the [founding laws](../../../VISION.md#eight-founding-laws), [Revision 8 ledger](../../architecture/decisions.md#6-revision-8-decision-ledger) and [support walkthrough](../../guides/support.md). Show the least Rust you would want to write for a shared task list and for supervisors who may inspect a restricted queue and assign work. Say what happens with no publication, no grant and no capable provider. Identify the best lesson to keep from Koan, one choice to reconsider and **your own strongest strategic opportunity**. Record the main objection to your design.
+Use the [founding laws](../../../VISION.md#nine-founding-laws), [Revision 8 ledger](../../architecture/decisions.md#6-revision-8-decision-ledger) and [support walkthrough](../../guides/support.md). Show the least Rust you would want to write for a shared task list and for supervisors who may inspect a restricted queue and assign work. Say what happens with no publication, no grant and no capable provider. Identify the best lesson to keep from Koan, one choice to reconsider and **your own strongest strategic opportunity**. Record the main objection to your design.
 
 ## Second pass · Read and challenge our proposal
 

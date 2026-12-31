@@ -1,6 +1,6 @@
 # F0 · App and the root scope
 
-[Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Eight founding laws](../../VISION.md#eight-founding-laws)
+[Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Nine founding laws](../../VISION.md#nine-founding-laws)
 
 Can a team use Accounting on its own, then put it inside an ERP without changing Accounting or accidentally starting another host?
 
@@ -9,6 +9,22 @@ Each `App` establishes one root scope. The [current library](../../core/kor/READ
 ### The first thing an author should try
 
 Under [law eight](../../VISION.md#make-intent-executable-in-practice), start with “run my function” or “reuse Accounting in this app.” Give the author a function or a reusable definition. Show the root and installation path when the question changes to “which Accounting did this call use?” Building a second host must never switch the first caller's active application. The [foundation review](foundation.md#revisit-the-foundation-from-the-call-site) repeats this question with scopes, asynchronous work and independent contributors.
+
+### What a nested consumer inherits
+
+An independent author adds a fiscal calendar to Accounting. In a second project, the same team puts Accounting inside an ERP. Why would the ERP author have to know that Invoicing also reads that calendar?
+
+[Open decisions, inherited composition](../architecture/open-decisions.md) gives Accounting responsibility for its calendar convention and the public way to supply another one. F0 provides the owner and path for each installation. [Later stages](foundation.md#open-decisions-across-the-foundation) determine which inputs are visible, who chooses among them and when a caller supplies a value.
+
+Use this as an outside review case. The original F0 tests cover ownership and traversal. The calendar variations below still need an independent consumer.
+
+| Reuse | Evidence to require |
+| --- | --- |
+| F0.0 to F0.3 | Build the ordinary definition and its conventional calendar without an ERP, a calendar extension or a running host. The optional crate adds no obligation when absent. |
+| F0.4 to F0.6 | Add an outside calendar to one Accounting installation. A nested invoice and a report both inherit it through Accounting. Adding the report requires no second registration. A sibling keeps its convention. |
+| F0.7 to F0.9 | Run the same paths in a second host. Check which owner supplied each result, drop either host, then remove the extension. The surviving host keeps its own calendar. The rebuilt host resumes its convention. |
+
+A path identifies a placement in that host. Keep calendar names, priorities and business dates with their author. Adding a new calendar to a running contributor's own inventory should leave the host's installation tree intact. The [review before M0.4](delivery.md#review-before-m04) asks the same question of named stores.
 
 ## F0.0 Portable workspace
 
@@ -80,15 +96,15 @@ Exercise these cases through public operations. A synchronous borrow is enough t
 
 ## First structural question
 
-Which modules are nested below another module in this app? Import `kor::LinqSource` to query a detached snapshot.
+Which installations are nested below another module in this app? Import `kor::LinqSource` to query a detached snapshot.
 
 ```rust
-let nested = suite.modules().query(|m| m.depth > 1).count()?;
+let nested = suite.structure().query(|m| m.depth > 1).count()?;
 ```
 
 For this experiment, count installations and exclude the host. Direct children have depth one. With ERP containing Accounting and Inventory, and Accounting containing Invoicing and Taxation, `suite` has five installations, four nested. The standalone app has three installations, two nested. Each app has one effective scope throughout this example.
 
-Only the description needs LinqR's query contract. A snapshot contains child positions, depth, an optional name and a diagnostic type name. It owns no contribution or live registration. For the actual scope, source location and borrowed value, use `app.installations()`.
+`structure()` includes ordinary values. Use `modules()` for the [module inventory](../../core/kor/src/inventory.rs) added in F7.1. Only the description needs LinqR's query contract. A snapshot contains child positions, depth, an optional name and a diagnostic type name. It owns no contribution or live registration. For the actual scope, source location and borrowed value, use `app.installations()`.
 
 ## What the implementation proved
 
@@ -99,7 +115,7 @@ The [plain Rust comparison](../../core/kor/tests/ownership.rs) still works witho
 | [`App` and a borrowed installation](../../core/kor/src/lib.rs) | A single value is enough for a direct call. Repeated siblings need a path and identical paths in two hosts need an owner. A borrow of the owning app supplies the root, even after an earlier move. No global current app or root ID is needed. |
 | [`Module` and its ordered children](../../core/kor/src/module.rs) | A flat list of values alone cannot describe parentage. A group can move between definitions before installation. The same traversal supplies typed reads and inspection. Paths are computed on the walk. |
 | `Any + Send + Sync` | One collection can hold unrelated concrete types. A caller can move the app to a worker or share it by reference. The cost is a box per child and a `'static` bound. Borrowed local data and thread-local types such as `Rc` cannot be installed directly. |
-| `ModuleInfo` and LinqR | [Inspection](../../core/kor/tests/inspection.rs) works on ordinary values with no query derives. A detached snapshot stays usable after the host drops while the installed channel disconnects. |
+| `InstallationInfo` and LinqR | [Inspection](../../core/kor/tests/inspection.rs) works on ordinary values with no query derives. A detached snapshot stays usable after the host drops while the installed channel disconnects. |
 | Declaration metadata in F1 | [A single type can occur twice](../../core/kor/tests/declarations.rs). The parent records each optional name and call site. A diagnostic type name never decides a match. |
 
 The [composition tests](../../core/kor/tests/composition.rs) checked both construction and release orders, success and failure across hosts, and the 3/2 and 5/4 counts above. The independent path expectations in the [inspection tests](../../core/kor/tests/inspection.rs) use only standard library values. They catch traversal mistakes that comparing two views of the same walk could miss.

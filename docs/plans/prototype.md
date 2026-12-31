@@ -14,7 +14,7 @@ If the application author wants the poster itself tomorrow, they can save the co
 
 Follow that question all the way down. What does the writer of a PostgreSQL adapter have to learn about Poster? Which decisions from the SQLite implementation should they get from the relational family? What would someone building the document family have to ask us to change in Data?
 
-PoC 0 follows the four capability waves of the [foundation epic](foundation.md#capability-waves) (`F0` through `F12`) during Prelude. It tests the foundation through independently useful frameworks. P0 is the direct Rust comparison inside this experiment. M0 is the separate [delivery milestone](delivery.md#m0-acceptance-cases). [F12.3](foundation.md#f123-verification) closed the foundation checks. The experiments below have their own acceptance criteria.
+PoC 0 follows the four capability waves of the [foundation epic](foundation.md#capability-waves) (`F0` through `F12`) during Prelude. It tests the foundation through independently useful frameworks. P0 is the direct Rust comparison inside this experiment. M0 is the separate [delivery milestone](delivery.md#m0-acceptance-cases). [F12.3](foundation.md#f123-verification) closed the foundation checks. The experiments below have their own acceptance criteria. The [review under the ninth law](#recheck-the-prototype-under-the-ninth-law) separates the original results from the next tests.
 
 ## What would convince us?
 
@@ -41,7 +41,7 @@ The deliverable is the working framework. For every capability, follow the publi
 
 ## Working discipline
 
-Apply the [eight laws](../../VISION.md#eight-founding-laws), the [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and the [repository rules](../../AGENTS.md). Give an external author the same public operations as a Sylin author. Keep each business decision with the author who can explain it.
+Apply the [nine founding laws](../../VISION.md#nine-founding-laws), the [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and the [repository rules](../../AGENTS.md). Give an external author the same public operations as a Sylin author. Keep each business decision with the author who can explain it.
 
 Use real databases, files, decoders and worker processes. Bind ordinary database libraries directly in KoR. Keep LinqR's database adapters out of the builds, including the tests and direct Rust comparisons. Use actual LinqR questions and inspect the operations the provider executes. Inspect Cargo dependencies separately for each host so a combined workspace build cannot hide an accidental dependency.
 
@@ -140,7 +140,10 @@ flowchart TD
     Domain --> Branch["M0.3a · Outside scope contributor"]
     Branch --> Route["M0.3b · Choose the actual source in one host"]
     Route --> Rules["M0.3c · Add Archive to the Data pipeline"]
-    Rules --> Delivery["M0.4–7 · Commit, observe and explain"]
+    Rules --> Simpler["M0.3d · Remove accidental machinery"]
+    Simpler --> Decisions["M0.3e · Compose partition and placement choices"]
+    Decisions --> Effective["M0.3f · Share the effective mapping across operations"]
+    Effective --> Delivery["M0.4–7 · Commit, observe and explain"]
     Delivery --> Channels["M1 · EntityController for Web and MCP"]
 ```
 
@@ -678,6 +681,30 @@ P8 exposed two failures that required changes.
 [Verification record](../study/p8-author-cost.md#verification-record) · [Removal and fault checks](../../scripts/check_prototype.py)
 
 **Next dependency.** [M0.1](delivery.md#m01-domain-evidence) reused the [generated Todo identity and explicit Country key](../../poc/0/domain/src/lib.rs) to test protected hints and the cost of a pure domain build. The [M0.2 checks](delivery.md#m02-expression-evidence) bind one model’s rules in separate hosts and project fields at the store. Keep the [four stars](#what-p7-hands-to-the-four-stars) in their existing order. Two separately bound hosts do not establish routing in one running application. First establish identity and reusable questions. Then let another contributor require a branch, check the actual source of reads and edits, and compose an independent Archive rule before authorizing publication.
+
+## Recheck the prototype under the ninth law
+
+Under [open decisions, inherited composition](../architecture/open-decisions.md), start with the ordinary call. Name the owner of each choice, the convention it supplies and how an outside author can change it. Repeat the call from a contributor two levels up. The following comparisons are **new acceptance targets**. The evidence column records what already ran.
+
+| Stage | Reusable evidence | What the next comparison must establish |
+| --- | --- | --- |
+| [P0](#p0-verification) | Direct Rust edits and image resizing run without KoR. | Count every setup decision a KoR caller still has to repeat. Leave pure transformations usable without a host. |
+| [P1](#p1-managed-record-evidence) | Outside rules, two SQL adapters and a [document family](#p1c-document-evidence) work with explicit bindings. | Start a Todo app with one configured adapter. Add a second. Explain the automatic default, honor an explicit choice and report unresolved ties. |
+| [P2](#p2-copy-evidence) | Storage supplies streaming copy. A file adapter can override it. | Change the destination through a contribution. Both paths must respect the scope and refuse an unavailable destination before opening the source. |
+| [P3](#p3-recovery-evidence) | Interrupted saves and explicit moves exercise recovery. | Change the default during recovery. Reopen the recorded version and protect every live reference before cleanup. |
+| [P4](#p4-ownership-evidence) | A picture can be a field, an independent work or a reference. | Change the partition and library. Keep those three ownership meanings and the cost of a metadata read intact. |
+| [P5](#p5-destination-evidence) | The caller can override a gallery preference. | Route the record and place its bytes independently. A new default must leave existing records and versions where they are. |
+| [P6](#p6a-one-decode) | Preview, search and [local inference](#p6d-local-inference-evidence) use public results. | Change Media processing and AI model selection independently. Recheck the eligible records and reopen the correct bytes across scopes. |
+| [P7](#p7-observations-from-the-working-tree) | Marketing consumes Poster. A host can replace its picture source. | Supply generated artwork. Change Data, Storage, Media and AI choices one at a time. Keep Poster and Marketing unchanged. |
+| [P8](#p8-architectural-review) | Removing examples preserved earlier callers. Faults exposed missing checks. | Remove each contribution in turn. Recover the ordinary convention on a fresh store. Refuse an old store whose required mapping the host can no longer honor. |
+
+### Repeat the first save
+
+The [current MongoDB host](../../poc/0/document/tests/records.rs#L21-L32) constructs a collection and supplies it to the app. The target is a direct Cargo dependency on `kor-data-mongodb`, applicable configuration and the usual host. The author writes `todo.save().await?`. Presence makes the adapter available. Configuration supplies the named resources the owner offers. Scope supplies runtime facts. Demand opens the selected resource. Allocate another database through an available provider while the app runs. Keep the module graph intact. Selecting a new destination never migrates earlier records.
+
+Use the built-in partition contributor to open an archive and return to the base collection. Add tenancy separately. Repeat with a tenant field in a shared collection, a distinct collection and an exclusive database. Clearing the partition must preserve tenancy. With tenancy absent, expect no tenant column, predicate or registry lookup. The [current routing test](../../poc/0/partitions/tests/routes.rs) deliberately puts both branches in every store. Choosing a store alone cannot justify dropping a branch restriction.
+
+Follow the [review before M0.4](delivery.md#review-before-m04) after development resumes. M0.3d tests removal of accidental machinery, including the temporary rule bridge against LinqR 0.4.2. M0.3e tests built-in partitioning and independent placement decisions. M0.3f checks one effective mapping across provisioning, ordinary operations, audit, rule changes and handoff. M0.4 then exercises persistence on that basis. Carry the later P2–P8 comparisons into the milestones that own those capabilities.
 
 ## What to bring to the closing review
 

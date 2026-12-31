@@ -8,7 +8,7 @@ The law is adopted. The proposed cuts are open to challenge. You have no obligat
 
 ## First, form your own judgment
 
-Read [AGENTS.md](../../../AGENTS.md), the [founding laws](../../../VISION.md#eight-founding-laws), the [application experience note](KoR-application-experience.md) and your earlier review. Before reading our audit, sketch the smallest KoR application you would actually want to maintain. Start with a Todo that can be saved, reloaded and safely edited. Add one capability of your choice. Show the Rust the developer writes, which existing guarantees carry through and which components can stay entirely absent.
+Read [AGENTS.md](../../../AGENTS.md), the [founding laws](../../../VISION.md#nine-founding-laws), the [application experience note](KoR-application-experience.md) and your earlier review. Before reading our audit, sketch the smallest KoR application you would actually want to maintain. Start with a Todo that can be saved, reloaded and safely edited. Add one capability of your choice. Show the Rust the developer writes, which existing guarantees carry through and which components can stay entirely absent.
 
 Reconsider each of your five ranked amendments in section 6 of your review. Would you keep, narrow, replace, defer or withdraw it? Name the concrete failure it prevents, who owns the facts needed to prevent it and what happens if the mechanism disappears. If a simpler design transfers work to application authors, other pillars or generated code, count that cost.
 

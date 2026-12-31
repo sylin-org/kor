@@ -10,7 +10,7 @@ Suppose the support team wrote the first rule, an escalation package supplied th
 
 The important detail is the type of `urgent`. Given two LinqR rules over `Ticket`, the result is another `Rule<Ticket>`. A consumer that understands a rule already understands the composition. The application names a useful business idea in one line. The next contributor can build on it.
 
-This is a design study. The named ticket methods are illustrative. The [rule operators](https://github.com/sylin-org/LinqR/blob/8b8c472ad254edb0a89b52cf4a7d5800fcc94c95/core/linqr/src/query/plan_ext.rs#L539) exist. The evidence below comes from reading .NET Koan at `c7dd101a8e28` and LinqR at `8b8c472ad254`, including their test specifications. No suites were run for this study. The [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and [seven founding laws](../../VISION.md#eight-founding-laws) stand unchanged.
+This is a design study. The named ticket methods are illustrative. The [rule operators](https://github.com/sylin-org/LinqR/blob/8b8c472ad254edb0a89b52cf4a7d5800fcc94c95/core/linqr/src/query/plan_ext.rs#L539) exist. The evidence below comes from reading .NET Koan at `c7dd101a8e28` and LinqR at `8b8c472ad254`, including their test specifications. No suites were run for this study. The [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) and [seven founding laws](../../VISION.md#nine-founding-laws) stand unchanged.
 
 ## The unit of design
 
