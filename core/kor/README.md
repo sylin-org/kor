@@ -1,5 +1,38 @@
 # Composing modules with KoR
 
+## Give a model an identity
+
+Use the `entity` feature on `kor`. Declare `linqr = { version = "=0.4.1", default-features = false }` alongside it in the model crate. The current derive needs both dependencies under their ordinary names.
+
+```rust
+# #[cfg(feature = "entity")]
+# fn example() -> Result<(), linqr::EvalError> {
+use kor::prelude::*;
+
+#[entity]
+pub struct Todo {
+    pub title: String,
+    pub done: bool,
+}
+
+let todo = new!(Todo { title: "Pack the orders".into(), done: false });
+let id: Id<Todo> = todo.id;
+let items = vec![todo];
+assert_eq!(items.find(id)?.unwrap().title, "Pack the orders");
+# Ok(())
+# }
+# fn main() {
+# #[cfg(feature = "entity")]
+# example().unwrap();
+# }
+```
+
+`new!` supplies a fresh UUIDv7. Reserve one directly with `TodoId::fresh()` to link values before construction. Use a literal when you already have the key. Declare an `id` field or put `#[key]` on a business key such as `code: String` and KoR keeps that type. Several marked fields form one composite key in declaration order.
+
+The [model crate](../../poc/0/domain/README.md) runs the same rule against a value and a collection without a host. Native generation uses the system clock and randomness. For `wasm32-unknown-unknown` the generator uses JavaScript time and Web Crypto. The portable build without `entity` needs neither.
+
+An operation that retries the same sequence of allocations can keep one `RetryIds::default()` and use `app.scope(work).with(ids.attempt())` for each attempt. The [retry cases](tests/identity.rs) cover nested work and two hosts. Retries in another process need durable state beyond this in-memory sequence.
+
 ## Start an application
 
 Enable the `launcher` feature on your `kor` dependency. If your contributors already declare the work to run, this is the whole entry point.

@@ -89,7 +89,16 @@ Inspect the actual Cargo dependencies. Preserve the pure domain build with defau
 
 The [Media crate](../../pillars/kor-media/README.md) gives another author `thumbnail(&original, 320)?`. A caller can hand the result to any function that already reads a `DynamicImage`. The [outside tests](../../pillars/kor-media/tests/thumbnail.rs) feed the same source into two sizes and an alpha reader. They check portrait, landscape, empty and already-small inputs. A PNG round trip decodes once, then encodes only the preview. Editing a copy leaves the source alone.
 
-With PNG enabled the package has the same 17 distinct normal and build dependencies as [P0](../study/p0-direct-rust.md). Disabling default features leaves seven including `image`. Both paths work without KoR Core, a store, a host or a pipeline coordinator. The caller still chooses the size, output format and destination. Media owns the fit rule. P6 still needs measurements on a reopened image.
+With PNG enabled the package has the same 17 distinct normal and build dependencies as [P0](../study/p0-direct-rust.md). Disabling default features leaves seven including `image`. Both paths work without KoR Core, a store, a host or a pipeline coordinator. The caller still chooses the size, output format and destination. Media owns the fit rule. The tests caught stretching to a square, enlarging a small source, accepting a zero bound and encoding in grayscale. P6 still needs measurements on a reopened image.
+
+### P1 Data dependencies
+
+1. **Identity and a local predicate.** The [separate domain](../../poc/0/domain/README.md) declares `Todo` and `Country`. The [collection tests](../../poc/0/domain/tests/identity.rs) check the same pending rule on a row and a collection. The [scoped allocator](../../core/kor/tests/identity.rs) reuses reserved IDs by position on a retry. The sequence lasts only for this operation in this process.
+2. **Bind one policy per model and application.** Use the domain unchanged from a separate policy author. Compose the rule once, exercise a generic caller and ask for a separate audit. Keep the rule outside Core and the drivers.
+3. **Read and edit an observation.** A complete row needs its original identity, selected store, scope and revision. A projection needs none of that machinery. Prove both outcomes through the same public LinqR question. Check where an unqueryable persisted field would be lost before enabling writes.
+4. **Execute on both engines.** The relational family owns shared mapping, typed parameters, schema comparison and the transaction protocol. The two adapters own real sessions, codecs and dialect differences. The checks below require both engines.
+
+The first step passed on Rust 1.89.0 and stable 1.100.1 with five outside tests, a positive example and six rejected programs. The retry tests caught both forgetting the sequence and reusing its first slot. Returning one ID for every entity broke the composite-key test. Dropping `#[key]` broke the outside crate at compile time. The domain also compiled for `wasm32-unknown-unknown`. Its UUID generator requires a JavaScript host there. With just `kor` in the manifest, Rust reported `E0433`. LinqR 0.4.1's derive emits `::linqr`, so the [model manifest](../../poc/0/domain/Cargo.toml) also names LinqR. Neither the runtime tree nor the macro build needs a database, Media, a TOML reader or a launcher. The remaining steps still need storage evidence.
 
 ### P1a · An outside rule on a real save
 

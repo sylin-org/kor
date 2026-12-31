@@ -7,6 +7,19 @@ use std::any::Any;
 pub use linqr::prelude::LinqSource;
 
 mod compose;
+#[cfg(feature = "entity")]
+mod identity;
+#[cfg(feature = "entity")]
+pub use identity::{__fresh_id, GeneratedIdentity, Id, RetryIds};
+#[cfg(feature = "entity")]
+pub use macros::entity;
+
+/// Common imports for a domain declaration and its collection queries.
+#[cfg(feature = "entity")]
+pub mod prelude {
+    pub use crate::{Id, LinqSource, entity, new};
+    pub use linqr::{HasKey, Queryable};
+}
 mod error;
 mod inventory;
 #[cfg(feature = "launcher")]

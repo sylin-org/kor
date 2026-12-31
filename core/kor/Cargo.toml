@@ -9,7 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-discovery = ["dep:macros"]
+discovery = ["dep:macros", "macros/discovery"]
+entity = ["dep:macros", "macros/entity", "dep:uuid"]
 report = []
 launcher = ["discovery", "report", "dep:futures-executor"]
 toml = ["dep:toml_edit"]
@@ -21,6 +22,10 @@ futures-executor = { version = "0.3", optional = true }
 linqr = { version = "=0.4.1", default-features = false }
 linqr-stream = { version = "=0.4.1", optional = true, default-features = false }
 toml_edit = { version = "0.25", optional = true, default-features = false, features = ["parse"] }
+uuid = { version = "=1.29.3", optional = true, features = ["v7"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+uuid = { version = "=1.29.3", optional = true, features = ["v7", "js"] }
 
 [lints]
 workspace = true

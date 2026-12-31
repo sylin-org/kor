@@ -90,6 +90,8 @@ rustup run 1.89.0 python -B scripts/check_subtraction.py
 python -B scripts/check_subtraction.py
 ```
 
+Run `cargo test --locked -p kor --features entity` for [identity replay](core/kor/tests/identity.rs). The [outside model crate](poc/0/domain/README.md) has a separate lockfile. In `poc/0/domain` run `cargo +1.89.0 test --locked`, `cargo test --locked` and `cargo build --locked --target wasm32-unknown-unknown`. Run `cargo test --locked -p kor-media` from the root, then add `--no-default-features` to check the pixel operations without PNG.
+
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.
 
 `cargo audit` requires `cargo-audit`. Test [setting resolution](core/kor/tests/settings.rs) without a reader and the [real file cases](core/kor/tests/settings_file.rs) with `toml` enabled. Keep examples, compiler diagnostics and conformance tests in the same change as the behavior they describe. The [engineering rules](AGENTS.md) apply to every crate. As domain, pillar and adapter capabilities arrive, exercise the cases that apply.

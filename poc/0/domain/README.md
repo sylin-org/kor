@@ -1,0 +1,103 @@
+# PoC 0 / P1 domain
+
+The same crate can supply the model to a query, a policy author or a host. These tests use in-memory LinqR collections. Building the library needs no running app, driver or store.
+
+Enable `entity` on `kor` and add `linqr` 0.4.1 with default features off. Its derive uses the absolute path `::linqr` in generated code. See [Cargo.toml](Cargo.toml) and [the two declarations](src/lib.rs).
+
+```rust
+use kor::prelude::*;
+use p1_domain::{Country, Todo};
+
+let todo = new!(Todo { title: "Ship something useful".into(), done: false });
+let id: Id<Todo> = todo.id;
+let todos = vec![todo];
+let pending = Todo::pending();
+let found = todos.query(pending.test()).find(id).unwrap();
+assert_eq!(found.unwrap().title, "Ship something useful");
+
+let country = Country { code: "BR".into(), name: "Brazil".into() };
+assert_eq!(country.key(), "BR");
+```
+
+## Constructing a fresh Todo
+
+Supply every domain field. Rust diagnoses the missing field.
+
+```compile_fail,E0063
+use kor::prelude::*;
+use p1_domain::Todo;
+
+let todo = new!(Todo { title: "Missing done".into() });
+```
+
+Use an ordinary literal when the identity is already known.
+
+```compile_fail,E0062
+use kor::prelude::*;
+use p1_domain::Todo;
+
+let original = new!(Todo { title: "First".into(), done: false });
+let copy = new!(Todo { id: original.id, title: "Copy".into(), done: false });
+```
+
+A struct update would silently copy any omitted fields.
+
+```compile_fail
+use kor::prelude::*;
+use p1_domain::Todo;
+
+let original = new!(Todo { title: "First".into(), done: false });
+let copy = new!(Todo { title: "Copy".into(), ..original });
+```
+
+Each conventional identity belongs to its own model.
+
+```compile_fail,E0308
+use kor::prelude::*;
+use p1_domain::Todo;
+
+#[entity]
+pub struct Project { pub name: String }
+
+let project = new!(Project { name: "Open".into() });
+let todo = Todo { id: project.id, title: "Ship".into(), done: false };
+```
+
+Country has an explicit business key. Construct it with a literal.
+
+```compile_fail,E0277,E0560
+use kor::prelude::*;
+use p1_domain::Country;
+
+let country = new!(Country { code: "BR".into(), name: "Brazil".into() });
+```
+
+An author-defined method named `new_id` cannot opt an explicit key into automatic allocation.
+
+```compile_fail,E0277
+use kor::prelude::*;
+
+#[entity]
+pub struct Account {
+    #[key]
+    pub id: String,
+}
+
+impl Account {
+    pub fn new_id() -> String { "member".into() }
+}
+
+let account = new!(Account {});
+```
+
+## Run the checks
+
+From this directory, run the native tests and compile the library for WebAssembly.
+
+```sh
+cargo +1.89.0 test --locked --no-default-features
+cargo test --locked --no-default-features
+cargo build --locked --no-default-features --target wasm32-unknown-unknown
+```
+
+The [integration tests](tests/identity.rs) check generated keys, supplied identities, borrowed business keys, composite lookups and the same predicate against one value and a collection. The WebAssembly build checks portability at compile time.

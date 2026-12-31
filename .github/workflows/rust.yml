@@ -69,6 +69,18 @@ jobs:
               cargo build --locked --workspace --all-features --target wasm32-unknown-unknown
             )
           done
+      - run: cargo +1.89.0 test --locked -p kor --features entity
+      - name: Compile a domain without a host or a store
+        working-directory: poc/0/domain
+        run: |
+          cargo fmt --all -- --check
+          cargo +1.89.0 test --locked
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo build --locked --target wasm32-unknown-unknown
+          tree=$(cargo tree --locked --prefix none)
+          echo "$tree"
+          if grep -Eq '^(toml_edit|kor-media|linqr-store|rusqlite|postgres|tokio|futures-executor) ' <<< "$tree"; then exit 1; fi
       - name: Exercise Media without a codec or a host
         run: |
           cargo +1.89.0 test --locked -p kor-media --no-default-features

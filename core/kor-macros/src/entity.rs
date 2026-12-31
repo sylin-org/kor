@@ -1,0 +1,60 @@
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{Error, Fields, ItemStruct, Meta, Result, Token, parse_quote, punctuated::Punctuated};
+
+pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
+    let name = &item.ident;
+    let vis = &item.vis;
+    let Fields::Named(fields) = &mut item.fields else {
+        return Err(Error::new_spanned(name, "an entity needs named fields"));
+    };
+
+    let mut declared = false;
+    for field in &mut fields.named {
+        declared |= field.ident.as_ref().is_some_and(|id| id == "id");
+        for attr in &mut field.attrs {
+            if attr.path().is_ident("key") {
+                if !matches!(attr.meta, Meta::Path(_)) {
+                    return Err(Error::new_spanned(attr, "use #[key] on each key field"));
+                }
+                *attr = parse_quote!(#[linqr(key)]);
+                declared = true;
+            } else if attr.path().is_ident("linqr") {
+                let args = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
+                declared |= args.iter().any(|meta| meta.path().is_ident("key"));
+            }
+        }
+    }
+
+    let identity = if declared {
+        TokenStream::new()
+    } else {
+        let key = format_ident!("{name}Id");
+        fields.named.insert(0, parse_quote!(pub id: #key));
+        quote! {
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, ::linqr::Queryable)]
+            #[linqr(transparent)]
+            #[repr(transparent)]
+            #vis struct #key(pub ::linqr::Uuid);
+
+            impl #key {
+                /// Reserve an identity before either side of a link is saved.
+                pub fn fresh() -> Self {
+                    Self(::kor::__fresh_id())
+                }
+            }
+
+            impl ::kor::GeneratedIdentity for #name {
+                fn fresh_id() -> Self::Key {
+                    #key::fresh()
+                }
+            }
+        }
+    };
+
+    Ok(quote! {
+        #identity
+        #[derive(::linqr::Queryable)]
+        #item
+    })
+}
