@@ -6,20 +6,20 @@
 
 Start with the application the author wants to run. Add an independently published capability and ask what had to change in `main.rs`. One Cargo declaration should usually suffice. An embedded host should be able to choose a smaller set. Both hosts must be able to explain what loaded and keep a question about it open only while someone wants the answer.
 
-**[F11 implemented](#f11-verification) · [F12 next](#f12--establish-cross-contributor-connectors).** Wave 1C is complete. A host can [use its own runtime](../../core/kor/README.md#use-your-own-runtime) and a contributor can [supply a report](../../core/kor/README.md#see-what-loaded) without choosing how the application runs.
+**[F11.1 implemented](#f111-verification) · [F12.0 next](#f120--find-the-first-missing-capability).** The F0 through F11 checkpoint is `f311e01`. After the [contributor review](../study/f11-contributor-review.md), an author can declare the inputs for several roles in [one constructor](../../core/kor/README.md#publish-a-contributor).
 
 ## Capability waves
 
-A meta-framework cannot be built as isolated vertical point-deliverables. Passing a milestone's local test is necessary and still insufficient if the new mechanism breaks recursive module nesting, cross-wires sibling settings, or bypasses the application plan. See the [Prelude architecture review](../study/prelude-architecture-review.md) for the four cross-milestone fractures (`ce1` through `ce4`) reproduced on the `F0` through `F6` baseline.
+A module that works alone can still pick up its sibling's settings when both run inside a suite. Exercise every new capability in a nested application as well as on its own. See the [Prelude architecture review](../study/prelude-architecture-review.md) for the four cross-milestone fractures (`ce1` through `ce4`) reproduced on the `F0` through `F6` baseline.
 
-Develop and close the foundation in **four horizontal capability waves** before beginning [PoC 0](prototype.md):
+The four waves below precede [PoC 0](prototype.md).
 
 ```mermaid
 flowchart TD
     subgraph Wave1A["Wave 1A · Composable host & hierarchical addressing"]
         A1["F0 + F1: App root, scope-free Module tree & origins"]
         A2["F2: Typed settings & provenance"]
-        A3["F3 + F4: Function binding & validated Plan"]
+        A3["F3 + F4 · Function binding and validated App"]
         A4["F6.1: Local inputs, typed settings, nested choices and removal previews"]
         A1 --> A2 --> A4
         A1 --> A3 --> A4
@@ -37,11 +37,18 @@ flowchart TD
         C3["F11: Remove the examples and retest"]
         B2 --> C0 --> C1 --> C2 --> C3
     end
-    subgraph Wave1D["Wave 1D · Meta-framework Lego connectors"]
-        D1["F12: Posture advisories, open Scope dimensions & Contribute-to-Freeze facets"]
-        C3 --> D1
+    C4["F11.1 · Use ordinary inputs for one owner with several roles"]
+    A4 --> C4
+    B2 --> C4
+    C3 --> C4
+    subgraph Wave1D["Wave 1D · Independent contributors"]
+        D0["F12.0 · Try the existing public contracts"]
+        D1["F12.1 · Close only demonstrated gaps"]
+        D2["F12.2 · Compose across crates and hosts"]
+        D3["F12.3 · Remove contributors and review the seven laws"]
+        C4 --> D0 --> D1 --> D2 --> D3
     end
-    D1 --> PoC0["PoC 0 · Independent families & third-party frameworks"]
+    D3 --> PoC0["PoC 0 · Independent families and third-party frameworks"]
 ```
 
 **Wave exit rule.** A wave closes only when every capability in that wave composes with every earlier capability across:
@@ -52,7 +59,7 @@ flowchart TD
 
 ## Functional milestones
 
-The [current library](../../core/kor/README.md) implements `F0` through [F11](#f11-verification). [Wave 1A](#f61-verification) and [Wave 1B](#f7-verification) precede the new application entry points. Earlier sections preserve the names used at each milestone. Since F7.1, `AppBuilder::build` returns `App` and `Plan` remains an alias. The optional `watch` feature adds live observation. See the [F0 graph](f0-root-scope.md#dependency-graph) for initial prerequisites and the results for [host ownership](f0-root-scope.md#what-the-implementation-proved), [settings](#f2-verification), [independent modules](#f3-verification), [plan validation](#f4-verification), [resource ownership](#f5-verification) and [concurrent use](#f6-verification) for checks and limits.
+The [current library](../../core/kor/README.md) implements `F0` through [F11.1](#f111-verification). [Wave 1A](#f61-verification) and [Wave 1B](#f7-verification) precede the new application entry points. Earlier sections preserve the names used at each milestone. Since F7.1, `AppBuilder::build` returns `App` and `Plan` remains an alias. The optional `watch` feature adds live observation. See the [F0 graph](f0-root-scope.md#dependency-graph) for initial prerequisites and the results for [host ownership](f0-root-scope.md#what-the-implementation-proved), [settings](#f2-verification), [independent modules](#f3-verification), [plan validation](#f4-verification), [resource ownership](#f5-verification) and [concurrent use](#f6-verification) for checks and limits.
 
 | Wave and stage | What another author can do | What belongs in the build |
 | --- | --- | --- |
@@ -73,7 +80,9 @@ The [current library](../../core/kor/README.md) implements `F0` through [F11](#f
 | Wave 1C · F9 | [Report sustained loss, recover and stop safely](#f9-verification). | Combine F6.1 choices with F8 answers. F7 supplies the clock and drain. F6 owns shared retries. |
 | Wave 1C · F10 | [Explain a running app](#f10-verification) and compare a proposed change with the actual outcome. | Join inventory and selected inputs to passive ownership facts. Use LinqR to compare rules on one capture. |
 | **Wave 1C exit · F11** | [Run the same work with fewer dependencies](#f11-verification). | Recheck every dependency after subtraction. |
-| **Wave 1D exit · F12** | Define cross-pillar `Posture` advisories, open `Scope` dimensions, and two-phase `Contribute -> Freeze` facets from external crates. | Prove the shared meta-framework connectors with zero Data, Web, Storage, Media, or driver dependencies. |
+| F11.1 | [Publish several roles from a constructor with inputs](#f111-verification). | Reuse function binding, installation choices, first demand, cleanup and explanation. |
+| Wave 1D · F12.0 and F12.1 | [Find where a contributor needs help](#f120--find-the-first-missing-capability). | Try the public API first. Add only the missing facts or timing that another author needs. |
+| **Wave 1D exit · F12.2 and F12.3** | Combine a host decision, a scope fact and independent extensions to one subject. | Check the result with and without each contributor, using only public contracts. |
 
 Work through `F12` (closing Waves 1A through 1D) before [PoC 0](prototype.md). P0 is the direct Rust comparison inside that later experiment. [M0](delivery.md#m0-acceptance-cases) tests the first Data delivery.
 
@@ -147,7 +156,7 @@ The [binding](../../core/kor/src/compose.rs) indexes the app's installations by 
 | A type already in the current chain | Return the closed cycle, including its repeated endpoint. |
 | A result shared by two branches | Keep both uses and compute the result once per `run()`. |
 
-Binding leaves the functions idle. `run()` calls them in dependency order and returns the consumer's own result. Calls are synchronous and accept up to four borrowed arguments. Each invocation owns its intermediate values. F4 adds application-wide choices. F5 adds explicit startup ownership. F6 covers concurrent acquisition.
+Binding leaves the functions idle. `run()` calls them in dependency order and returns the consumer's own result. F3 supported synchronous calls with up to four borrowed arguments. [F11.1](#f111-verification) raises that limit to twelve. Each invocation owns its intermediate values. F4 adds application-wide choices. F5 adds explicit startup ownership. F6 covers concurrent acquisition.
 
 ### F3 verification
 
@@ -512,17 +521,60 @@ The service uses the worker setting as its threshold. Two real leases on one loo
 
 **Limits.** A canceled future or panic cannot await cleanup. The embedder retains the app and can finish with `app.shutdown().await`. Shutdown waits for outstanding leases. WebAssembly checks compile the portable interfaces. Native checks exercise sockets, signals and cancellation. No pillar, storage adapter or external service participates.
 
+## F11.1 · Let a contributor declare what it needs
+
+A journal can offer posting, account balances and audit entries. Its author writes `from Journal::new;` alongside the three role implementations. `fn new(opening: Option<&OpeningBalance>) -> Self` describes the only new choice. A host that supplies no opening balance can use the original contributor unchanged.
+
+The [review and decisions](../study/f11-contributor-review.md) connect F3 binding, F6.1 visibility, F7 ownership, F7.1 roles, F10 explanation and the F11 dependency checks. The [contributor guide](../../core/kor/README.md#publish-a-contributor) gives a complete example and [import changes](../../core/kor/README.md#imports-in-f111).
+
+### F11.1 verification
+
+| Question | Evidence |
+| --- | --- |
+| Can an outside author do this? | The [journal](../../core/kor/tests/regions/regions/src/journal.rs) takes a private opening balance in each [branch](../../core/kor/tests/regions/tests/roles.rs). The same three roles observe the same journal within a branch. Debiting the west leaves the east unchanged. |
+| What does build check? | [Ordinary constructor inputs](../../core/kor/tests/role_inputs.rs) include a pinned setting and a collection. Missing inputs, cycles and a deferred choice for an installation-owned input fail before demand. An owner appears once in the input graph. The projections still lead back to it. |
+| Who creates and owns the instance? | [Role tests](../../core/kor/tests/roles.rs) cover nested installations and concurrent first use. A reusable binding racing a direct call prepares one set of inputs. A cached role skips its prerequisites. A failed acquisition permits retry. |
+| Which scope wins? | On a call, the owner and caller can use the same temporary provider under different facts in either argument order. At startup, a shared retained prerequisite belongs to the host in either root order. The constructor itself always runs in its installation. |
+| What survives failure and shutdown? | [Retry and cleanup](../../core/kor/tests/role_startup.rs) demonstrate that a failed startup does not publish an owner tied to a discarded pool. The client closes before its pool even when declared first and used only after startup. |
+| How much must the author learn? | [Signatures](../../core/kor/tests/arity.rs) cover five mixed inputs and twelve ordered inputs. [Imports](../../core/kor/tests/imports.rs) leave application names free. [Diagnostics](../../core/kor/tests/diagnostics.rs) identify the failing branch, preserve the cause and omit the setting value. |
+
+On Windows, Rust 1.89.0 and stable 1.100.1 each passed 261 workspace tests with all features, including doctests. The [external host](../../core/kor/tests/regions/Cargo.toml) passed seven cases without `watch` and ten with it on each compiler. The bootstrap and subtraction checks passed on both. Removing the optional parts left only `kor`, `linqr` and the consumer.
+
+In disposable copies the role tests caught seven deliberate regressions. They detected a caller's facts leaking into an owner, startup taking the first root's facts, stale roles after retry, premature pool cleanup, repeated acquisition, lost setting provenance and constructor inputs counted after construction. Separate checks caught a discarded opening balance, argument swaps, root import collisions and lost diagnostic locations.
+
+**Limits.** Constructors are synchronous and return an owned value. A fallible input uses `acquire` and a fallible dispatch. `bind` still requires an infallible route. A caller can retain an `Arc` beyond shutdown. Rust drops the staged values if startup fails. External effects remain the contributor's responsibility.
+
 ## F12 · Establish cross-contributor connectors
 
-F7.1 lets one contributor publish its own roles. F12 lets independent contributors extend a subject that another crate owns. The startup report can display their advisories through the same public facts available to any other reader. Muting or removing the report cannot change a posture decision.
+Before [PoC 0](prototype.md), prove that an independently written contributor can extend another author's work. Keep Data, Storage, Media, Web and database drivers out of this proof. The [capability graph](../architecture/capability-graph.md#how-contributors-fit-together) distinguishes one owner publishing roles from several authors extending one target.
 
-Close **Wave 1D** before [PoC 0](prototype.md) introduces Data, Storage, Media or database families. Prove that each of these three capabilities works across independent crates using only public contracts.
+### F12.0 · Find the first missing capability
 
-1. **`Posture` and auditable behavior catalog.** Distinguish `Posture::Development` from `Posture::Production`. Let contributors declare named behavior and local-fallback descriptors with stable public catalog keys (including `DevelopmentOnly` conveniences and explicit local fallbacks when an adapter lacks native pushdown). In `Development`, record active conveniences and fallbacks as structured, LinqR-queryable boot advisories. In `Production`, refuse `DevelopmentOnly` providers and unapproved guarantee gaps at `build()` or `start()` before effects run, while honoring explicit developer choices under [law six](../../VISION.md#developer-sovereignty-in-practice).
-2. **Open `Scope` dimensions.** Let an external contributor define a typed scope dimension (such as `Region` or `Tenant`) and carry its value through `Scope`. Let two unrelated downstream crates interpret that dimension independently (for example, qualifying keys in one crate and qualifying paths in another) with zero imports between the two consumers and zero dimension-specific code in `kor` core.
-3. **Open two-phase `Contribute -> Freeze` facet targets.** Let an outside crate define an extensible subject or operation target. Let two unrelated crates attach typed contributions or compiled facets to that target without knowing one another. Freeze the compiled facet at `app.build()`, preserve contributor provenance in `F10` explanations, and reject post-build mutation.
+Start outside Core. Use the public API as it stands. For each case, record what worked, the first failure visible to the author and the least information another crate needs. A case solved by existing APIs is complete. Leave the library unchanged in this step.
 
-**Exit (closes Wave 1D).** Exercise all three connectors across separate external crates on native Rust (`1.89.0` and stable) and `wasm32-unknown-unknown`. Deliberately break each guarantee (permitting a `DevelopmentOnly` provider in `Production`, dropping a scope dimension on one consumer, mutating a frozen target, or relying on registration order where a choice was authored) and verify the suite catches every fault. Delete the test contributors and confirm `kor` still compiles with only `linqr` and `#![forbid(unsafe_code)]`. Proceed to [PoC 0](prototype.md) only after Wave 1D passes.
+| Intent | Try first | Evidence to collect |
+| --- | --- | --- |
+| Know which behavior will run | Compose a named convenience and a fallback. Query inventory, settings, `app.explain()` and a public report section. Repeat with `report` disabled. | Can the host distinguish an installed option from a chosen behavior and explain why it accepted, refused or replaced it? Can the host make a fixed decision before an installation callback opens a socket? |
+| Use the same fact in two unrelated modules | Supply a contributor-defined `Region` through `AppBuilder::context` and `Module::context`. Exercise `Scoped::with`, `Scoped::requiring` and `Scope::get`. Let one consumer qualify keys and the other qualify paths. | Keep separate roots and nested overrides independent. Distinguish a declared requirement from a read hidden inside Rust. Check request-only facts before the first dependent effect, including after suspension and cancellation. |
+| Extend a subject owned by another crate | Install a target twice. Give one installation two local extensions and the other zero. Try ordinary values, `values::<T>()`, `Vec<&T>`, a function returning an immutable result and startup retention. | A vector needs at least one source. An empty iterator can be valid. Startup runs later than build. Identify which case needs earlier validation or publication, which extension supplied each input, and whether removing one leaves its sibling intact. |
+
+Reverse declaration order. Preserve explicit choices. Reject conflicting contributions with both origins when the target's rules require uniqueness. Let the target define meaningful order, including cases where order matters. Compare removal against a rebuilt host. `explain().without(...)` follows selected routes. `if_removed(...)` rechecks requirements. Neither executes the contributor's Rust to predict its meaning.
+
+### F12.1 · Close only demonstrated gaps
+
+Treat the following as proposed behavior. A type name is provisional until a consumer needs it.
+
+- **Host choices and advisories.** Test production as the conservative default for the conventional host. Require an explicit development choice for development-only conveniences. Distinguish an accepted local fallback from an unsupported guarantee. An acknowledgement cannot create missing provider support. Resolve known commitments before [installation effects](../../core/kor/tests/shutdown.rs), and deferred ones before the requested effect. Honor the host's explicit choices. Expose structured facts to LinqR without requiring `report`. A `BootReport` can render the same facts. Turning it off must change no decision.
+- **Scope requirements.** Keep the existing typed transport. Introduce a declaration only for an otherwise invisible requirement needed by validation or explanation. Allow runtime values to arrive with their operation. The consumers own all rules for interpreting a region.
+- **Independent extensions.** Let the target crate decide how to combine typed contributions, validate conflicts and publish an immutable result. If a result must exist at build, record each contributing installation and reject late mutation. Do not call ordinary resource factories merely to inspect a definition. Require a second subject before generalizing a common two-phase protocol.
+
+### F12.2 · Exercise one composition across crates
+
+Run all three cases in a standalone host, a nested suite and a second concurrent app. Use independent packages for the target, two extensions and the consumers. Give each the same public contracts a third party receives. Repeat with reporting off. No application entry point should have to name the internal phases.
+
+### F12.3 · Remove the contributors
+
+Run on native Rust 1.89 and stable. Compile for `wasm32-unknown-unknown`. Deliberately permit a development-only choice in production, lose one fact, cross-wire two placements, erase an origin and allow late mutation. Each failure must be observable. Remove the examples and every optional dependency. Recheck the portable graph, the seven founding laws and the smallest surviving public surface. This closes Wave 1D.
 
 ## Watch acceptance cases
 

@@ -28,7 +28,7 @@ use signature::{Input, Need};
 pub struct Provider {
     lifecycle: Option<crate::lifecycle::Inspect>,
     // The private instance captured by a projection belongs to this module.
-    pub(crate) role_owner: Option<TypeId>,
+    role_owner: Option<TypeId>,
     output: Input,
     inputs: Vec<Input>,
     make: Factory,
@@ -57,6 +57,15 @@ where
         output: Input::of::<F::Output>(Need::One),
         inputs: F::inputs(),
         make: Factory::Provide(Box::new(move |args| HeldValue::new(function.invoke(args)))),
+    }
+}
+
+impl Provider {
+    pub(crate) fn project_from(&mut self, owner: TypeId) {
+        // The argument comes from the paired private owner. It is never a
+        // request for an independently registered Arc<T>.
+        self.inputs.clear();
+        self.role_owner = Some(owner);
     }
 }
 
@@ -95,28 +104,38 @@ pub struct Dependency<'app> {
     /// Why this input was chosen.
     pub selection: Selection,
     slot: Option<usize>,
+    // Constructor inputs are active only while the owner is being created.
+    constructing: Option<usize>,
     /// The installed value or provider, including its name, path and call site.
     pub installation: Option<Installation<'app>>,
 }
 
 // Count only dispatched inputs, including deferred choices. A reusable
 // binding, a validation pass and a saved explanation hold no active demand.
-struct ActiveInputs<'a, 'app>(&'a [Dependency<'app>]);
+struct ActiveInputs<'a, 'app>(&'a [Dependency<'app>], Option<usize>);
 
 impl<'a, 'app> ActiveInputs<'a, 'app> {
-    fn enter(inputs: &'a [Dependency<'app>]) -> Self {
-        for item in inputs.iter().filter_map(|d| d.installation.as_ref()) {
+    fn installations(&self) -> impl Iterator<Item = &Installation<'app>> {
+        self.0
+            .iter()
+            .filter(|d| d.constructing == self.1)
+            .filter_map(|d| d.installation.as_ref())
+    }
+
+    fn enter(inputs: &'a [Dependency<'app>], constructing: Option<usize>) -> Self {
+        let active = Self(inputs, constructing);
+        for item in active.installations() {
             item.declaration
                 .active_inputs
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        Self(inputs)
+        active
     }
 }
 
 impl Drop for ActiveInputs<'_, '_> {
     fn drop(&mut self) {
-        for item in self.0.iter().filter_map(|d| d.installation.as_ref()) {
+        for item in self.installations() {
             item.declaration
                 .active_inputs
                 .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
@@ -128,8 +147,10 @@ impl Drop for ActiveInputs<'_, '_> {
 #[must_use]
 pub struct Binding<'app, R> {
     dependencies: Vec<Dependency<'app>>,
-    run: Box<dyn Fn() -> R + Send + Sync + 'app>,
+    run: Box<Dispatch<'app, R>>,
 }
+
+type Dispatch<'app, R> = dyn Fn(&[Dependency<'app>]) -> R + Send + Sync + 'app;
 
 impl<'app, R> Binding<'app, R> {
     /// Inspect the input choices in parameter order, descending into each
@@ -141,8 +162,8 @@ impl<'app, R> Binding<'app, R> {
     /// Invoke the consumer. Shared providers run once per call. A subsequent
     /// call constructs fresh results.
     pub fn run(&self) -> R {
-        let _using = ActiveInputs::enter(&self.dependencies);
-        (self.run)()
+        let _using = ActiveInputs::enter(&self.dependencies, None);
+        (self.run)(&self.dependencies)
     }
 }
 
@@ -185,28 +206,38 @@ enum Sources<'app> {
     All(Vec<Source<'app>>),
 }
 
+impl<'app> Sources<'app> {
+    fn items(&self) -> &[Source<'app>] {
+        match self {
+            Self::Single(source) => source.as_slice(),
+            Self::All(sources) => sources,
+        }
+    }
+}
+
 struct Step<'app> {
-    slot: usize,
+    // The dependency already carries its installation and declaration site.
+    site: usize,
     provider: &'app Provider,
     inputs: Vec<Sources<'app>>,
 }
 
 pub struct Arguments<'a> {
     inputs: &'a [Sources<'a>],
-    made: &'a [HeldValue],
+    made: &'a [Option<HeldValue>],
 }
 
 impl<'a> Arguments<'a> {
     fn get(&self, index: usize) -> impl Iterator<Item = &'a Value> {
-        let sources = match &self.inputs[index] {
-            Sources::Single(source) => source.as_slice(),
-            Sources::All(sources) => sources.as_slice(),
-        };
+        let sources = self.inputs[index].items();
         let made = self.made;
         sources.iter().map(move |source| match source {
             Source::Installed(value) => *value,
             Source::Configured(value) => value.as_ref(),
-            Source::Produced(position) => made[*position].as_ref(),
+            Source::Produced(position) => made[*position]
+                .as_ref()
+                .expect("resolved provider input")
+                .as_ref(),
         })
     }
 }
@@ -219,6 +250,8 @@ struct Graph<'app, 'index> {
     late: &'index HashMap<TypeId, usize>,
     request: &'static str,
     active: Vec<usize>,
+    constructing: Option<usize>,
+    dispatch: bool,
     completed: HashMap<usize, usize>,
     steps: Vec<Step<'app>>,
     dependencies: Vec<Dependency<'app>>,
@@ -245,6 +278,8 @@ impl<'app, 'index> Graph<'app, 'index> {
             late,
             request: "",
             active: Vec::new(),
+            constructing: None,
+            dispatch: false,
             completed: HashMap::new(),
             steps: Vec::new(),
             dependencies: Vec::new(),
@@ -259,6 +294,7 @@ impl<'app, 'index> Graph<'app, 'index> {
         F: Function<Args> + Send + Sync + 'app,
     {
         self.request = type_name::<F>();
+        self.dispatch = true;
         self.app.admit()?;
         let inputs = self.bind(self.request, &F::inputs())?;
         let app = self.app;
@@ -275,37 +311,36 @@ impl<'app, 'index> Graph<'app, 'index> {
         }
         // A Binding promises an infallible dispatch. Keep only functions
         // whose *acquisition* cannot fail. Their own return type is unchanged.
-        let mut steps = Vec::with_capacity(self.steps.len());
-        for step in self.steps {
+        let steps = self.steps;
+        for step in &steps {
             if step.provider.lifecycle.is_some() {
                 return Err(CompositionError::NeedsStartup {
                     input: step.provider.output.name,
                 });
             }
-            let Factory::Provide(make) = &step.provider.make else {
+            if matches!(step.provider.make, Factory::Acquire(_)) {
                 return Err(CompositionError::RequiresAcquisition {
                     input: step.provider.output.name,
-                    provider: self.catalog.describe(self.app, step.slot),
+                    provider: self
+                        .catalog
+                        .describe(self.app, self.dependencies[step.site].slot.unwrap()),
                 });
-            };
-            steps.push((make, step.inputs));
+            }
         }
         Ok(Binding {
             dependencies: self.dependencies,
-            run: Box::new(move || {
+            run: Box::new(move |dependencies| {
                 let parent = app.operation();
                 parent.invoke(
                     || {
-                        let mut made = Values::new(steps.len());
-                        for (make, inputs) in &steps {
-                            made.push(make(made.args(inputs)));
-                        }
+                        let made = Values::activate(&steps, dependencies, &inputs, Demand::Call)
+                            .expect("binding checked for fallible providers");
                         consumer.invoke(made.args(&inputs))
                     },
                     |result, _scope| {
                         #[cfg(feature = "watch")]
-                        if let Err(error) = _scope.check_reactions() {
-                            parent.report_reaction(error);
+                        if let Some(failure) = _scope.first_failure() {
+                            parent.record_failure(failure);
                         }
                         result
                     },
@@ -350,6 +385,7 @@ impl<'app, 'index> Graph<'app, 'index> {
                 input: input.name,
                 optional: true,
                 slot: None,
+                constructing: self.constructing,
                 installation: None,
                 selection,
             });
@@ -430,8 +466,8 @@ impl<'app, 'index> Graph<'app, 'index> {
         selection: Selection,
     ) -> Result<Source<'app>, CompositionError> {
         let item = self.catalog.item(self.app, id);
-        let provider = item.value::<Provider>();
         let value = item.declaration.value.as_ref();
+        let site = self.dependencies.len();
         self.dependencies.push(Dependency {
             consumer,
             input: input.name,
@@ -439,14 +475,19 @@ impl<'app, 'index> Graph<'app, 'index> {
             installation: Some(item),
             selection,
             slot: Some(id),
+            constructing: self.constructing,
         });
         if let Some(setting) = &self.catalog.slots[id].setting {
             return Ok(Source::Configured(setting.value.clone()));
         }
-        if let Some(managed) = value.downcast_ref::<crate::Managed>() {
-            return Ok(Source::Installed(managed.value.as_ref()));
-        }
-        let Some(provider) = provider else {
+        let provider = if let Some(managed) = value.downcast_ref::<crate::Managed>() {
+            let Some(constructor) = managed.constructor.as_deref() else {
+                return Ok(Source::Installed(managed.value.as_ref()));
+            };
+            constructor
+        } else if let Some(provider) = value.downcast_ref::<Provider>() {
+            provider
+        } else {
             return Ok(Source::Installed(value));
         };
         if self.removed.is_none()
@@ -467,11 +508,37 @@ impl<'app, 'index> Graph<'app, 'index> {
             });
         }
         self.active.push(id);
-        let inputs = self.bind(input.name, &provider.inputs)?;
+        let inputs = if let Some(owner) = self.catalog.role_owner(self.app, id) {
+            // The private owner belongs to this exact placement. It is never
+            // selected by a public type lookup or a caller's deferred choice.
+            let owner_input = self.catalog.slots[owner].output;
+            let instance = self.use_slot(input.name, owner_input, owner, Selection::Unique)?;
+            if let Some(record) = &mut self.recording {
+                record.insert(
+                    id,
+                    vec![Resolution {
+                        providers: vec![owner],
+                        selection: Selection::Unique,
+                    }],
+                );
+            }
+            vec![Sources::Single(Some(instance))]
+        } else if self.dispatch && matches!(provider.make, Factory::Initialize { .. }) {
+            // A request and a constructor can use the same transient factory
+            // in different scopes. Keep their results separate in either order.
+            let caller = std::mem::take(&mut self.completed);
+            let outer = self.constructing.replace(id);
+            let inputs = self.bind(input.name, &provider.inputs)?;
+            self.constructing = outer;
+            self.completed = caller;
+            inputs
+        } else {
+            self.bind(input.name, &provider.inputs)?
+        };
         self.active.pop();
         let position = self.steps.len();
         self.steps.push(Step {
-            slot: id,
+            site,
             provider,
             inputs,
         });

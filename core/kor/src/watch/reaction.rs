@@ -142,8 +142,10 @@ pub(super) fn declare(listener: Listener) {
 }
 
 #[track_caller]
-fn register(listener: Listener, gate: Option<Arc<Gate>>) {
+fn register(mut listener: Listener, gate: Option<Arc<Gate>>) {
+    let origin = std::panic::Location::caller();
     if DECLARING.with_borrow(|frame| frame.group.is_some()) {
+        listener.origin = Some(origin);
         DECLARING.with_borrow_mut(|frame| {
             frame.pending.extend(gate);
             frame.group.as_mut().unwrap().push(listener);
@@ -164,7 +166,7 @@ fn register(listener: Listener, gate: Option<Arc<Gate>>) {
             // before releasing it. This is the same handoff as any other guard.
             let _ = Scope::keep((active, listener));
         }
-        Err(error) => scope.report_reaction(error),
+        Err(error) => scope.record_failure((error, Some(origin))),
     }
 }
 
@@ -177,19 +179,27 @@ impl Scope {
     }
 
     pub(crate) fn report_reaction(&self, error: WatchError) {
-        if self.with_work(|work| work.failures.push(error)).is_ok() {
+        self.record_failure((error, None));
+    }
+
+    pub(crate) fn record_failure(&self, failure: crate::scope::ReactionFailure) {
+        if self.with_work(|work| work.failures.push(failure)).is_ok() {
             self.wake_owner();
         }
     }
 
-    pub(crate) fn check_reactions(&self) -> Result<(), WatchError> {
+    pub(crate) fn first_failure(&self) -> Option<crate::scope::ReactionFailure> {
         self.with_work(|w| w.failures.first().cloned())
-            .map_err(|_| WatchError::Closed)?
-            .map_or(Ok(()), Err)
+            .unwrap_or(Some((WatchError::Closed, None)))
+    }
+
+    pub(crate) fn check_reactions(&self) -> Result<(), WatchError> {
+        self.first_failure().map_or(Ok(()), |(error, _)| Err(error))
     }
 
     fn reaction_errors(&self) -> Vec<WatchError> {
-        self.with_work(|w| w.failures.clone()).unwrap_or_default()
+        self.with_work(|w| w.failures.iter().map(|(error, _)| error.clone()).collect())
+            .unwrap_or_default()
     }
 }
 

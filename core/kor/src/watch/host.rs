@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{App, Capability, RequirementInfo, RunError, Status, Subject};
 use linqr::{Queryable, Rule, query::IntoFilter};
+use std::panic::Location;
 use std::sync::{Arc, atomic::AtomicUsize};
 use std::time::Duration;
 
@@ -70,18 +71,28 @@ type Register = dyn Fn(&crate::Scope) -> Result<Subscription, WatchError> + Send
 /// A startup obligation retained by the enclosing installation. If a later
 /// registration fails, the host drops every registration from that attempt.
 #[must_use = "install this listener with .with(...)"]
-pub struct Listener(Box<Register>);
+pub struct Listener {
+    register: Box<Register>,
+    pub(super) origin: Option<&'static Location<'static>>,
+}
 
 impl Listener {
     pub(super) fn register(&self, scope: &crate::Scope) -> Result<Subscription, WatchError> {
-        (self.0)(scope)
+        (self.register)(scope)
+    }
+
+    fn scoped(register: Box<Register>) -> Self {
+        Self {
+            register,
+            origin: None,
+        }
     }
 
     /// Let the host retain either an event subscription or a keyed observation.
     pub fn new<S: Into<Subscription>>(
         register: impl Fn() -> Result<S, WatchError> + Send + Sync + 'static,
     ) -> Self {
-        Self(Box::new(move |_| register().map(Into::into)))
+        Self::scoped(Box::new(move |_| register().map(Into::into)))
     }
 }
 
@@ -124,7 +135,7 @@ impl WatchRule {
         let rule = self.0.clone();
         let duration = self.1;
         reaction::pair(handler, move |callback, gate| {
-            Listener(Box::new(move |scope| {
+            Listener::scoped(Box::new(move |scope| {
                 let owner = scope.capabilities.upgrade().ok_or(WatchError::Closed)?;
                 let callback = callback.clone();
                 owner
@@ -191,7 +202,7 @@ where
         let query = self.query.clone();
         let owner = Arc::downgrade(&self.app.app().host.capabilities);
         reaction::pair(handler, move |callback, gate| {
-            Listener(Box::new(move |scope| {
+            Listener::scoped(Box::new(move |scope| {
                 if !owner.ptr_eq(&scope.capabilities) {
                     return Err(WatchError::WrongHost);
                 }
@@ -300,10 +311,8 @@ impl App {
             scope.enter(|| {
                 for listener in listeners {
                     active.push(listener.register(&scope).map_err(|source| {
-                        RunError::Observation {
-                            path: scope.path().to_vec(),
-                            source,
-                        }
+                        self.app()
+                            .observation_error(scope.path(), listener.origin, source)
                     })?);
                 }
                 Ok::<_, RunError>(())
@@ -326,5 +335,21 @@ impl App {
             }
         }
         Ok(active)
+    }
+}
+
+impl crate::AppBuilder {
+    pub(crate) fn observation_error(
+        &self,
+        path: &[usize],
+        origin: Option<&'static Location<'static>>,
+        source: WatchError,
+    ) -> RunError {
+        RunError::Observation {
+            path: path.to_vec(),
+            address: self.diagnostic_label(path),
+            origin: origin.or_else(|| (!path.is_empty()).then(|| self.root.at(path).origin)),
+            source,
+        }
     }
 }

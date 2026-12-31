@@ -5,7 +5,8 @@ use std::pin::Pin;
 use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
 
-use kor::{App, Entered, Scope, ScopeError, Source};
+use kor::watch::Change::Entered;
+use kor::{App, Scope, ScopeError, Source};
 
 #[derive(linqr::Queryable, Clone, PartialEq)]
 struct Job {

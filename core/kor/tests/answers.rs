@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc::channel};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use kor::{Access, Entered, Exited, Modified, Observation, Source, WatchError};
+use kor::watch::Change::{Entered, Exited, Modified};
+use kor::watch::Observation;
+use kor::{Access, Source, WatchError};
 
 #[derive(linqr::Queryable, Clone, Debug, PartialEq)]
 struct Job {

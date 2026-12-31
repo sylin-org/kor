@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 
-use kor::{App, CompositionError, LinqSource, Module, Readiness, Selection, Support, provide};
+use kor::explain::{Selection, Support};
+use kor::{App, CompositionError, LinqSource, Module, Readiness, provide};
 
 struct Format(&'static str);
 struct Document(String);

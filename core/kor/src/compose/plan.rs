@@ -162,10 +162,7 @@ impl App {
             self.app
                 .installation_scope(&[])
                 .retain_reactions(listeners)
-                .map_err(|source| RunError::Observation {
-                    path: vec![],
-                    source,
-                })?;
+                .map_err(|source| self.app.observation_error(&[], None, source))?;
             self.listening = true;
         }
         Ok(())

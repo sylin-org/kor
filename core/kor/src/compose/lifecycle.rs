@@ -11,7 +11,12 @@ impl Catalog {
         app: &'a AppBuilder,
     ) -> impl Iterator<Item = (usize, Input)> + 'a {
         self.slots.iter().enumerate().filter_map(move |(id, slot)| {
-            self.item(app, id).value::<Provider>()?.lifecycle?;
+            let item = self.item(app, id);
+            if let Some(provider) = item.value::<Provider>() {
+                provider.lifecycle?;
+            } else {
+                item.value::<Managed>()?.constructor.as_ref()?;
+            }
             Some((id, slot.output))
         })
     }
@@ -45,7 +50,7 @@ impl Catalog {
 
 impl Graph<'_, '_> {
     pub(super) fn check_owner(&mut self, id: usize, input: Input) -> Result<(), CompositionError> {
-        self.request = "managed startup";
+        self.request = "installation";
         self.use_slot(self.request, input, id, Selection::Unique)
             .map(|_| ())
     }
@@ -60,13 +65,15 @@ impl App {
                 self.cleanup.push(id);
             }
         }
+        self.cleanup.sort_by_key(|&id| self.catalog.slots[id].order);
     }
 
     pub(super) fn install_startup(&mut self) {
         let startup = self.app.startup.as_ref().expect("startup committed");
-        // The actual activation order includes transitive and ordinary values.
-        // A dependent may hold the last lease on its prerequisite.
-        self.cleanup.extend(startup.order());
+        // A role installed before startup can depend on a startup-owned pool.
+        // Keep every prerequisite through the last dependent's cleanup.
+        self.cleanup.extend(startup.retained());
+        self.cleanup.sort_by_key(|&id| self.catalog.slots[id].order);
     }
 
     /// Run this application to completion on the caller's executor.

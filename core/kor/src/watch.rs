@@ -1,4 +1,6 @@
-//! A question is inert until someone asks for delivery.
+//! Observe occurrences and changing answers. A question stays idle until its first listener.
+//! Use [`Change::Entered`], [`Change::Modified`] or [`Change::Exited`] when you want
+//! to own a subscription directly.
 use crate::Scope;
 use std::fmt;
 use std::sync::{Arc, Mutex, Weak};
@@ -26,7 +28,6 @@ pub enum Change {
     Modified,
     Exited,
 }
-pub use Change::{Entered, Exited, Modified};
 
 /// A failed registration or an interruption to an active observation.
 #[derive(Clone, Debug, PartialEq, Eq)]

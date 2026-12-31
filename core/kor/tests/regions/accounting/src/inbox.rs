@@ -130,7 +130,7 @@ pub fn desk() -> Module {
 }
 
 #[cfg(feature = "watch")]
-pub fn outages(app: &kor::App) -> kor::ConsumerWatch<'_> {
+pub fn outages(app: &kor::App) -> kor::watch::ConsumerWatch<'_> {
     app.of::<Feed>().all_unavailable()
 }
 

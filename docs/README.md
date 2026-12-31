@@ -43,7 +43,7 @@ The [seven founding laws](../VISION.md#seven-founding-laws) guide the design. Th
 
 ## Development sequence
 
-[F11 closes Wave 1C](plans/foundation.md#f11-verification). The [dependency review](architecture/capability-graph.md#what-each-feature-costs) shows what each optional feature adds. [F12](plans/foundation.md#f12--establish-cross-contributor-connectors) asks how independent contributors can extend one another.
+[F11.1](plans/foundation.md#f111-verification) lets one constructor declare the inputs shared by several roles. See [how contributors fit together](architecture/capability-graph.md#how-contributors-fit-together) and [what each feature costs](architecture/capability-graph.md#what-each-feature-costs). [F12.0](plans/foundation.md#f120--find-the-first-missing-capability) starts with the public API an external author has today.
 
 1. [Application foundation, F0 to F12](plans/foundation.md). Progress in [horizontal capability waves](plans/foundation.md#capability-waves). Follow the [F0 dependency graph](plans/f0-root-scope.md#dependency-graph) from an empty host and reusable definitions to independent installations, reconcile nested addressing and scoped async resources, test [demand-driven watches](plans/foundation.md#watch-acceptance-cases), and prove cross-contributor connectors before introducing pillars.
 2. [PoC 0](plans/prototype.md). Challenge the foundation with independent frameworks and [compare SQLite and PostgreSQL](plans/prototype.md#p1b--swap-sqlite-and-postgresql).
@@ -53,6 +53,7 @@ The [seven founding laws](../VISION.md#seven-founding-laws) guide the design. Th
 
 - [Rust checks](../CONTRIBUTING.md#rust-checks) and [functional milestones](plans/foundation.md#functional-milestones)
 - [Host results](plans/f0-root-scope.md#what-the-implementation-proved), [Wave 1A](plans/foundation.md#f61-verification), [Wave 1B](plans/foundation.md#f7-verification) and [Wave 1C](plans/foundation.md#f11-verification)
+- [F0 through F11 checkpoint and contributor review](study/f11-contributor-review.md) and [F11.1 import changes](../core/kor/README.md#imports-in-f111)
 - [F0 through F7 API review](study/2026-12-31-bootstrap/README.md#review-of-f0-through-f7) and [Koan trace and Rust experiments](study/2026-12-31-bootstrap/evidence.md)
 
 [Review the Prelude architecture](study/prelude-architecture-review-prompt.md) and read the [independent Prelude architecture review](study/prelude-architecture-review.md). Draw an independent dependency graph, compare it with F0 through F6 and recommend where to go next.

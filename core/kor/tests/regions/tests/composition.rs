@@ -6,7 +6,8 @@ use std::sync::Barrier;
 use std::thread;
 
 use accounting::{AuditSink, Books, Clock, Ledger, TlsVerify, accounting};
-use kor::{App, CompositionError, Deployment, LinqSource, Selection, SettingOrigin, Visibility};
+use kor::explain::{Selection, SettingOrigin};
+use kor::{App, CompositionError, Deployment, LinqSource, Visibility};
 use regional_host::{RetryEnabled, suite, summaries};
 use regions::{Summary, brazil, portugal};
 

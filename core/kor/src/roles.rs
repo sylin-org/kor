@@ -3,10 +3,10 @@
 use std::any::TypeId;
 use std::sync::{Arc, OnceLock};
 
-use crate::lifecycle::{Inspect, Owner, inspect};
+use crate::lifecycle::{HeldValue, Inspect, Owner, inspect};
 use crate::{
-    App, Lifecycle, Module, Phase, ResourceChange, ResourceEvidence, RunError, Scope, Status,
-    managed, provide,
+    App, Lifecycle, Module, Phase, ResourceChange, ResourceEvidence, RunError, Status, managed,
+    provide,
 };
 
 impl App {
@@ -51,7 +51,9 @@ impl App {
 /// ```
 ///
 /// Optionally put `descriptor = DESCRIPTION;` before the constructor.
-/// Write `managed Counter::new();` for an owner implementing [`Lifecycle`].
+/// Write `from Counter::new;` to let the host supply the constructor's borrowed
+/// inputs. Build checks those inputs even when no role has been requested.
+/// Use `managed Counter::new();` or `managed from Counter::new;` for [`Lifecycle`].
 /// The host then forwards observations and shutdown to the initialized owner.
 /// A cloned role can outlive the application. The contributor decides how
 /// operations on that handle behave after shutdown.
@@ -60,11 +62,17 @@ macro_rules! module {
     (descriptor = $description:expr; $($rest:tt)+) => {
         $crate::module!(@owner [$description] $($rest)+);
     };
-    (@owner $descriptor:tt managed $make:expr; $($roles:tt)+) => {
+    (@owner $descriptor:tt managed from $make:expr; $($roles:tt)+) => {
         $crate::module!(@emit $descriptor managed $make; $($roles)+);
     };
-    (@owner $descriptor:tt $make:expr; $($roles:tt)+) => {
+    (@owner $descriptor:tt from $make:expr; $($roles:tt)+) => {
         $crate::module!(@emit $descriptor plain $make; $($roles)+);
+    };
+    (@owner $descriptor:tt managed $make:expr; $($roles:tt)+) => {
+        $crate::module!(@emit $descriptor managed || $make; $($roles)+);
+    };
+    (@owner $descriptor:tt $make:expr; $($roles:tt)+) => {
+        $crate::module!(@emit $descriptor plain || $make; $($roles)+);
     };
     (@emit [$($descriptor:expr)?] $kind:ident $make:expr;
         $(impl $($role:ident)::+ for $target:ty { $($body:tt)* })+
@@ -73,7 +81,7 @@ macro_rules! module {
 
         /// Declare the contributor's roles without constructing the owner.
         pub fn module() -> $crate::Module {
-            $crate::roles::Roles::$kind(|| $make)
+            $crate::roles::Roles::$kind($make)
                 $(.offer(|value: ::std::sync::Arc<$target>|
                     -> ::std::sync::Arc<dyn $($role)::+> { value }))+
                 .finish()
@@ -95,35 +103,65 @@ macro_rules! module {
 pub struct Roles<T> {
     module: Module,
     owner: Arc<Instance<T>>,
+    constructor: crate::Provider,
+}
+
+// A startup attempt may project roles before all its other roots succeed.
+// Only a completed attempt may publish that shared instance to the host.
+pub(crate) trait Cache: Send + Sync {
+    fn current(&self) -> Option<HeldValue>;
+    fn publish(&self, value: &HeldValue);
 }
 
 struct Instance<T> {
-    make: fn() -> T,
     inspect: Option<Inspect>,
-    scope: OnceLock<Scope>,
     value: OnceLock<Arc<T>>,
 }
 
+impl<T: Send + Sync + 'static> Cache for Instance<T> {
+    fn current(&self) -> Option<HeldValue> {
+        self.value.get().cloned().map(HeldValue::new)
+    }
+
+    fn publish(&self, value: &HeldValue) {
+        self.value.get_or_init(|| {
+            value
+                .as_ref()
+                .downcast_ref::<Arc<T>>()
+                .expect("constructor paired with its own instance")
+                .clone()
+        });
+    }
+}
+
 impl<T: Send + Sync + 'static> Roles<T> {
-    fn new(make: fn() -> T, inspect: Option<Inspect>) -> Self {
+    fn new<Args, F>(make: F, inspect: Option<Inspect>) -> Self
+    where
+        F: crate::Function<Args, Output = T> + Send + Sync + 'static,
+    {
+        let owner = Arc::new(Instance {
+            inspect,
+            value: OnceLock::new(),
+        });
+        let constructor = crate::Provider::constructor(make, owner.clone(), inspect);
         Self {
             module: Module::new(),
-            owner: Arc::new(Instance {
-                make,
-                inspect,
-                scope: OnceLock::new(),
-                value: OnceLock::new(),
-            }),
+            owner,
+            constructor,
         }
     }
 
-    pub fn plain(make: fn() -> T) -> Self {
+    pub fn plain<Args, F>(make: F) -> Self
+    where
+        F: crate::Function<Args, Output = T> + Send + Sync + 'static,
+    {
         Self::new(make, None)
     }
 
-    pub fn managed(make: fn() -> T) -> Self
+    pub fn managed<Args, F>(make: F) -> Self
     where
         T: Lifecycle,
+        F: crate::Function<Args, Output = T> + Send + Sync + 'static,
     {
         Self::new(make, Some(inspect::<T>))
     }
@@ -132,44 +170,27 @@ impl<T: Send + Sync + 'static> Roles<T> {
         mut self,
         project: fn(Arc<T>) -> Arc<R>,
     ) -> Self {
-        let owner = self.owner.clone();
-        let mut provider = provide(move || project(owner.get()));
-        provider.role_owner = Some(TypeId::of::<Arc<Instance<T>>>());
+        let mut provider = provide(move |value: &Arc<T>| project(value.clone()));
+        provider.project_from(TypeId::of::<Arc<Instance<T>>>());
         self.module = self.module.with(provider);
         self
     }
 
+    #[track_caller]
     pub fn finish(self) -> Module {
-        self.module.local(managed(self.owner))
+        let mut owner = managed(self.owner);
+        owner.constructor = Some(Box::new(self.constructor));
+        self.module.local(owner)
     }
 }
 
 impl<T: Send + Sync + 'static> Instance<T> {
-    fn get(&self) -> Arc<T> {
-        let scope = self.scope.get().expect("role binding requires a host");
-        self.value
-            .get_or_init(|| {
-                scope.enter(|| {
-                    let value = Arc::new((self.make)());
-                    if let Some(inspect) = self.inspect {
-                        inspect(value.as_ref()).attach(scope.clone());
-                    }
-                    value
-                })
-            })
-            .clone()
-    }
-
     fn active(&self) -> Option<&dyn Owner> {
         Some((self.inspect?)(self.value.get()?.as_ref()))
     }
 }
 
 impl<T: Send + Sync + 'static> Lifecycle for Arc<Instance<T>> {
-    fn installed(&self, scope: Scope) {
-        assert!(self.scope.set(scope).is_ok(), "role owner installed twice");
-    }
-
     fn status(&self) -> Status {
         self.active().map_or_else(Status::default, Owner::observe)
     }

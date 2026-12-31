@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
-use kor::{Banner, LinqSource, Participation, provide};
+use kor::explain::Participation;
+use kor::report::Banner;
+use kor::{LinqSource, provide};
 
 #[test]
 fn a_manifest_choice_can_supply_an_explicit_installation() -> Result<(), Box<dyn std::error::Error>>

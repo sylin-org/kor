@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-use kor::{BootSection, Lifecycle, Module, ModuleDescriptor, Scope, Status, acquire, managed};
+use kor::report::BootSection;
+use kor::{Lifecycle, Module, ModuleDescriptor, Scope, Status, acquire, managed};
 use std::io;
 
 struct Journal;
@@ -43,7 +44,7 @@ pub fn module() -> Module {
     if mode() == "invalid" {
         module.require::<u32>()
     } else if mode() == "ambiguous" {
-        let banner = || kor::Banner(|_| panic!("no renderer was selected"));
+        let banner = || kor::report::Banner(|_| panic!("no renderer was selected"));
         module.with(banner()).with(banner())
     } else if mode() == "section" {
         module.with(BootSection {

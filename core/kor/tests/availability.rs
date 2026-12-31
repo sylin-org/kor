@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 #![cfg(feature = "watch")]
 
-use kor::{
-    App, Entered, Lifecycle, Readiness, RequirementInfo, Status, WatchClock, managed, provide,
-};
+use kor::explain::RequirementInfo;
+use kor::watch::Change::Entered;
+use kor::{App, Lifecycle, Readiness, Status, WatchClock, managed, provide};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{
     Arc, Mutex,

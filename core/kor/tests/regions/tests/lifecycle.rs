@@ -201,7 +201,8 @@ fn private_listener_stays_with_its_installation_when_the_first_caller_cancels()
 #[test]
 fn a_sibling_can_watch_accounting_without_borrowing_the_callers_scope() -> Result<(), Box<dyn Error>>
 {
-    use kor::{Entered, Module};
+    use kor::Module;
+    use kor::watch::Change::Entered;
 
     const AR: &str = "erp/accounting/receivables";
     let (tx, rx) = mpsc::channel();

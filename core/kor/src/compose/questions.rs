@@ -225,8 +225,12 @@ impl App {
                 None => "App",
             };
             rows.push(RequirementInfo {
-                output: owner
-                    .filter(|&id| catalog.item(&self.app, id).value::<Provider>().is_some()),
+                output: owner.filter(|&id| {
+                    catalog
+                        .item(&self.app, id)
+                        .value::<crate::Module>()
+                        .is_none()
+                }),
                 consumer: consumer.to_owned(),
                 consumer_path: catalog.path(owner).to_vec(),
                 position,
@@ -245,7 +249,10 @@ impl App {
                 continue;
             }
             let item = catalog.item(&self.app, id);
-            if let Some(provider) = item.value::<Provider>() {
+            if let Some(provider) = item
+                .value::<Provider>()
+                .or_else(|| item.value::<crate::Managed>()?.constructor.as_deref())
+            {
                 for (position, &input) in provider.inputs.iter().enumerate() {
                     record(
                         Some(id),

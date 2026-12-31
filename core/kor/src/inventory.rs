@@ -99,6 +99,21 @@ pub enum Participation {
     Nested,
 }
 
+/// Structural facts about one installation. The host is outside the path.
+#[derive(linqr::Queryable)]
+pub struct InstallationInfo {
+    /// Explicit name in the parent group, if any.
+    pub name: Option<String>,
+    /// Declared visibility. A local ancestor can also limit discovery.
+    pub visibility: Visibility,
+    /// Rust's diagnostic type name. Never use this as a persistent identity.
+    pub rust_type: String,
+    /// Zero-based child positions, starting at the root.
+    pub path: Vec<usize>,
+    /// A direct child has depth one.
+    pub depth: usize,
+}
+
 /// One participating module. Paths and installation numbers refer to one app.
 /// Only public descriptive data is copied. No settings or live handles are retained.
 #[derive(Clone, Debug, linqr::Queryable)]

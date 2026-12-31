@@ -132,14 +132,24 @@ use kor::{App, ModuleDescriptor};
 
 trait Health: Send + Sync { fn healthy(&self) -> bool; }
 trait Count: Send + Sync { fn count(&self) -> usize; }
+struct Documents(Vec<u32>);
 struct Index(Vec<u32>);
+
+impl Index {
+    fn build(docs: &Documents) -> Self {
+        let mut ids = docs.0.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        Self(ids)
+    }
+}
 
 kor::module! {
     descriptor = ModuleDescriptor {
         name: Some("Search"),
         ..ModuleDescriptor::EMPTY
     };
-    Index(vec![3, 5, 8]);
+    from Index::build;
 
     impl Count for Index {
         fn count(&self) -> usize { self.0.len() }
@@ -150,7 +160,10 @@ kor::module! {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = App::builder().with(module()).build()?;
+    let app = App::builder()
+        .with(module())
+        .with(Documents(vec![8, 3, 5, 3]))
+        .build()?;
     assert_eq!(app.modules().len(), 1);
     assert!(app.role::<dyn Health>()?.healthy());
     assert_eq!(app.role::<dyn Count>()?.count(), 3);
@@ -158,7 +171,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Omit the descriptor line entirely when the package speaks for itself. Write `managed Index::new();` for an owner implementing `Lifecycle`. Each role uses the same owner and cleanup. Use dyn-compatible `Send + Sync` interfaces inside the block. An async method can return a boxed future. Other implementations remain ordinary Rust. A role handle is an `Arc` and can outlive the host. The contributor decides what its methods do after shutdown.
+Remove `Documents` and `build()?` tells you what's missing. With the documents in place, asking for health builds the index. Counting then reads the same three distinct IDs. The application never needs to name `Index`.
+
+`from Index::build;` takes the same `&T`, `Option<&T>` and `Vec<&T>` parameters as `provide`. A local setting can supply an ordinary `&T`. If you install Search twice, choose the inputs for each copy at build time. You can still choose which copy to use on each call.
+
+A caller and a constructor can use the same temporary provider. Each gets a value from its own scope, so the first caller's settings cannot become shared defaults. If you request the role at startup, the host retains one result per provider and shares it across startup requests.
+
+Write `managed from Index::build;` if the owner implements `Lifecycle`. With no dependencies you can use an expression such as `Index(Vec::new());` or `managed Index::new();`. Omit the descriptor if the package already says enough.
+
+The constructor returns the owner directly. If an input can fail, supply it with `acquire` and request the role with `app.run` or `app.role`. You can retry after a failed acquisition.
+
+Use dyn-compatible `Send + Sync` interfaces inside the block. An async method can return a boxed future. Other implementations remain ordinary Rust. A role handle is an `Arc` and can outlive the host. The contributor decides what its methods do after shutdown.
+
+### Imports in F11.1
+
+Keep writing `use kor::{App, Module, provide};` for ordinary composition. If you used secondary types at the crate root in F11, change their imports as follows.
+
+| When you need | Import |
+| --- | --- |
+| Inventory and explanation rows or choices | `kor::explain::{ModuleInfo, InstallationInfo, Selection, RequirementInfo, Explained}` |
+| Explicit change kinds and listener handles with `watch` | `kor::watch::{Change, Listener}` and use `Change::Entered`, `Change::Modified` or `Change::Exited` |
+| Startup rendering with `report` | `kor::report::{Banner, BootReport, BootSection}` |
+
+For `CompositionError::Setting` and `RunError::Observation`, match `{ path, source, .. }` if you only need the original fields. The display message includes the installation and, where known, the declaration site. A failure reported later by a source can lack that site.
 
 ## See what loaded
 
@@ -171,7 +206,7 @@ Enable `report` to read or render a startup report on your own. The `launcher` f
 ```rust
 # #[cfg(feature = "report")]
 fn module() -> kor::Module {
-    kor::Module::new().with(kor::Banner(|report| {
+    kor::Module::new().with(kor::report::Banner(|report| {
         format!("Loaded {} modules\n", report.modules.len())
     }))
 }
@@ -290,7 +325,8 @@ Inspect `call.dependencies()` to see which installation supplied each input and 
 A weather station reports one local reading alongside the regional average. The author of the report needs one reading for the first number and every reading for the second. The host knows which station is local.
 
 ```rust
-use kor::{App, LinqSource, Module, Readiness, Selection, provide};
+use kor::explain::Selection;
+use kor::{App, LinqSource, Module, Readiness, provide};
 
 struct Reading(i32);
 struct Report { local: i32, average: i32 }
@@ -684,7 +720,8 @@ let blocked = affected.query(|input| input.blocked).count()?;
 ### Compare two rules on one capture
 
 ```rust
-use kor::{Explained, LinqSource};
+use kor::explain::Explained;
+use kor::LinqSource;
 use linqr::Queryable;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let app = kor::App::builder().with_named("inbox", 42u32)?.require::<u32>().build()?;
@@ -752,7 +789,8 @@ A mailer can deliver through either of two relays. If one stops accepting mail, 
 ```rust
 # #[cfg(feature = "watch")]
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-use kor::{App, RequirementInfo, WatchClock};
+use kor::explain::RequirementInfo;
+use kor::{App, WatchClock};
 use std::time::Duration;
 # struct Relay;
 # fn page(input: &RequirementInfo) { println!("Delivery blocked for {}", input.consumer); }
@@ -788,11 +826,11 @@ If you need the existing list or control over the lifetime, keep an observation 
 ```rust
 # #[cfg(feature = "watch")]
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-use kor::{App, Entered};
+use kor::{App, watch::Change};
 # let app = App::builder().build()?;
 
 let missing = app.watch(|c| c.required && c.unavailable());
-let outages = missing.on(Entered, |c| println!("New outage at {:?}", c.address))?;
+let outages = missing.on(Change::Entered, |c| println!("New outage at {:?}", c.address))?;
 
 for c in outages.initial()? {
     println!("Already unavailable at {:?}", c.address);
@@ -803,7 +841,7 @@ for c in outages.initial()? {
 # fn main() {}
 ```
 
-Read `outages.current()?` for the latest answer. Dropping `outages` stops the listener. Call `stop()` and await `finished()` to wait for admitted callbacks. Use `.on(Modified, ...)` when edits to an item that still matches deserve attention.
+Read `outages.current()?` for the latest answer. Dropping `outages` stops the listener. Call `stop()` and await `finished()` to wait for admitted callbacks. Use `.on(Change::Modified, ...)` when edits to an item that still matches deserve attention.
 
 `Capability::watch` can be reused across hosts. `app.watch` binds a question to one application. Both follow installed capabilities. Use `app.capabilities()` to inspect unresolved requirements too. `Shared` reports lifecycle and lease changes automatically. Call `health_changed()` when the evidence behind its readiness function changes. A custom lifecycle can signal its installation through `Scope::observed`. Use `app.refresh_capabilities()` to resample the host. None of these signals opens an idle resource.
 
@@ -814,7 +852,7 @@ Add `linqr = { version = "=0.4.1", default-features = false }` to derive `Querya
 ```rust
 # #[cfg(feature = "watch")]
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-use kor::{Modified, Source};
+use kor::{Source, watch::Change};
 use std::sync::mpsc::channel;
 
 #[derive(linqr::Queryable)]
@@ -824,7 +862,7 @@ let job = |position, title: &str| Job { id: 1, title: title.into(), position };
 let queue = Source::ordered(|j: &Job| j.id, 0, vec![job(3, "Compile")]);
 let titles = queue.watch(|j| j.position > 0).select(|j| j.title.clone());
 let (send, changes) = channel();
-let display = titles.on(Modified, move |title| send.send(title.clone()).unwrap())?;
+let display = titles.on(Change::Modified, move |title| send.send(title.clone()).unwrap())?;
 
 queue.commit(1, vec![job(2, "Compile")])?;
 assert!(changes.try_recv().is_err());
@@ -852,7 +890,8 @@ Use `.allowed_by(&grant)` with an `Access` to end a group's subscriptions even o
 Give different decisions different Rust types, even if both use a boolean. A consumer can then ask for exactly the setting it means.
 
 ```rust
-use kor::{App, Deployment, Module, Setting, SettingOrigin};
+use kor::explain::SettingOrigin;
+use kor::{App, Deployment, Module, Setting};
 
 struct RetryEnabled(bool);
 const RETRY: Setting<RetryEnabled> =
@@ -936,6 +975,6 @@ Loading checks the document syntax and rejects duplicate dotted keys. A pin skip
 
 Installed values must be `Send + Sync + 'static`. An embedding program can move a host between threads or share it by reference. Only a `Module` contributes children. An `App` stored as a value keeps its separate root and contents.
 
-Binding accepts synchronous `Fn` functions and closures with zero to four `&T`, `Option<&T>` or `Vec<&T>` parameters. A reusable binding requires `Send + Sync`. A one-shot consumer passed to `app.run` can borrow local state. Installed functions and the values they offer must satisfy the bounds for installed values. Results cannot borrow temporary inputs.
+Binding accepts synchronous `Fn` functions and closures with zero to twelve `&T`, `Option<&T>` or `Vec<&T>` parameters. A reusable binding requires `Send + Sync`. A one-shot consumer passed to `app.run` can borrow local state. Installed functions and the values they offer must satisfy the bounds for installed values. Results cannot borrow temporary inputs.
 
 KoR starts no threads, opens no sockets and selects no global current application. Your functions control what happens when you call them.

@@ -2,7 +2,8 @@
 
 use std::ptr;
 
-use kor::{App, CompositionError, Selection, provide};
+use kor::explain::Selection;
+use kor::{App, CompositionError, provide};
 
 struct Reading(i32);
 

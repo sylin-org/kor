@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
+use kor::explain::Participation;
 use kor::{
-    App, Lifecycle, LinqSource, Module, ModuleDescriptor, Participation, Status, Visibility,
-    managed, provide,
+    App, Lifecycle, LinqSource, Module, ModuleDescriptor, Status, Visibility, managed, provide,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -114,7 +114,7 @@ fn descriptions_change_neither_identity_nor_lookup() -> Result<(), kor::Composit
 #[test]
 fn selected_renderer_reads_the_same_rows_without_acquiring_an_offer()
 -> Result<(), Box<dyn std::error::Error>> {
-    use kor::{Banner, BootSection};
+    use kor::report::{Banner, BootSection};
     let calls = Arc::new(AtomicUsize::new(0));
     let app = App::builder()
         .with(payments(calls.clone()))

@@ -4,7 +4,7 @@
 
 A bot can watch for a peer becoming reachable. A command-line tool can ask which peers are reachable now and exit. An embedded library can offer both operations to another application. All three can use the same definition of reachable. Only the bot needs an ongoing observation.
 
-KoR adopts **demand-driven activation** as its seventh law. The graph below describes the responsibilities that follow from it. [Composition and lookup](../../core/kor/README.md), [typed settings](../../core/kor/README.md#resolve-a-setting), [binding a consumer](../../core/kor/README.md#bind-a-consumer), [application validation](../../core/kor/README.md#check-the-application-before-startup), [synchronous ownership](../../core/kor/README.md#own-work-for-a-call-or-at-startup) and [shared acquisition](../../core/kor/README.md#share-a-resource) are available in Prelude. [Execution scope and managed cleanup](#what-travels-with-the-work) are available in F7. F8 provides [live observation](../../core/kor/README.md#watch-a-changing-answer) with the optional `watch` feature. F9 adds [loss, time and recovery](#loss-time-and-recovery). F10 lets the host [explain a running app](#explain-a-running-app). F11 separates [what a module needs](#what-a-module-author-needs) from the choices its host makes.
+KoR adopts **demand-driven activation** as its seventh law. The graph below describes the responsibilities that follow from it. [Composition and lookup](../../core/kor/README.md), [typed settings](../../core/kor/README.md#resolve-a-setting), [binding a consumer](../../core/kor/README.md#bind-a-consumer), [application validation](../../core/kor/README.md#check-the-application-before-startup), [synchronous ownership](../../core/kor/README.md#own-work-for-a-call-or-at-startup) and [shared acquisition](../../core/kor/README.md#share-a-resource) are available in Prelude. [Execution scope and managed cleanup](#what-travels-with-the-work) are available in F7. F8 provides [live observation](../../core/kor/README.md#watch-a-changing-answer) with the optional `watch` feature. F9 adds [loss, time and recovery](#loss-time-and-recovery). F10 lets the host [explain a running app](#explain-a-running-app). F11 separates [what a module needs](#what-a-module-author-needs) from the choices its host makes. F11.1 lets [one owner consume typed inputs](#how-contributors-fit-together) and publish multiple roles.
 
 ## From a Cargo choice to a running app
 
@@ -27,6 +27,7 @@ A contributor can offer a value with `Module::new().with(value)`. For a calculat
 
 | When the contributor needs to... | What they add | What the host decides |
 | --- | --- | --- |
+| Publish more than one interface | `from Index::build;` inside `kor::module!` and the role implementations | Provide settings, choose a branch and request a role. |
 | Keep a helper private | `.local(helper)` | Where to install the module and which public offer to choose. |
 | Offer a setting | A typed `Setting` with its convention | Supply deployment values, pin a choice or accept the convention. |
 | Open something fallible | `acquire(open)` | Request it for a call or at startup. |
@@ -62,6 +63,36 @@ For F7.1, keep three things separate.
 - **Description.** A plain optional `ModuleDescriptor` carries data such as name and description. Empty fields stay empty. A reader can use the contributor's Cargo metadata for display without calling the factory. Preserve package identity, dependency alias, installation path and display label separately.
 - **Roles.** A contributor can offer ordinary functions or implement several interfaces on one type. Each role belongs to the crate that understands it. The [role block](../../core/kor/src/roles.rs) publishes only the implementations it encloses. Unrelated traits such as `Display` stay private.
 - **Ownership.** Each installation owns its state. Health and Payments can see the same connection through different typed views. Releasing one view must never shut down the others. A second installation gets a fresh owner. The [existing lifecycle](#what-travels-with-the-work) gives an owner one cleanup responsibility.
+
+## How contributors fit together
+
+The [external journal](../../core/kor/tests/regions/regions/src/journal.rs) offers three ways to use one account. Supplying an opening balance adds one input to the journal. The application can post, read a balance or count entries without knowing the private owner type.
+
+```mermaid
+flowchart LR
+    A["Local value, setting or provider"] --> B["One checked constructor per installation"]
+    B --> C["One owner on first demand"]
+    C --> D["Post"]
+    C --> E["Balance"]
+    C --> F["Entries"]
+    B -.-> G["Explain selected inputs"]
+    C -.-> H["Observe ownership and close once"]
+```
+
+[Build checks](../../core/kor/src/compose/catalog.rs) follow the signature even for a dormant role. A cycle, missing required input or call-time choice inside that signature cannot be repaired by the first request. A call can still select which already configured journal to use. Inspection follows the role to its owner and from there to the declared inputs. All three roles share the same cleanup order.
+
+### Which connections still need proof?
+
+| Author's intent | Existing capability | Next question |
+| --- | --- | --- |
+| Let several operations use a value | Typed binding and local offers | Can an external contributor express its need with an ordinary parameter? |
+| Publish several interfaces on one instance | F11.1 constructor and role projections | Does removing a prerequisite reach every selected use without inventing additional inputs? |
+| Let independent crates extend one target | `Vec<&T>` gathers visible inputs when at least one exists | What would permit zero contributions and one immutable result at build, with origins for conflicts? |
+| Interpret one fact in several places | `Scope` carries typed values across work | Which requirements need to be visible before a consumer runs? |
+| Explain an application's choices | Detached LinqR rows and an optional reader | Can the host explain a selected fallback and its consequences without rendering a report? |
+| React to a change | Each watch keeps its own filter over a source | Can another author reuse the source without changing the publisher? |
+
+The last four questions guide [F12.0](../plans/foundation.md#f120--find-the-first-missing-capability). Start with the public contracts. Keep target-specific interpretation with the contributor that defines it.
 
 ## App establishes the root scope
 
@@ -111,6 +142,7 @@ flowchart TD
         C["Explicit choices and settings"] --> D["Effective configuration with origins"]
         D --> E
         E --> F["Selected bindings and reasons"]
+        E --> E1["Check each private owner's fixed inputs"]
         E --> S["Participating modules and provenance per installation"]
         S -.-> V["Optional banner or other public reader"]
     end
@@ -122,6 +154,9 @@ flowchart TD
         R --> H
         F --> I["Acquire required resources when permitted"]
         H --> I
+        E1 --> I2["Construct once per installation"]
+        H -->|First request for a role| I2
+        I2 --> J
         I --> J["Observe readiness and execute"]
         I --> R1["Contributor chooses whether to retry a failed open"]
         R1 -->|Signal and continuing demand| I
@@ -238,7 +273,7 @@ urgent.when(show_card).otherwise(clear_card);
 1. **Declare.** The three watches describe questions. Refinement preserves the parent so another branch can still use it. KoR can validate a predicate and explain it with no connection, query execution, poller or listener.
 2. **React.** `when` creates demand in the active scope. An optional `otherwise` completes the same reaction. Before a host exists, a module or root can collect a group with `.react(monitor)` and defer activation to `app.start()?`.
 3. **Acquire.** Resolve the actual binding and scope. Start only what the active consumers need. A refined predicate can run directly against the source. Maintaining three intermediate lists would waste work. Two simultaneous first listeners on a shareable source should join one acquisition. Canceling one waiter must leave the other intact.
-4. **Establish a baseline.** For a live answer, subscribe to buffered changes before the first read, or use a source that supplies a consistent snapshot and continuation. Reconcile changes that arrive during the read. Existing matches form the baseline. An `Entered` handler sees subsequent entries. A late listener gets its own starting boundary. Report gaps or resynchronize explicitly when continuity is lost.
+4. **Establish a baseline.** For a live answer, subscribe to buffered changes before the first read, or use a source that supplies a consistent snapshot and continuation. Reconcile changes that arrive during the read. Existing matches form the baseline. A `Change::Entered` handler sees subsequent entries. A late listener gets its own starting boundary. Report gaps or resynchronize explicitly when continuity is lost.
 5. **Deliver.** Route potential matches, then compare the answers each listener may actually see. Share acquisition only across compatible source, scope, authority and consistency requirements. Keep per-listener projections, cursors and cancellation independent. Recheck authority before refresh and delivery. Stop a revoked subscription without inventing exits.
 6. **Release.** Removing a listener stops new admissions to it. Its owner accounts for callbacks already in flight. When the last consumer of a branch leaves, release its exclusive work. Other branches and independently owned resources continue. A shutdown deadline can expire with work outstanding.
 
@@ -258,7 +293,7 @@ Registration failures reach `app.run` or `app.scope` at the call or poll boundar
 | --- | --- | --- |
 | Absent | Present | `when` sees the new match. |
 | Present | Absent | `otherwise` sees the last visible match. |
-| Present | Present | Both branches stay quiet. `.on(Modified, ...)` can separately follow edits. |
+| Present | Present | Both branches stay quiet. `.on(Change::Modified, ...)` can separately follow edits. |
 | Absent | Absent | Both branches stay quiet. |
 
 A baseline is quiet. Withdrawal says the key left this answer. For example, a closed inbox can leave the outage list because the evidence is gone. A separate `available()` rule requires positive readiness. Losing access, a gap or cancellation interrupts observation without fabricating a withdrawal. For repeated occurrences, `when` runs on every match. There is no membership to withdraw.

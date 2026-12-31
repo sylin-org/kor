@@ -42,6 +42,7 @@ pub(super) struct Slot {
     pub stopped: bool,
     pub all: bool,
     pub inputs: Vec<Resolution>,
+    pub order: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,7 +75,10 @@ impl Catalog {
                 if let Some(owner) = item.value::<crate::Managed>() {
                     Input {
                         id: owner.value.as_ref().type_id(),
-                        name: owner.name,
+                        name: owner
+                            .constructor
+                            .as_ref()
+                            .map_or(owner.name, |p| p.output.name),
                         need: Need::One,
                     }
                 } else if let Some(offer) = item.value::<SettingOffer>() {
@@ -82,6 +86,8 @@ impl Catalog {
                     setting = Some(offer.resolve(scopes).map_err(|source| {
                         CompositionError::Setting {
                             path: item.path.clone(),
+                            address: app.diagnostic_label(item.path()),
+                            origin: item.origin(),
                             source,
                         }
                     })?);
@@ -112,6 +118,7 @@ impl Catalog {
                 required: false,
                 startup: false,
                 stopped: false,
+                order: 0,
                 all: false,
                 inputs: Vec::new(),
             });
@@ -224,11 +231,19 @@ impl Catalog {
         }
         for (id, input) in self.managed_roots(app) {
             graph.check_owner(id, input)?;
-            startup.push(id);
+            if self.item(app, id).value::<Provider>().is_some() {
+                startup.push(id);
+            }
         }
         // Keep decisions, never execution steps or references into this app.
         let recorded = graph.recording.take().unwrap();
-        for dependency in graph.dependencies {
+        // Plain installed values precede all factories. The validated graph
+        // already ordered factories after their own prerequisites.
+        let dependencies = graph.dependencies;
+        for (id, position) in graph.completed {
+            self.slots[id].order = position + 1;
+        }
+        for dependency in dependencies {
             if let Some(id) = dependency.slot {
                 let slot = &mut self.slots[id];
                 slot.required |= !dependency.optional;
@@ -315,8 +330,8 @@ impl Catalog {
             if self.within(id, removed) {
                 continue;
             }
-            let branch = self
-                .names(app, id)
+            let branch = app
+                .segments(&self.slots[id].path)
                 .map_while(|name| name)
                 .collect::<Vec<_>>()
                 .join("/");
@@ -431,17 +446,8 @@ impl Catalog {
         app.root.at(&self.slots[id].path[..1]).name.as_deref()
     }
 
-    fn names<'a>(
-        &'a self,
-        app: &'a AppBuilder,
-        id: usize,
-    ) -> impl Iterator<Item = Option<&'a str>> {
-        let path = &self.slots[id].path;
-        (1..=path.len()).map(move |i| app.root.at(&path[..i]).name.as_deref())
-    }
-
     pub fn address(&self, app: &AppBuilder, id: usize) -> Option<String> {
-        self.names(app, id)
+        app.segments(&self.slots[id].path)
             .collect::<Option<Vec<_>>>()
             .map(|segments| segments.join("/"))
     }
@@ -459,10 +465,7 @@ impl Catalog {
         let item = self.item(app, id);
         format!(
             "{} {:?} at {}",
-            self.address(app, id)
-                .as_deref()
-                .or(item.name())
-                .unwrap_or("unnamed"),
+            app.diagnostic_label(item.path()),
             item.path(),
             item.origin()
         )

@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 #![cfg(feature = "watch")]
 
-use kor::{Access, App, Entered, RunError, Source, WatchClock, WatchError};
+use kor::watch::Change::Entered;
+use kor::{Access, App, RunError, Source, WatchClock, WatchError};
 use std::sync::mpsc;
 use std::time::Duration;
 

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-use kor::{Banner, BootReport, LinqSource, Module};
+use kor::report::{Banner, BootReport};
+use kor::{LinqSource, Module};
 
 fn render(report: &BootReport) -> String {
     let modules = &report.modules;
@@ -24,7 +25,7 @@ pub fn module() -> Module {
 fn an_embedder_can_render_without_starting_the_app() -> Result<(), kor::CompositionError> {
     let app = kor::App::builder()
         .with(module())
-        .with(Module::new().with(kor::BootSection {
+        .with(Module::new().with(kor::report::BootSection {
             title: "Queue",
             text: "Ready to import".into(),
         }))

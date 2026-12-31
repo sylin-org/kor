@@ -1,6 +1,28 @@
 use std::fmt;
 use std::panic::Location;
 
+impl crate::AppBuilder {
+    pub(crate) fn segments<'a>(
+        &'a self,
+        path: &'a [usize],
+    ) -> impl Iterator<Item = Option<&'a str>> {
+        (1..=path.len()).map(move |i| self.root.at(&path[..i]).name.as_deref())
+    }
+
+    // Unlike a lookup address, a failure can point through unnamed ancestors.
+    // Resolve the label only when reporting an error, even during catalog assembly.
+    pub(crate) fn diagnostic_label(&self, path: &[usize]) -> String {
+        if path.is_empty() {
+            return "the application root".into();
+        }
+        self.segments(path)
+            .zip(path)
+            .map(|(name, index)| name.map_or_else(|| format!("<unnamed {index}>"), str::to_owned))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
 /// A conflict while composing a module, looking up a value or binding a consumer.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -14,6 +36,9 @@ pub enum CompositionError {
     /// A declared setting could not be resolved in its installation.
     Setting {
         path: Vec<usize>,
+        /// Display label, including unnamed positions when necessary.
+        address: String,
+        origin: &'static Location<'static>,
         source: crate::SettingError,
     },
     /// No visible, addressable candidate could satisfy a deferred request.
@@ -99,7 +124,14 @@ impl fmt::Display for CompositionError {
             Self::NeedsStartup { input } => {
                 write!(f, "Call app.start() before using managed {input}.")
             }
-            Self::Setting { path, source } => write!(f, "Setting at {path:?}. {source}"),
+            Self::Setting {
+                address,
+                origin,
+                source,
+                ..
+            } => {
+                write!(f, "Setting in {address} ({origin}). {source}")
+            }
             Self::NoViableChoice { input, reasons } => {
                 write!(
                     f,

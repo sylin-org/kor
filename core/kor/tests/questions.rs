@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-use kor::{App, CompositionError, LinqSource, Module, Selection, Support, acquire, provide};
+use kor::explain::{Selection, Support};
+use kor::{App, CompositionError, LinqSource, Module, acquire, provide};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering::SeqCst},

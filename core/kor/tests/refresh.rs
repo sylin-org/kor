@@ -3,7 +3,9 @@
 
 mod support;
 
-use kor::{Access, App, Entered, Exited, Listener, Modified, Module, Scope, Source, WatchError};
+use kor::watch::Change::{Entered, Exited, Modified};
+use kor::watch::Listener;
+use kor::{Access, App, Module, Scope, Source, WatchError};
 use std::net::{Ipv4Addr, TcpListener};
 use std::pin::pin;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};

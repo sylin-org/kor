@@ -173,6 +173,8 @@ pub struct Managed {
     pub(crate) value: HeldValue,
     pub(crate) name: &'static str,
     pub(crate) inspect: Inspect,
+    // Only the private owner of a role block has an installation constructor.
+    pub(crate) constructor: Option<Box<crate::Provider>>,
 }
 
 /// Let the host observe and shut down this owner. Consumers still ask for `&T`.
@@ -181,5 +183,6 @@ pub fn managed<T: Lifecycle>(owner: T) -> Managed {
         value: HeldValue::new(owner),
         name: type_name::<T>(),
         inspect: inspect::<T>,
+        constructor: None,
     }
 }

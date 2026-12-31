@@ -54,6 +54,12 @@ pub(crate) struct Host {
     pub(crate) capabilities: Arc<crate::watch::Capabilities>,
 }
 
+#[cfg(feature = "watch")]
+pub(crate) type ReactionFailure = (
+    crate::WatchError,
+    Option<&'static std::panic::Location<'static>>,
+);
+
 // Only the actual owner holds this strongly. Capturing facts in a callback
 // must never keep that callback or its siblings alive.
 #[derive(Default)]
@@ -61,7 +67,7 @@ pub(crate) struct Work {
     #[cfg(feature = "watch")]
     task: Option<usize>,
     #[cfg(feature = "watch")]
-    pub(crate) failures: Vec<crate::WatchError>,
+    pub(crate) failures: Vec<ReactionFailure>,
     held: Vec<(Scope, Box<dyn Send>)>,
 }
 
@@ -322,22 +328,6 @@ impl Scope {
         Ok(update(&mut work))
     }
 
-    pub(crate) fn call<R>(
-        &self,
-        run: impl FnOnce() -> Result<R, crate::RunError>,
-    ) -> Result<R, crate::RunError> {
-        self.invoke(run, |value, _scope| {
-            #[cfg(feature = "watch")]
-            _scope
-                .check_reactions()
-                .map_err(|source| crate::RunError::Observation {
-                    path: _scope.path().to_vec(),
-                    source,
-                })?;
-            value
-        })
-    }
-
     pub(crate) fn invoke<R>(
         &self,
         run: impl FnOnce() -> R,
@@ -377,6 +367,19 @@ impl Module {
 }
 
 impl AppBuilder {
+    pub(crate) fn call<R>(
+        &self,
+        run: impl FnOnce() -> Result<R, crate::RunError>,
+    ) -> Result<R, crate::RunError> {
+        self.operation().invoke(run, |value, _scope| {
+            #[cfg(feature = "watch")]
+            if let Some((source, origin)) = _scope.first_failure() {
+                return Err(self.observation_error(_scope.path(), origin, source));
+            }
+            value
+        })
+    }
+
     /// Supply a host fact, such as an application clock. No scope is entered.
     pub fn context(mut self, fact: impl Any + Send + Sync) -> Self {
         self.root = self.root.context(fact);

@@ -14,29 +14,41 @@ mod launcher;
 mod lifecycle;
 mod module;
 #[cfg(feature = "report")]
-mod report;
+pub mod report;
 #[doc(hidden)]
 pub mod roles;
 mod scope;
 mod settings;
 mod shared;
 #[cfg(feature = "watch")]
-mod watch;
-#[cfg(feature = "watch")]
-pub use watch::*;
+pub mod watch;
+
+/// Answers to [`App::explain`], [`App::of`], [`App::if_removed`] and inventory queries.
+pub mod explain {
+    pub use crate::compose::{
+        Dependency, Explained, Explanation, Impact, Removal, RequirementInfo, Selection,
+        SettingOrigin, Subject, Support,
+    };
+    pub use crate::inventory::{InstallationInfo, ModuleInfo, Participation};
+}
 
 pub use compose::{
-    App, Binding, Call, Capability, Demand, Dependency, Explained, Explanation, Function, Impact,
-    Provider, Readiness, Removal, RequirementInfo, RunError, Selection, SettingOrigin, Subject,
-    Support, acquire, managed_by, provide,
+    App, Binding, Call, Capability, Demand, Function, Provider, Readiness, RunError, acquire,
+    managed_by, provide,
 };
 pub use error::CompositionError;
-pub use inventory::{ModuleDescriptor, ModuleInfo, Participation};
+pub use inventory::ModuleDescriptor;
 #[cfg(feature = "discovery")]
 #[doc(hidden)]
 pub use macros::app as __app;
-#[cfg(feature = "report")]
-pub use report::{Banner, BootReport, BootSection};
+#[cfg(feature = "watch")]
+pub use watch::{Access, Events, Source, WatchClock, WatchError};
+
+#[cfg(feature = "watch")]
+use compose::{RequirementInfo, Subject};
+use inventory::{InstallationInfo, ModuleInfo};
+#[cfg(feature = "watch")]
+use watch::Listener;
 
 /// Compose the active direct Cargo contributors for this package.
 /// Direct keys are installed in sorted order. Returns a `Result<AppBuilder, CompositionError>` so the host can supply
@@ -195,21 +207,6 @@ impl AppBuilder {
             })
             .collect()
     }
-}
-
-/// Structural facts about one installation. The host is outside the path.
-#[derive(linqr::Queryable)]
-pub struct InstallationInfo {
-    /// Explicit name in the parent group, if any.
-    pub name: Option<String>,
-    /// Declared visibility. A local ancestor can also limit discovery.
-    pub visibility: Visibility,
-    /// Rust's diagnostic type name. Never use this as a persistent identity.
-    pub rust_type: String,
-    /// Zero-based child positions, starting at the root.
-    pub path: Vec<usize>,
-    /// A direct child has depth one.
-    pub depth: usize,
 }
 
 /// A contribution borrowed from a specific place in an app.

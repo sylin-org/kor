@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 mod support;
 
+use kor::explain::{Explained, Selection};
 use kor::{
-    App, Explained, Lifecycle, LinqSource, Module, Phase, Readiness, ResourceChange, Selection,
-    Shared, Status, managed, managed_by, provide,
+    App, Lifecycle, LinqSource, Module, Phase, Readiness, ResourceChange, Shared, Status, managed,
+    managed_by, provide,
 };
 use linqr::Queryable;
 use std::io;
@@ -268,7 +269,9 @@ fn only_a_live_observation_can_supply_existing_health_evidence() -> Test {
     let socket = finish(app.run(Relay::lease)?)?;
     let state = || app.explain().why("port").unwrap().provider.readiness;
     assert_eq!(state(), Readiness::Unknown);
-    let watch = app.watch(|c| c.available()).on(kor::Entered, |_| {})?;
+    let watch = app
+        .watch(|c| c.available())
+        .on(kor::watch::Change::Entered, |_| {})?;
     assert_eq!(state(), Readiness::Ready);
     assert_eq!(reads.load(SeqCst), 1);
     drop(watch);

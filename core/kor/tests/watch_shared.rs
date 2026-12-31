@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
 
+use kor::watch::Change::{Entered, Exited, Modified};
 use kor::{
-    App, Capability, Entered, Exited, LeaseError, Modified, Module, Phase, Readiness, Scope,
-    Shared, managed, managed_by,
+    App, Capability, LeaseError, Module, Phase, Readiness, Scope, Shared, managed, managed_by,
 };
 
 type Listener = Shared<TcpListener, io::Error>;

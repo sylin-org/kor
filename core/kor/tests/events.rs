@@ -6,7 +6,8 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
 
-use kor::{Access, App, Events, Module, Scope, Subscription, WatchError};
+use kor::watch::Subscription;
+use kor::{Access, App, Events, Module, Scope, WatchError};
 use linqr::Queryable;
 
 #[derive(Queryable)]

@@ -3,16 +3,57 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::panic::Location;
+use std::sync::{Arc, Mutex};
 
 use super::{Arguments, Function, Graph, HeldValue, Input, Need, Provider, Sources, Value};
-use crate::CompositionError;
+use super::{Dependency, Source, Step};
+use crate::lifecycle::Inspect;
+use crate::roles::Cache;
+use crate::{CompositionError, Scope};
 
 type Cause = Box<dyn Error + Send + Sync>;
 type Make<T> = Box<dyn Fn(Arguments<'_>) -> T + Send + Sync>;
 
+type Initialize = Box<dyn Fn(Arguments<'_>, Scope) -> HeldValue + Send + Sync>;
+
 pub(super) enum Factory {
     Provide(Make<HeldValue>),
     Acquire(Make<Result<HeldValue, Cause>>),
+    // Serialize the entire first use, including preparation of borrowed inputs.
+    // A failed acquisition leaves the constructor available for another try.
+    Initialize {
+        owner: Mutex<Arc<dyn Cache>>,
+        make: Initialize,
+    },
+}
+
+impl Provider {
+    pub(crate) fn constructor<T, Args, F>(
+        make: F,
+        owner: Arc<dyn Cache>,
+        inspect: Option<Inspect>,
+    ) -> Self
+    where
+        F: Function<Args, Output = T> + Send + Sync + 'static,
+        T: Any + Send + Sync,
+    {
+        Self {
+            lifecycle: None,
+            role_owner: None,
+            output: Input::of::<T>(Need::One),
+            inputs: F::inputs(),
+            make: Factory::Initialize {
+                owner: Mutex::new(owner),
+                make: Box::new(move |args, scope| {
+                    let value = make.invoke(args);
+                    if let Some(inspect) = inspect {
+                        inspect(&value).attach(scope);
+                    }
+                    HeldValue::new(Arc::new(value))
+                }),
+            },
+        }
+    }
 }
 
 /// Offer `T` through a function returning `Result<T, E>`. A failed acquisition
@@ -50,6 +91,10 @@ pub enum RunError {
     #[cfg(feature = "watch")]
     Observation {
         path: Vec<usize>,
+        /// Display label for the enclosing installation or the application root.
+        address: String,
+        /// Declaration site when known, including a failing startup reaction.
+        origin: Option<&'static Location<'static>>,
         source: crate::WatchError,
     },
     Composition(CompositionError),
@@ -75,8 +120,17 @@ impl fmt::Display for RunError {
         match self {
             Self::Composition(error) => error.fmt(f),
             #[cfg(feature = "watch")]
-            Self::Observation { path, source } => {
-                write!(f, "Could not observe changes at {path:?}. {source}")
+            Self::Observation {
+                address,
+                origin,
+                source,
+                ..
+            } => {
+                write!(f, "Could not observe changes at {address}")?;
+                if let Some(site) = origin {
+                    write!(f, " ({site})")?;
+                }
+                write!(f, ". {source}")
             }
             Self::Acquisition {
                 demand,
@@ -110,15 +164,23 @@ impl Error for RunError {
 
 // Steps run after their dependencies. Popping keeps prerequisites alive
 // through the drop of each dependent, including on early return or unwind.
-pub(super) struct Values(Vec<HeldValue>);
+pub(super) struct Values(Vec<Option<HeldValue>>);
 
 impl Values {
-    pub fn new(capacity: usize) -> Self {
-        Self(Vec::with_capacity(capacity))
-    }
-
-    pub fn push(&mut self, value: HeldValue) {
-        self.0.push(value);
+    pub(super) fn activate(
+        steps: &[Step<'_>],
+        dependencies: &[Dependency<'_>],
+        inputs: &[Sources<'_>],
+        demand: Demand,
+    ) -> Result<Self, RunError> {
+        let mut made = Self((0..steps.len()).map(|_| None).collect());
+        let call = Activation {
+            steps,
+            dependencies,
+            demand,
+        };
+        call.prepare(&mut made, inputs)?;
+        Ok(made)
     }
 
     pub fn args<'a>(&'a self, inputs: &'a [Sources<'a>]) -> Arguments<'a> {
@@ -142,17 +204,13 @@ pub(crate) struct Startup {
 }
 
 impl Startup {
-    pub(super) fn order(&self) -> Vec<usize> {
-        let mut ids = vec![0; self.positions.len()];
-        for (&id, &index) in &self.positions {
-            ids[index] = id;
-        }
-        ids
+    pub(super) fn retained(&self) -> impl Iterator<Item = usize> + '_ {
+        self.positions.keys().copied()
     }
 
     pub(super) fn release(&mut self, id: usize) {
-        assert_eq!(self.positions.remove(&id), Some(self.values.0.len() - 1));
-        self.values.0.pop();
+        let index = self.positions.remove(&id).expect("retained startup value");
+        self.values.0[index] = None;
     }
 
     pub(super) fn get(&self, slot: usize) -> Option<&Value> {
@@ -160,9 +218,7 @@ impl Startup {
     }
 
     pub(super) fn stored(&self, slot: usize) -> Option<&HeldValue> {
-        self.positions
-            .get(&slot)
-            .map(|&index| &self.values.0[index])
+        self.values.0[*self.positions.get(&slot)?].as_ref()
     }
 }
 
@@ -172,6 +228,7 @@ impl Graph<'_, '_> {
         consumer: F,
     ) -> Result<F::Output, RunError> {
         self.request = type_name::<F>();
+        self.dispatch = true;
         self.app.admit()?;
         let inputs = self.bind(self.request, &F::inputs())?;
         if let Some(step) = self.steps.iter().find(|s| s.provider.lifecycle.is_some()) {
@@ -180,60 +237,121 @@ impl Graph<'_, '_> {
             }
             .into());
         }
-        self.app.operation().call(|| {
-            let _using = super::ActiveInputs::enter(&self.dependencies);
-            let made = self.activate(Demand::Call)?;
+        self.app.call(|| {
+            let _using = super::ActiveInputs::enter(&self.dependencies, None);
+            let made = Values::activate(&self.steps, &self.dependencies, &inputs, Demand::Call)?;
             Ok(consumer.invoke(made.args(&inputs)))
         })
     }
 
     pub(super) fn start(mut self) -> Result<Startup, RunError> {
         self.request = "start";
+        let mut roots = Vec::new();
         for &id in &self.catalog.startup {
             let slot = &self.catalog.slots[id];
-            self.use_slot(self.request, slot.output, id, slot.selection)?;
+            let root = self.use_slot(self.request, slot.output, id, slot.selection)?;
+            roots.push(Sources::Single(Some(root)));
         }
-        let values = self.activate(Demand::Startup)?;
+        let mut values =
+            Values::activate(&self.steps, &self.dependencies, &roots, Demand::Startup)?;
+        // Only publish owners after every startup root has succeeded. A retry
+        // must never see a role backed by a discarded prerequisite.
+        for (step, staged) in self.steps.iter().zip(&mut values.0) {
+            if let Factory::Initialize { owner, .. } = &step.provider.make
+                && let Some(value) = staged.take()
+            {
+                owner
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .publish(&value);
+            }
+        }
+        self.completed.retain(|_, pos| values.0[*pos].is_some());
         Ok(Startup {
             values,
             positions: self.completed,
         })
     }
+}
 
-    fn activate(&self, demand: Demand) -> Result<Values, RunError> {
-        let mut made = Values::new(self.steps.len());
-        for step in &self.steps {
+// Follow demanded inputs in the checked graph. Two projections can reach
+// the same owner. Preparing a cached owner must skip its entire input tree.
+struct Activation<'a> {
+    steps: &'a [Step<'a>],
+    dependencies: &'a [Dependency<'a>],
+    demand: Demand,
+}
+
+impl Activation<'_> {
+    fn prepare(&self, made: &mut Values, inputs: &[Sources<'_>]) -> Result<(), RunError> {
+        for input in inputs.iter().flat_map(Sources::items) {
+            let Source::Produced(index) = *input else {
+                continue;
+            };
+            if made.0[index].is_some() {
+                continue;
+            }
+            let step = &self.steps[index];
+            let item = self.dependencies[step.site].installation.as_ref().unwrap();
+            let scope = || item.scope().installation_scope(item.path());
+            if let Factory::Initialize { owner, make } = &step.provider.make {
+                let owner = owner.lock().unwrap_or_else(|e| e.into_inner());
+                let value = if let Some(current) = owner.current() {
+                    current
+                } else {
+                    let _using = super::ActiveInputs::enter(
+                        self.dependencies,
+                        self.dependencies[step.site].slot,
+                    );
+                    let scope = scope();
+                    let construct = |made: &Values| {
+                        scope.enter(|| make(made.args(&step.inputs), scope.clone()))
+                    };
+                    match self.demand {
+                        Demand::Call => {
+                            scope.enter(|| self.prepare(made, &step.inputs))?;
+                            let value = construct(made);
+                            owner.publish(&value);
+                            value
+                        }
+                        Demand::Startup => {
+                            // Startup owns one retained value per slot. The
+                            // first root reaching it cannot supply its scope.
+                            self.prepare(made, &step.inputs)?;
+                            construct(made)
+                        }
+                    }
+                };
+                made.0[index] = Some(value);
+                continue;
+            }
+            self.prepare(made, &step.inputs)?;
             let args = made.args(&step.inputs);
             let value = match &step.provider.make {
                 Factory::Provide(make) => match step.provider.lifecycle {
                     Some(inspect) => {
-                        let scope = self
-                            .app
-                            .installation_scope(self.catalog.path(Some(step.slot)));
+                        let scope = scope();
                         scope.enter(|| {
                             let value = make(args);
-                            // The next startup step may immediately request a lease.
                             inspect(value.as_ref()).attach(scope.clone());
                             value
                         })
                     }
                     None => make(args),
                 },
-                Factory::Acquire(open) => open(args).map_err(|source| {
-                    let item = self.catalog.item(self.app, step.slot);
-                    RunError::Acquisition {
-                        demand,
-                        input: step.provider.output.name,
-                        name: item.name().map(str::to_owned),
-                        branch: self.catalog.branch(self.app, step.slot).map(str::to_owned),
-                        origin: item.origin(),
-                        path: item.path,
-                        source,
-                    }
+                Factory::Acquire(open) => open(args).map_err(|source| RunError::Acquisition {
+                    demand: self.demand,
+                    input: step.provider.output.name,
+                    name: item.name().map(str::to_owned),
+                    branch: item.scope().root.at(&item.path[..1]).name.clone(),
+                    origin: item.origin(),
+                    path: item.path.clone(),
+                    source,
                 })?,
+                Factory::Initialize { .. } => unreachable!(),
             };
-            made.push(value);
+            made.0[index] = Some(value);
         }
-        Ok(made)
+        Ok(())
     }
 }

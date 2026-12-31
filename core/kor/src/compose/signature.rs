@@ -76,13 +76,13 @@ impl<T: Any + Send + Sync> Argument for Vec<&'static T> {
     }
 }
 
-/// A signature KoR can bind. Functions and closures taking zero to four
+/// A signature KoR can bind. Functions and closures taking zero to twelve
 /// `&T`, `Option<&T>` or `Vec<&T>` arguments implement this automatically.
 /// Use this bound to wrap [`provide`](crate::provide) or [`App::bind`](crate::App::bind)
 /// in another crate. Rust infers `Args` from the function parameters.
 #[diagnostic::on_unimplemented(
     message = "this function does not describe a KoR composition",
-    note = "use a synchronous function with zero to four borrowed inputs (&T, Option<&T> or Vec<&T>) and an owned result"
+    note = "use a synchronous function with zero to twelve borrowed inputs (&T, Option<&T> or Vec<&T>) and an owned result"
 )]
 pub trait Function<Args> {
     /// The result of one call.
@@ -97,9 +97,9 @@ pub trait Function<Args> {
 // function to accept the short borrows of this particular invocation.
 macro_rules! signature {
     ($($i:tt: $arg:ident),*) => {
-        impl<F, R, $($arg: Argument),*> Function<($($arg,)*)> for F
+        impl<Func, R, $($arg: Argument),*> Function<($($arg,)*)> for Func
         where
-            F: Fn($($arg),*) -> R + for<'a> Fn($($arg::Borrow<'a>),*) -> R,
+            Func: Fn($($arg),*) -> R + for<'a> Fn($($arg::Borrow<'a>),*) -> R,
         {
             type Output = R;
 
@@ -119,3 +119,11 @@ signature!(0: A);
 signature!(0: A, 1: B);
 signature!(0: A, 1: B, 2: C);
 signature!(0: A, 1: B, 2: C, 3: D);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G, 7: H);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G, 7: H, 8: I);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G, 7: H, 8: I, 9: J);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G, 7: H, 8: I, 9: J, 10: K);
+signature!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G, 7: H, 8: I, 9: J, 10: K, 11: L);
