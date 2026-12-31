@@ -418,3 +418,54 @@ fn shutdown_refuses_new_callbacks_and_waits_for_an_admitted_one() -> Test {
         Ok(())
     })
 }
+
+#[test]
+fn a_temporary_query_lives_for_the_observation_even_after_conversion() -> Test {
+    use kor::watch::Subscription;
+    let (notify, signals) = mpsc::channel();
+    let (send, counts) = mpsc::channel();
+    let observation = Source::connect(
+        |r: &Item| r.id,
+        move |signal| {
+            notify.send(signal).unwrap();
+            let reads = AtomicUsize::new(0);
+            Ok(move || Ok(vec![row(reads.fetch_add(1, SeqCst) as i32)]))
+        },
+    )
+    .watch(|_| true)
+    .on(Modified, move |r| send.send(r.count).unwrap())?;
+    let signal = signals.try_recv()?;
+    assert_eq!(observation.initial()?, [row(0)]);
+    signal.refresh()?;
+    assert_eq!(counts.try_recv()?, 1);
+    let owned = Subscription::from(observation);
+    signal.refresh()?;
+    assert_eq!(counts.try_recv()?, 2);
+    drop(owned);
+    assert_eq!(signal.refresh(), Err(WatchError::Closed));
+    Ok(())
+}
+
+#[test]
+fn periodic_ticks_never_extend_a_slow_initial_read() -> Test {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = reads.clone();
+    let live = Source::connect(
+        |r: &Item| r.id,
+        move |signal| {
+            let count = count.clone();
+            Ok(move || {
+                let i = count.fetch_add(1, SeqCst);
+                if i < 8 {
+                    signal.sample()?;
+                }
+                Ok(vec![row(i as i32)])
+            })
+        },
+    )
+    .watch(|_| true)
+    .on(Entered, |_| {})?;
+    assert_eq!(live.current()?, [row(0)]);
+    assert_eq!(reads.load(SeqCst), 1);
+    Ok(())
+}

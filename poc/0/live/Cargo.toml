@@ -1,0 +1,23 @@
+[package]
+name = "p6-live"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+postgres = ["p1-relational/postgres"]
+
+[dev-dependencies]
+kor = { workspace = true, features = ["watch", "entity"] }
+kor-data = { workspace = true, features = ["blob", "watch", "guard"] }
+kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob", "watch"] }
+kor-media = { path = "../../../pillars/kor-media" }
+linqr.workspace = true
+p1-relational = { path = "../relational" }
+p6-attachments = { path = "../attachments" }
+p6-previews = { path = "../previews" }
+futures-executor = "0.3"
+
+[lints]
+workspace = true

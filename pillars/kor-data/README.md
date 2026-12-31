@@ -165,7 +165,20 @@ let complete = on_exit("completed", Todo::pending());
 
 [Declare a reaction](src/reaction.rs) wherever the application decides what work is required. The name identifies one recipient on this model. Reuse a saved LinqR rule. A new pending Todo generates a reminder. Renaming it generates nothing. Finishing it generates a completion request. Reopening it generates a new reminder.
 
-The [relational family](../../families/kor-data-relational/README.md#commit-work-with-the-record) records the tenant, typed key, recipient and resulting revision. No worker needs to be running at commit. The current proof covers single-record creates, edits and replacements. It stops at reading the durable requests.
+The [relational family](../../families/kor-data-relational/README.md#commit-work-with-the-record) records the tenant, typed key, recipient and resulting revision. No worker needs to be running at commit. The current proof covers single-record creates, edits and replacements. Use `while_matching("preview", Attachment::awaiting_preview())` for a different promise. Keep one request for the latest matching revision. The [worker](../../poc/0/previews/README.md) renders outside the transaction and saves a tracked result. That edit also retires the request. A crash after rendering leaves it available.
+
+## Watch a managed query
+
+With `watch` enabled and a [live source](../../families/kor-data-relational/README.md#observe-a-committed-answer) selected, declare the condition in the application's scope.
+
+```rust,ignore
+let pending = Attachment::watch(Attachment::awaiting_preview().test());
+pending.select(|a| a.filename.clone()).when(show).otherwise(remove);
+```
+
+Import `WatchQuery` for `.watch()` on an existing query. A guarded source keeps its permit through every read. [The desk](../../poc/0/live/README.md) shares a query across listeners while giving each a separate view. A local projection needs full read permission and only changes what the listener compares. An observed answer is keyed by identity. A sort and limit on the original query affect membership. `current()` lists the members in key order.
+
+Declaring and refining a watch performs no read. Its first listener waits for the baseline. Keep handlers short. A read provider opts in by implementing `Read::observe`. It must arrange signals before the initial read, support synchronous completion on the sampling thread and release the connection when its guard drops. One-shot providers refuse live answers.
 
 ## Map a managed query
 

@@ -1,7 +1,7 @@
 //! Compare one stored image on either side of a managed write.
 //! All registered predicates share one scoped data read per image.
 
-use crate::mapping::{Layout, quote, slot};
+use crate::mapping::{Layout, REVISION, quote, slot};
 use crate::{Dialect, Error, Session, Table, Value, contract, outbox};
 use kor_data::{Reaction, Transition, provider::Intent};
 use linqr::{HasKey, policy::Policy};
@@ -16,7 +16,7 @@ pub(crate) struct Compiled<T: HasKey> {
 }
 
 impl<T: HasKey> Table<T> {
-    /// Require a durable request when a record crosses this condition.
+    /// Require durable work for a change in membership or a current match.
     /// A name identifies exactly one reaction within the table.
     pub fn with(mut self, reaction: Reaction<T>) -> Result<Self, Error> {
         if reaction.name.trim().is_empty() || reaction.name.contains('\0') {
@@ -78,7 +78,13 @@ impl<T: HasKey> Table<T> {
     pub(crate) fn describe_reactions(&self, bytes: &mut Vec<u8>) -> Result<(), Error> {
         let dialect = self.db.dialect;
         for r in &self.reactions {
-            bytes.extend([0xfd, 1, u8::from(r.transition == Transition::Enter)]);
+            // The original entry and exit tags are part of the durable writer contract.
+            let mode = match r.transition {
+                Transition::Exit => 0,
+                Transition::Enter => 1,
+                Transition::WhileMatching => 2,
+            };
+            bytes.extend([0xfd, 1, mode]);
             contract::segment(bytes, r.name.as_bytes());
             let sql = r.predicate.render(dialect.capabilities().placeholder_style);
             contract::segment(bytes, sql.as_bytes());
@@ -131,6 +137,7 @@ impl<T: HasKey> Table<T> {
             quote(&work.name)
         );
         Ok(Some(Changes {
+            dialect,
             select,
             args,
             jobs,
@@ -141,6 +148,7 @@ impl<T: HasKey> Table<T> {
 }
 
 pub(crate) struct Changes {
+    dialect: Dialect,
     select: String,
     args: Vec<Value>,
     jobs: Vec<(String, Transition)>,
@@ -149,6 +157,26 @@ pub(crate) struct Changes {
 }
 
 impl Changes {
+    // Every work column is part of the key. Match the exact previous
+    // revision so a missing or stale request cannot silently pass an edit.
+    fn revise(&self, matching: bool) -> String {
+        let table = quote(&self.work.name);
+        let key = self
+            .work
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(i, col)| format!("{} = {}", quote(&col.name), slot(self.dialect, i)))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        if matching {
+            let revision = quote(REVISION);
+            format!("UPDATE {table} SET {revision} = {revision} + 1 WHERE {key}")
+        } else {
+            format!("DELETE FROM {table} WHERE {key}")
+        }
+    }
+
     fn membership(
         &self,
         session: &mut dyn Session,
@@ -209,14 +237,25 @@ impl Before {
         let now = changes.membership(session, false)?;
         let identity = &changes.args[start..];
         for ((name, transition), (prior, current)) in
-            changes.jobs.into_iter().zip(was.into_iter().zip(now))
+            changes.jobs.iter().zip(was.into_iter().zip(now))
         {
-            if prior == current || current != (transition == Transition::Enter) {
-                continue;
-            }
-            let mut args = vec![identity[0].clone(), Value::Text(name), Value::I64(revision)];
+            let revise;
+            let (sql, stamp) = match (transition, prior, current) {
+                (Transition::Enter | Transition::WhileMatching, false, true)
+                | (Transition::Exit, true, false) => (&changes.insert, revision),
+                (Transition::WhileMatching, true, _) => {
+                    revise = changes.revise(current);
+                    (&revise, revision - 1)
+                }
+                _ => continue,
+            };
+            let mut args = vec![
+                identity[0].clone(),
+                Value::Text(name.clone()),
+                Value::I64(stamp),
+            ];
             args.extend_from_slice(&identity[1..]);
-            if session.execute(&changes.insert, &args)? != 1 {
+            if session.execute(sql, &args)? != 1 {
                 return Err(Error::Incompatible);
             }
         }

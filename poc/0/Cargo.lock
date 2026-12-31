@@ -494,7 +494,10 @@ version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730"
 dependencies = [
+ "fastrand",
  "futures-core",
+ "futures-io",
+ "parking",
  "pin-project-lite",
 ]
 
@@ -660,6 +663,7 @@ version = "0.0.0"
 dependencies = [
  "kor-macros",
  "linqr",
+ "linqr-stream",
  "uuid",
 ]
 
@@ -667,6 +671,7 @@ dependencies = [
 name = "kor-data"
 version = "0.0.0"
 dependencies = [
+ "futures-lite",
  "kor",
  "linqr",
  "linqr-store",
@@ -708,6 +713,7 @@ name = "kor-data-relational"
 version = "0.0.0"
 dependencies = [
  "blocking",
+ "kor",
  "kor-data",
  "kor-storage",
  "linqr",
@@ -824,6 +830,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.14",
+]
+
+[[package]]
+name = "linqr-stream"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccf5e056818c1e5dd9c4defe3517df94eaf01bff5edddf2ca11197db631012db"
+dependencies = [
+ "futures-core",
+ "futures-util",
+ "linqr",
 ]
 
 [[package]]
@@ -1177,6 +1194,46 @@ dependencies = [
  "kor-storage-file",
  "linqr",
  "p1-relational",
+]
+
+[[package]]
+name = "p6-attachments"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "linqr",
+ "p1-relational",
+]
+
+[[package]]
+name = "p6-live"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-media",
+ "linqr",
+ "p1-relational",
+ "p6-attachments",
+ "p6-previews",
+]
+
+[[package]]
+name = "p6-previews"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-data",
+ "kor-data-relational",
+ "kor-media",
+ "p1-relational",
+ "p6-attachments",
 ]
 
 [[package]]

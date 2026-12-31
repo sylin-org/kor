@@ -9,11 +9,13 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
+watch = ["kor/watch", "dep:futures-lite"]
 blob = ["kor/entity"]
 store = ["dep:linqr-store"]
 guard = ["linqr/guard"]
 
 [dependencies]
+futures-lite = { version = "2", optional = true }
 linqr-store = { version = "=0.4.1", default-features = false, optional = true }
 kor = { path = "../../core/kor", default-features = false }
 linqr = { workspace = true, features = ["policy"] }

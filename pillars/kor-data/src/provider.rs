@@ -107,6 +107,18 @@ pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
 /// Apply the partition and any mandatory row rule before the first caller
 /// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
+    /// Start invalidating the complete answer before the first read. Drop the
+    /// returned connection to stop. One-shot providers refuse this capability.
+    #[cfg(feature = "watch")]
+    fn observe(
+        &self,
+        _signal: kor::watch::Signal,
+    ) -> Result<Box<dyn Send + Sync>, kor::watch::WatchError> {
+        Err(kor::watch::WatchError::Source(
+            "This source does not offer live answers.".into(),
+        ))
+    }
+
     /// Attach readers for this observation's content before it becomes
     /// editable. A projection never reaches this hook. A provider without
     /// content support must refuse the model before accepting writes.

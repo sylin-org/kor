@@ -12,6 +12,8 @@ mod mapping;
 mod outbox;
 mod reaction;
 mod read;
+#[cfg(feature = "watch")]
+mod watch;
 mod write;
 
 pub use handoff::Handoff;
@@ -67,6 +69,8 @@ pub trait Session {
 pub struct Database {
     dialect: Dialect,
     keys_per_query: NonZeroUsize,
+    #[cfg(feature = "watch")]
+    interval: std::time::Duration,
     open: Arc<dyn Fn() -> Result<Box<dyn Session>, Error> + Send + Sync>,
 }
 
@@ -78,6 +82,8 @@ impl Database {
         Self {
             dialect,
             keys_per_query: NonZeroUsize::new(128).unwrap(),
+            #[cfg(feature = "watch")]
+            interval: std::time::Duration::from_secs(1),
             open: Arc::new(move || Ok(Box::new(open()?))),
         }
     }

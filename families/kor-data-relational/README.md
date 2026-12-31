@@ -56,6 +56,14 @@ Ordinary saves now record required work in the same transaction, even with zero 
 
 This version installs reactions on a fresh table. Changing the required names, transitions or bound arguments calls for an explicit migration. Registration order is immaterial. The family reserves the `__kor_work_` prefix. The combined name must fit 63 bytes. Preserve the existing requests when moving a table.
 
+Use `while_matching("preview", Attachment::awaiting_preview())` when the latest match is the work. A matching edit advances the exact pending request. An edit that leaves the condition retires it. Both operations check tenant, recipient, full key and old revision in the writer transaction. Losing an expected request aborts the edit. Historical entries and exits keep their original revisions. The [tests](../../poc/0/relational/tests/ongoing.rs) combine the three modes and repeat an edit after a transfer.
+
+## Observe a committed answer
+
+Enable `watch` in the relational family and in the caller's Data build. The first listener starts one thread for that watch. It samples once a second unless the host chooses a different pause with `db.observe_every(interval)?`. Branches share the same reads. Every sample runs the original permitted query through the store. A change from another process needs no notification from the writing host.
+
+The timer skips ticks while a read is in progress. An admitted read can finish after the last listener leaves. No further samples start. A failed read ends that observation. Reattach for a fresh baseline. This version waits synchronously for the first read and can miss intermediate commits between samples. See the [live queue](../../poc/0/live/README.md).
+
 ## Move an offline store
 
 ```rust,ignore

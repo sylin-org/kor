@@ -12,11 +12,24 @@ use std::time::Duration;
 /// A weak invalidation handle. A signal during a read requests one more read.
 /// An old handle cannot reach a later acquisition.
 #[derive(Clone)]
-pub struct Signal(pub(super) Arc<dyn Fn() -> Result<(), WatchError> + Send + Sync>);
+pub struct Signal(pub(super) Arc<dyn Fn(Refresh) -> Result<(), WatchError> + Send + Sync>);
+
+#[derive(Clone, Copy)]
+pub(super) enum Refresh {
+    Invalidate,
+    Sample,
+}
 
 impl Signal {
     pub fn refresh(&self) -> Result<(), WatchError> {
-        (self.0)()
+        (self.0)(Refresh::Invalidate)
+    }
+
+    /// Sample the latest answer when idle. A timer tick carries no evidence
+    /// of a change and can be skipped while an existing read is in flight.
+    /// Use `refresh` for a known change that must invalidate an earlier read.
+    pub fn sample(&self) -> Result<(), WatchError> {
+        (self.0)(Refresh::Sample)
     }
 }
 
@@ -94,7 +107,7 @@ impl<T: Queryable + Send + Sync, K: 'static> Source<T, K> {
 
     /// Mark a refreshable source dirty. No demand means no read.
     pub fn refresh(&self) -> Result<(), WatchError> {
-        self.hub.refresh(None)
+        self.hub.refresh(None, Refresh::Invalidate)
     }
 
     pub fn watch<R: IntoFilter<T>>(&self, predicate: impl Fn(&T::Proxy) -> R) -> Watch<T, K, T> {
@@ -340,7 +353,8 @@ impl<
         self.rule
             .validate()
             .map_err(|e| WatchError::Eval(e.to_string()))?;
-        let subscription = Subscription::new();
+        let mut subscription = Subscription::new();
+        subscription._producer = Some(Box::new(self.attach.clone()));
         let control = subscription.control.clone();
         for access in &self.access {
             access.attach(&control)?;

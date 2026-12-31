@@ -150,6 +150,17 @@ jobs:
           cargo test "${args[@]}" --features storage
           tree=$(cargo tree --locked -p kor-media --features library --edges normal,build --prefix none)
           if grep -Eq '^(kor-storage|kor-data-relational|rusqlite|postgres|mongodb) ' <<< "$tree"; then exit 1; fi
+      - name: Compare supplied and reopened PNGs
+        run: python -B scripts/measure_recipe.py --storage
+      - name: Preview an attachment and watch the permitted queue
+        working-directory: poc/0
+        run: |
+          tree=$(cargo tree --locked -p p6-attachments --prefix none)
+          if grep -Eq '^(kor-media|p6-previews) ' <<< "$tree"; then exit 1; fi
+          cargo +1.89.0 test --locked -p p6-attachments
+          cargo test --locked -p p6-attachments
+          cargo +1.89.0 test --locked -p p6-previews -p p6-live
+          cargo test --locked -p p6-previews -p p6-live
       - name: Test the default file-backed SQLite adapter
         working-directory: poc/0
         run: |
@@ -195,6 +206,13 @@ jobs:
       - name: Verify image ownership and placement on both engines
         run: |
           args=(--manifest-path poc/0/Cargo.toml --locked -p p4-assets --all-features)
+          python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_postgres.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings
+
+      - name: Interrupt preview workers and live queries on both engines
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p6-previews -p p6-live --all-features)
           python -B scripts/check_postgres.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_postgres.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings

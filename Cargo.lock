@@ -494,7 +494,10 @@ version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730"
 dependencies = [
+ "fastrand",
  "futures-core",
+ "futures-io",
+ "parking",
  "pin-project-lite",
 ]
 
@@ -670,6 +673,7 @@ dependencies = [
 name = "kor-data"
 version = "0.0.0"
 dependencies = [
+ "futures-lite",
  "kor",
  "linqr",
  "linqr-store",
@@ -711,6 +715,7 @@ name = "kor-data-relational"
 version = "0.0.0"
 dependencies = [
  "blocking",
+ "kor",
  "kor-data",
  "kor-storage",
  "linqr",

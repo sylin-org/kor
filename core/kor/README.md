@@ -997,7 +997,9 @@ Choose the source according to what the consumer needs.
 - **Every committed answer.** `Source::ordered` accepts complete final rows at consecutive revisions. A gap interrupts existing listeners. A new listener can start at the latest complete answer. `.limit(n)` bounds the matching rows. Each listener can queue 64 pending answers. Overflow stops that listener with `Full`.
 - **The latest answer.** `Source::new(key, read)` reads on demand and on `refresh()`. For a live upstream feed, `Source::connect(key, open)` gives `open` a `Signal` before the first read. Return a reader that owns the connection. Call `signal.refresh()` whenever the answer may have changed. Several signals during a read share a follow-up read. Intermediate states may go unseen. Return `WatchError::Incomplete` for a partial read so missing rows never imply exits.
 
-Keep the producer alive. Clones share an acquisition until the last listener leaves. Create a separate source when the binding, read authority or consistency needs differ. A captured reader runs in its creator's scope. A handler runs in its listener's scope. Delivery is synchronous on the driving thread, so keep handlers short.
+A timer can call `signal.sample()`. A tick during a read skips that sample. A known change calls `signal.refresh()` so a follow-up read sees it. The [relational binding](../../families/kor-data-relational/README.md#observe-a-committed-answer) uses sampling.
+
+The observation keeps even a temporary query alive. Clones share an acquisition until the last listener leaves. Create a separate source when the binding, read authority or consistency needs differ. A captured reader runs in its creator's scope. A handler runs in its listener's scope. Delivery is synchronous on the driving thread, so keep handlers short.
 
 Use `.allowed_by(&grant)` with an `Access` to end a group's subscriptions even on a quiet source. `grant.revoke()` stops new deliveries and makes the old answer inaccessible. To narrow access, revoke first and start a fresh, narrower watch with a new grant. An access change produces no synthetic exits.
 

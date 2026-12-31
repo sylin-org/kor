@@ -649,4 +649,4 @@ No pillar, driver, runtime or command vocabulary entered the portable library. T
 | Quiet episode | Let a match persist, edit its projection, withdraw it and admit it again between clock advances. | A tick can trigger one entry without a read. The second episode starts from its own admission. |
 | Last release | Detach inside a callback and concurrently add another listener. Then remove every owner. | No lock held across user code. No new admissions after detach. Already admitted work is accounted for. No leaked tasks or callbacks. |
 
-[PoC 0](prototype.md#a-real-reaction-and-a-live-answer) repeats these distinctions over committed entity changes. [M0 case 8](delivery.md#m0-acceptance-cases) also requires durable consequences to survive with zero live subscribers.
+[PoC 0](prototype.md#p6b-current-work-and-live-answers) repeats the latest-answer cases over committed entity changes. An observation retains a temporary source. A timer sample can skip a busy read. A known invalidation still requests a follow-up. [M0 case 8](delivery.md#m0-acceptance-cases) also requires durable consequences to survive with zero live subscribers.

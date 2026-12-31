@@ -181,7 +181,7 @@ The proof covers one upper bound, a single-column parent key and optional refere
 
 [The process test](../../poc/0/relational/tests/reaction_process.rs) returned an error after a real work insert. Both the ticket and work rolled back. Two processes then raced for a single slot. A third found one assigned ticket and just its revision 2 notification. No worker or live subscription participated.
 
-This establishes durable requests on a single managed write. A command with successive intermediate edits still needs final-state reconciliation. Claiming work, rechecking eligibility, publishing a result and surviving a worker crash remain [P6 work](#a-real-reaction-and-a-live-answer).
+This establishes durable requests on a single managed write. A command with successive intermediate edits still needs final-state reconciliation. [P6](#p6b-current-work-and-live-answers) uses the current revision for publication. Exclusive claims for other kinds of work remain open.
 
 ### P1a · An outside rule on a real save
 
@@ -397,6 +397,14 @@ The [measurements](../../poc/0/assets/recipe.md) cover supplied bytes with Stora
 Add an attachment with a filename and owned content to the support application. A separate contributor creates previews for committed screenshots. Save the original and durable work together. Decode outside the transaction, then recheck the source revision and authority before publishing the derivative. Kill the worker between those steps and restart it. Replace the screenshot during another run. A stale preview must never replace the current one.
 
 Repeat the [watch acceptance cases](foundation.md#watch-acceptance-cases) on a permitted list of attachments awaiting a preview. Declare and refine the watch, then attach the first handler. Race a commit against subscription startup. Compare the observed list to a fresh query after recovery. A rollback produces no job or notification. A private change that leaves the answer identical stays silent. Detach the last listener and verify observation stops while required preview jobs still commit. Removing the preview contributor leaves ordinary attachments usable.
+
+### P6b current work and live answers
+
+The [attachment author](../../poc/0/attachments/README.md) supplies the condition. The [preview contributor](../../poc/0/previews/README.md) asks for `while_matching` and publishes by saving a tracked observation. Both databases keep one request for the latest matching revision. A change of source or recorded permission invalidates a prepared result. Two workers can render. Only one can publish. Killing a process after rendering leaves work pending. Exits inside create, replacement and publication roll back the request and the record together. Another process checked the winning pixels. Duplicate computation is acceptable here. This gives no claim on an external payment or other irreversible effect.
+
+The [queue](../../poc/0/live/README.md) is a separate, optional consumer of the same rule. It reuses the [first-listener contract](foundation.md#watch-acceptance-cases). The SQLite and PostgreSQL cases cover a commit during the initial read, a late listener, branches, a private edit, revocation during a read, rollback, interrupted observation, a fresh baseline and a final release during a read. A PostgreSQL check originally confused a slow connection with a new read. Pausing inside the session now establishes exactly which read was admitted.
+
+Two smaller failures belonged in Core. A manual observation lost its producer when the query was a temporary. A timer invalidating every slow read could keep the first listener waiting. [The tests](../../core/kor/tests/refresh.rs) retain the source on the handle and distinguish a sample from evidence of a change. The family supplies one sampling thread per active query, with a synchronous first read. This experiment proves convergence of complete answers. Consecutive changes and occurrence delivery still require a suitable source. The store does not provide an ordered feed.
 
 ### Two adapters for one server
 

@@ -8,15 +8,19 @@ pub mod provider;
 mod query;
 mod reaction;
 mod record;
+#[cfg(feature = "watch")]
+mod watch;
 
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;
-pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit};
+pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};
+#[cfg(feature = "watch")]
+pub use watch::WatchQuery;
 
 use std::any::type_name;
 use std::fmt;

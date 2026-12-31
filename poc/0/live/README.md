@@ -1,0 +1,26 @@
+# P6 · Follow the preview queue
+
+A support agent wants to see the filenames they can work on. The [attachment](../attachments/README.md) supplies the rule. The [preview worker](../previews/README.md) uses the same rule to request durable work. Closing the screen should leave the worker's job alone.
+
+```rust
+let pending = Attachment::records()
+    .under(&staff)
+    .query(Attachment::awaiting_preview().test())
+    .watch();
+
+let names = pending.select(|a| a.filename.clone());
+names.when(show).otherwise(remove);
+```
+
+Declare the watch in the application's scope. The first listener reads the current queue as a silent baseline. For the initial list and a handle you keep yourself, use `let desk = names.on(Entered, show)?` and `desk.initial()?`. Use `Modified` for changes to visible names. Projection determines which values matter for comparison. This caller needs permission to read whole attachments. The SQL question checks that permission before the projection runs. No image payload is needed to compare filenames.
+
+The [running application](tests/queue.rs) pauses the first SELECT, commits from another host and resumes the read. Its listener catches up. Another tenant and an excluded key stay out of the answer. An internal note changes only the note listener. A late listener starts quietly. A column restriction refuses the whole-row watch, even if its local projection uses only the filename.
+
+The application revokes one listener during a read. A different listener continues. A write interrupted just after recording work leaves no record, job or entry. A completed preview removes a row. The final listener detaches while a real read is in flight and a new save records work without starting another read. A deliberate read failure stops the observation. Attaching again establishes a fresh baseline that matches a newly authorized query.
+
+The relational binding samples complete answers. A record that enters and leaves between samples can go unseen. Use a [durable request](../../../families/kor-data-relational/README.md#commit-work-with-the-record) for required work. The [foundation tests](../../../docs/plans/foundation.md#watch-acceptance-cases) cover ordered sources and individual occurrences separately.
+
+```sh
+cargo test --frozen --manifest-path poc/0/Cargo.toml -p p6-live
+python -B scripts/check_postgres.py cargo test --frozen --manifest-path poc/0/Cargo.toml -p p6-live --all-features
+```

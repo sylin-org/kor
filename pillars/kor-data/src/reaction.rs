@@ -1,4 +1,4 @@
-//! Required work caused by a record crossing a condition.
+//! Required work when a record enters, leaves or continues to match a condition.
 
 use crate::Tenant;
 use linqr::{HasKey, Rule};
@@ -15,6 +15,7 @@ pub struct Reaction<T: HasKey> {
 pub enum Transition {
     Enter,
     Exit,
+    WhileMatching,
 }
 
 /// Request work when a previously absent or nonmatching record starts matching.
@@ -32,6 +33,16 @@ pub fn on_exit<T: HasKey>(name: impl Into<String>, when: Rule<T>) -> Reaction<T>
         name: name.into(),
         when,
         transition: Transition::Exit,
+    }
+}
+
+/// Keep one request for each matching record's latest revision. An edit
+/// supersedes the previous request and leaving the condition retires it.
+pub fn while_matching<T: HasKey>(name: impl Into<String>, when: Rule<T>) -> Reaction<T> {
+    Reaction {
+        name: name.into(),
+        when,
+        transition: Transition::WhileMatching,
     }
 }
 

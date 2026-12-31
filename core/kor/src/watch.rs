@@ -236,6 +236,9 @@ impl Control {
 #[must_use = "hold the subscription for as long as the listener is wanted"]
 pub struct Subscription {
     control: Arc<Control>,
+    // A manual listener may be the only owner of a temporary source. Keep
+    // the producer on the external handle, outside the hub and its sinks.
+    _producer: Option<Box<dyn Send + Sync>>,
 }
 
 impl Subscription {
@@ -262,7 +265,10 @@ impl Subscription {
         {
             control.fail(error);
         }
-        Self { control }
+        Self {
+            control,
+            _producer: None,
+        }
     }
 
     pub fn stop(&self) {

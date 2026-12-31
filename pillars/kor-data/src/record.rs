@@ -38,6 +38,14 @@ pub trait Record: HasKey + Send + Sync {
     fn query<R: IntoFilter<Self>>(f: impl Fn(&Self::Proxy) -> R) -> Query<Records<Self>> {
         Self::records().query(f)
     }
+    /// Follow the current matching records in this scope. Only the first
+    /// listener starts observation. Use [`crate::WatchQuery`] on an existing query.
+    #[cfg(feature = "watch")]
+    fn watch<R: IntoFilter<Self>>(
+        f: impl Fn(&Self::Proxy) -> R,
+    ) -> kor::watch::Watch<Self, Self::Key> {
+        crate::WatchQuery::watch(Self::query(f))
+    }
     fn find(
         key: impl KeyArg<Self::Key>,
     ) -> impl Future<Output = Result<Option<Tracked<Self>>, Error>> {
@@ -359,6 +367,11 @@ async fn detached<T: Record>(value: T, intent: Intent) -> Result<Tracked<T>, Ref
 }
 
 impl<T: Record> Tracked<T> {
+    #[cfg(feature = "watch")]
+    pub(super) fn into_value(self) -> T {
+        self.value
+    }
+
     /// Keep the proposal on error. Advance this observation only after commit.
     pub async fn save(&mut self) -> Result<(), Error> {
         self.receipt = commit(

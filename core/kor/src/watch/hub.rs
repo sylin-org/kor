@@ -2,6 +2,7 @@
 //! reserving the first read are a single operation. User work always runs unlocked.
 use super::WatchClock;
 use super::reaction::Gate;
+use super::source::Refresh;
 use super::{Control, Scope, Signal, WatchError};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
@@ -302,10 +303,10 @@ impl<T: Send + Sync + 'static> Hub<T> {
             }
             let _driving = Driving(self, generation);
             let weak = Arc::downgrade(self);
-            let signal = Signal(Arc::new(move || {
+            let signal = Signal(Arc::new(move |kind| {
                 weak.upgrade()
                     .ok_or(WatchError::Closed)?
-                    .refresh(Some(generation))
+                    .refresh(Some(generation), kind)
             }));
             let open = self
                 .open
@@ -364,7 +365,7 @@ impl<T: Send + Sync + 'static> Hub<T> {
         drop(retired);
     }
 
-    pub fn refresh(&self, expected: Option<u64>) -> Result<(), WatchError> {
+    pub fn refresh(&self, expected: Option<u64>, kind: Refresh) -> Result<(), WatchError> {
         if self.open.is_none() {
             return Err(WatchError::Source(
                 "this source accepts commits, not refreshes".into(),
@@ -380,7 +381,9 @@ impl<T: Send + Sync + 'static> Hub<T> {
             return Ok(());
         }
         if state.driving.is_some() {
-            state.dirty = true;
+            if matches!(kind, Refresh::Invalidate) {
+                state.dirty = true;
+            }
             return Ok(());
         }
         state.driving = Some(std::thread::current().id());

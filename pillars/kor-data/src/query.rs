@@ -20,6 +20,16 @@ pub struct Records<T: HasKey> {
     pub(crate) keys: Box<[Rule<T>]>,
 }
 
+#[cfg(feature = "watch")]
+impl<T: HasKey> Clone for Records<T> {
+    fn clone(&self) -> Self {
+        Self {
+            visible: self.visible.clone(),
+            keys: self.keys.clone(),
+        }
+    }
+}
+
 impl<T: HasKey> Records<T> {
     pub(crate) fn new() -> Self {
         Self::lookup(Box::default())
