@@ -5,6 +5,7 @@ use crate::mapping::{Layout, check_name, native, quote, slot};
 use crate::{Column, Database, Dialect, Error, Session, Table, Value, contract};
 use kor_data::{Blob, Error as Refusal, Tenant, blob};
 use linqr::{HasKey, Uuid, entity::ColType, ir::FieldId};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 #[cfg(feature = "storage")]
@@ -52,7 +53,7 @@ impl Placement {
     }
 
     pub fn describe(&self, bytes: &mut Vec<u8>) {
-        bytes.extend([0xfc, 1]);
+        bytes.extend([0xfc, 2]);
         contract::segment(bytes, self.field.as_bytes());
         contract::segment(bytes, &self.library_id());
     }
@@ -83,13 +84,21 @@ impl Placement {
         let d = db.dialect();
         let key = self.key(d, tenant, version);
         let rows = db
-            .run(move |s| s.query(&lookup(&table, d, "library, size, payload"), &key))
+            .run(move |s| s.query(&lookup(&table, d, "library, size, checksum, payload"), &key))
             .await?;
         let mut rows = rows.into_iter();
         let Some(row) = rows.next() else {
             return Err(Refusal::Unavailable);
         };
-        let Ok([Value::Bytes(library), Value::I64(size), payload]) = <[_; 3]>::try_from(row) else {
+        let Ok(
+            [
+                Value::Bytes(library),
+                Value::I64(size),
+                Value::Bytes(checksum),
+                payload,
+            ],
+        ) = <[_; 4]>::try_from(row)
+        else {
             return Err(Refusal::InvalidValue);
         };
         if rows.next().is_some() || library != self.library_id() {
@@ -106,11 +115,24 @@ impl Placement {
             }
             _ => return Err(Refusal::InvalidValue),
         };
-        if usize::try_from(size) != Ok(bytes.len()) {
-            return Err(Refusal::InvalidValue);
-        }
-        Ok(bytes.into())
+        verify(bytes, size, checksum)
+            .await
+            .map(Into::into)
+            .map_err(Into::into)
     }
+}
+
+// Keep the evidence in the database. A lost file followed by a retried
+// publication must never redirect a committed reference to different bytes.
+async fn verify(bytes: Vec<u8>, size: i64, checksum: Vec<u8>) -> Result<Vec<u8>, Error> {
+    blocking::unblock(move || {
+        if usize::try_from(size) != Ok(bytes.len()) || Sha256::digest(&bytes).as_slice() != checksum
+        {
+            return Err(Error::Mismatch);
+        }
+        Ok(bytes)
+    })
+    .await
 }
 
 fn content_name(model: &str) -> Result<String, Error> {
@@ -170,6 +192,7 @@ impl<T: HasKey> Table<T> {
             ("version", Uuid, 3),
             ("library", Bytes, 0),
             ("size", I64, 0),
+            ("checksum", Bytes, 0),
             ("payload", Bytes, 0),
         ] {
             columns.push(Column {
@@ -210,7 +233,13 @@ impl<T: HasKey> Table<T> {
         let fields = self
             .placements
             .iter()
-            .map(|p| Ok((p.clone(), blob::get(record, p.id)?)))
+            .map(|p| {
+                Ok(Field {
+                    place: p.clone(),
+                    value: blob::get(record, p.id)?,
+                    checksum: None,
+                })
+            })
             .collect::<Result<_, Refusal>>()?;
         Ok(Some(Content {
             owner: self.layout.clone(),
@@ -222,10 +251,16 @@ impl<T: HasKey> Table<T> {
     }
 }
 
+struct Field {
+    place: Placement,
+    value: Blob,
+    checksum: Option<Vec<u8>>,
+}
+
 pub(crate) struct Content {
     owner: Arc<Layout>,
     layout: Layout,
-    fields: Vec<(Placement, Blob)>,
+    fields: Vec<Field>,
     #[cfg(feature = "storage")]
     pins: Vec<Library>,
 }
@@ -236,11 +271,18 @@ pub(crate) async fn prepare(
     tenant: Tenant,
     _db: &Database,
 ) -> Result<Option<Content>, Refusal> {
-    let Some(content) = content else {
+    let Some(mut content) = content else {
         return Ok(None);
     };
-    for (place, value) in &content.fields {
-        if value.pending().is_none() {
+    for Field {
+        place,
+        value,
+        checksum,
+    } in &mut content.fields
+    {
+        if let Some(bytes) = value.pending() {
+            *checksum = Some(blocking::unblock(move || Sha256::digest(&bytes).to_vec()).await);
+        } else {
             let origin = value.origin::<Origin>().ok_or(Refusal::RouteChanged)?;
             if origin.tenant != tenant
                 || origin.field != place.id
@@ -251,9 +293,8 @@ pub(crate) async fn prepare(
         }
     }
     #[cfg(feature = "storage")]
-    let content = {
-        let mut content = content;
-        for (place, value) in &content.fields {
+    {
+        for Field { place, value, .. } in &content.fields {
             if let Some(lib) = place.access(_db, &content.owner.name).await? {
                 if let Some(bytes) = value.pending() {
                     publish(&lib, Version(value.version().as_u128()), bytes).await?;
@@ -261,8 +302,7 @@ pub(crate) async fn prepare(
                 content.pins.push(lib);
             }
         }
-        content
-    };
+    }
     Ok(Some(content))
 }
 
@@ -294,7 +334,12 @@ impl Content {
     ) -> Result<(), Error> {
         self.layout.verify(session)?;
         let name = &self.layout.name;
-        for (place, value) in &self.fields {
+        for Field {
+            place,
+            value,
+            checksum,
+        } in &self.fields
+        {
             let mut params = place.key(dialect, tenant, value.version());
             let library = place.library_id();
             let Some(bytes) = value.pending() else {
@@ -313,6 +358,7 @@ impl Content {
             params.extend([
                 Value::Bytes(library),
                 Value::I64(i64::try_from(bytes.len()).map_err(|_| Error::InvalidValue)?),
+                Value::Bytes(checksum.clone().ok_or(Error::InvalidValue)?),
                 payload,
             ]);
             let slots = (0..params.len())
@@ -320,12 +366,12 @@ impl Content {
                 .collect::<Vec<_>>()
                 .join(", ");
             let sql = format!(
-                "INSERT INTO {} (tenant, field, version, library, size, payload) VALUES ({slots}) ON CONFLICT DO NOTHING",
+                "INSERT INTO {} (tenant, field, version, library, size, checksum, payload) VALUES ({slots}) ON CONFLICT DO NOTHING",
                 quote(name)
             );
             if session.execute(&sql, &params)? == 0 {
                 let rows = session.query(
-                    &lookup(name, dialect, "library, size, payload"),
+                    &lookup(name, dialect, "library, size, checksum, payload"),
                     &params[..3],
                 )?;
                 if !matches!(rows.as_slice(), [row] if row == &params[3..]) {

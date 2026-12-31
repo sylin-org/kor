@@ -99,6 +99,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 ```
 
 - [Interrupted saves](tests/interruption.rs) exit in the native transaction, after preparing a file and after a committed write. Another case loses the commit reply without exiting.
+- [Damaged files](tests/integrity.rs) replace a version with different bytes of the same length. Another case deletes the file and retries the same version with a new owner. Both attempts must leave the original reference unable to return the wrong bytes.
 - [Competing owners](tests/reclaim.rs) share one version and remove the owner rows directly through native SQL. This isolates the cleanup test. Managed deletion is still open. The test also pauses an actual writer and checks a second tenant, a second table and a public file with the same version number.
 - [Final PostgreSQL commit](tests/drain.rs) uses three sessions. One holds the last write after its file guard is gone. A third session observes cleanup waiting for the writer. The newly committed owner still opens its bytes.
 - [Relocation](tests/relocate.rs) kills a process before, during and after the switch in both directions. A concurrent title edit changes no bytes. It must still invalidate the captured inventory.

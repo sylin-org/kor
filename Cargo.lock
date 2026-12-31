@@ -715,6 +715,7 @@ dependencies = [
  "kor-storage",
  "linqr",
  "linqr-store",
+ "sha2",
 ]
 
 [[package]]

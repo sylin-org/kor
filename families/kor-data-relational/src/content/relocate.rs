@@ -121,7 +121,7 @@ impl Move {
     fn versions(&self, s: &mut dyn Session, payload: bool) -> Result<Rows, Error> {
         let bytes = if payload { ", payload" } else { "" };
         let sql = format!(
-            "SELECT tenant, version, size, library{bytes} FROM {} WHERE field={} AND size>=0 ORDER BY tenant, version",
+            "SELECT tenant, version, size, library, checksum{bytes} FROM {} WHERE field={} AND size>=0 ORDER BY tenant, version",
             quote(&self.content.name),
             slot(self.dialect, 0)
         );
@@ -151,6 +151,7 @@ impl Move {
                 version,
                 Value::I64(_),
                 Value::Bytes(location),
+                Value::Bytes(_),
             ] = row.as_slice()
             else {
                 return Err(Error::InvalidValue);
@@ -218,7 +219,7 @@ impl Snapshot {
         target: &Option<Library>,
     ) -> Result<(), Error> {
         for (row, slot) in self.versions.iter().zip(&mut self.payloads) {
-            let [_, version, Value::I64(size), _] = row.as_slice() else {
+            let [_, version, Value::I64(size), _, Value::Bytes(checksum)] = row.as_slice() else {
                 return Err(Error::InvalidValue);
             };
             let version = Version(id(version)?);
@@ -229,9 +230,7 @@ impl Snapshot {
                 }
                 _ => return Err(Error::InvalidValue),
             };
-            if usize::try_from(*size) != Ok(bytes.len()) {
-                return Err(Error::Mismatch);
-            }
+            let bytes = super::verify(bytes, *size, checksum.clone()).await?;
             if let Some(lib) = target {
                 let bytes: Arc<[u8]> = bytes.into();
                 publish(lib, version, bytes.clone())

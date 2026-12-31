@@ -316,6 +316,12 @@ The interruption run made six explicit external reads and one inline read per en
 
 In one Rust 1.89 run on Windows, elapsed times from the reply to `BEGIN` through the reply to `COMMIT` were 4.65 ms on SQLite and 8.73 ms on PostgreSQL for the switch to files. The reverse took 4.64 ms and 8.94 ms. These are single observations that include driver overhead. Exact lock occupancy was not measured. [The current move](../../families/kor-data-relational/README.md#move-a-field) holds the inventory in memory. A table paired by a shared limit still requires a separate design.
 
+### P3 content integrity
+
+[Two file faults](../../poc/0/placement/tests/integrity.rs) defeated the first design. A file replaced with an equal-length payload opened and moved successfully. Removing a file and reusing its version for another record let the retry redirect the first reader. Both failures reproduced on SQLite.
+
+The relational `blob` feature now adds `sha2`. The family computes a checksum from pending bytes on a worker before taking the database write lock. The companion row commits that checksum with the reference. A competing publication has to match it. Both old and new readers check the saved bytes, as does relocation. On SQLite and PostgreSQL the replay conflicted, the changed bytes failed to open or move and restoring the original bytes let reads and relocation succeed. The checksum detects drift. Recovery of a lost original still requires an independent copy.
+
 ## P4 · Save an image as a field, an asset or a reference
 
 Combine the Media branch with P2 and P3. Run each case with inline and external content.

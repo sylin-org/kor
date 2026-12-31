@@ -139,6 +139,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [Recovery](../plans/prototype.md#p3-recovery-evidence) connects two narrower responsibilities. Storage can exclude other users of a private partition. Only the owner of all committed references can decide which versions to keep. The database worker carries access through commit. A move compares a fresh owner inventory after draining older writers, then changes the placement and writer contract together. Physical moves leave the domain revision and pending work alone.
 
+[Reading the exact version](../plans/prototype.md#p3-content-integrity) needs an independent check when the object store and catalog can disagree. A version number and length both survived a same-length file replacement. The relational binding now records a checksum in the transaction that owns the reference.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.
