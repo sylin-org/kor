@@ -12,6 +12,8 @@ let names = pending.select(|a| a.filename.clone());
 names.when(show).otherwise(remove);
 ```
 
+If both handlers want the attachment, write `pending.when(show_file).otherwise(hide_file);`. The model needs no extra derives. Choose a projection when the handler only needs a name.
+
 Declare the watch in the application's scope. The first listener reads the current queue as a silent baseline. For the initial list and a handle you keep yourself, use `let desk = names.on(Entered, show)?` and `desk.initial()?`. Use `Modified` for changes to visible names. Projection determines which values matter for comparison. This caller needs permission to read whole attachments. The SQL question checks that permission before the projection runs. No image payload is needed to compare filenames.
 
 The [running application](tests/queue.rs) pauses the first SELECT, commits from another host and resumes the read. Its listener catches up. Another tenant and an excluded key stay out of the answer. An internal note changes only the note listener. A late listener starts quietly. A column restriction refuses the whole-row watch, even if its local projection uses only the filename.

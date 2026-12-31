@@ -149,6 +149,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [A current preview](../plans/prototype.md#p6b-current-work-and-live-answers) needs a matching revision, an exclusive right to publish that revision through the tracked save and a request retired by the resulting state. It needs no listener or exclusive lease during rendering. [A live queue](../../poc/0/live/README.md) needs the scoped query, permission to read its answer and a source that can signal another read. It needs no worker. The two consumers share one condition and have different lifetimes.
 
+[Entering or leaving a set](../plans/prototype.md#p6b-membership-without-extra-derives) requires record identity and the last matching value. An unchanged key can carry a new value for a later departure. Only asking which values changed requires comparing those values.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.

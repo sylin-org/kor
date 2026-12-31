@@ -207,9 +207,8 @@ async fn queue(db: Database) -> Test {
             let (exit, retired) = mpsc::channel();
             Attachment::watch(Attachment::awaiting_preview().test())
                 .watch(|a| a.id == 5)
-                .select(|a| a.filename.clone())
-                .when(move |name| enter.send(name.clone()).unwrap())
-                .otherwise(move |name| exit.send(name.clone()).unwrap());
+                .when(move |a| enter.send(a.filename.clone()).unwrap())
+                .otherwise(move |a| exit.send(a.filename.clone()).unwrap());
             let mut fifth = writer.scope(screen(5).save()).await??;
             assert_eq!(admitted.recv_timeout(WAIT)?, "5.png");
             fifth.allowed = false;

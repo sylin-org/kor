@@ -5,7 +5,6 @@ use kor::prelude::*;
 use kor_data::Blob;
 
 #[entity]
-#[derive(Clone)]
 pub struct Attachment {
     pub id: i64,
     pub filename: String,

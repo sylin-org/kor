@@ -173,10 +173,12 @@ With `watch` enabled and a [live source](../../families/kor-data-relational/READ
 
 ```rust,ignore
 let pending = Attachment::watch(Attachment::awaiting_preview().test());
-pending.select(|a| a.filename.clone()).when(show).otherwise(remove);
+pending.when(show).otherwise(remove);
 ```
 
-Import `WatchQuery` for `.watch()` on an existing query. A guarded source keeps its permit through every read. [The desk](../../poc/0/live/README.md) shares a query across listeners while giving each a separate view. A local projection needs full read permission and only changes what the listener compares. An observed answer is keyed by identity. A sort and limit on the original query affect membership. `current()` lists the members in key order.
+Use `.when` for a change in membership. The [attachment](../../poc/0/attachments/src/lib.rs) needs no `Clone` or `PartialEq` implementation. A departure carries the last matching value. For an editable observation, load the current record by ID. A callback sees a borrowed value.
+
+Import `WatchQuery` for `.watch()` on an existing query. A guarded source keeps its permit through every read. Pair revocable grants with `.allowed_by(&access)`. Call `access.revoke()` to stop delivery, including for an in-flight read or an already materialized baseline. Changing a column rule alone takes effect only when the query runs again. [The desk](../../poc/0/live/README.md) shares a query across listeners while giving each a separate view. A local projection needs full read permission and only changes what the listener compares. An observed answer is keyed by identity. A sort and limit on the original query affect membership. `current()` lists the members in key order.
 
 Declaring and refining a watch performs no read. Its first listener waits for the baseline. Keep handlers short. A read provider opts in by implementing `Read::observe`. It must arrange signals before the initial read, support synchronous completion on the sampling thread and release the connection when its guard drops. One-shot providers refuse live answers.
 

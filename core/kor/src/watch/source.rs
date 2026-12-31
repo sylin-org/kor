@@ -303,11 +303,8 @@ impl<K, V: Clone> Observation<K, V> {
     }
 }
 
-impl<
-    T: Queryable + Send + Sync,
-    K: Ord + Clone + Send + Sync + 'static,
-    V: PartialEq + Clone + Send + Sync + 'static,
-> Watch<T, K, V>
+impl<T: Queryable + Send + Sync, K: Ord + Clone + Send + Sync + 'static, V: Send + 'static>
+    Watch<T, K, V>
 {
     /// In the enclosing scope, respond when a key starts matching. Chain
     /// [`otherwise`](Reaction::otherwise) for the last visible value when
@@ -322,11 +319,104 @@ impl<
         reaction::pair(handler, move |callback, gate| {
             Listener::new(move || {
                 let callback = callback.clone();
-                query.listen(move |change, row| callback(change, row), gate.clone())
+                query.membership(move |change, row| callback(change, row), gate.clone())
             })
         })
     }
 
+    fn membership(
+        &self,
+        handler: impl Fn(Change, &V) + Send + 'static,
+        gate: Option<Arc<reaction::Gate>>,
+    ) -> Result<Subscription, WatchError> {
+        // LinqR compares keys and positions. Keep the actual projected values
+        // for departure even when a silent refresh updates an existing row.
+        let (mut previous, mut incoming) = (Vec::new(), Vec::new());
+        let project = self.project.clone();
+        let ordered = self.ordered;
+        self.subscribe(gate, move |control, answer, frame, now| {
+            let update = match frame {
+                Some(frame) => {
+                    answer.observe(frame.revision, &frame.rows, ordered, now, |row| {
+                        control.check()?;
+                        let index = incoming.len();
+                        incoming.push(project(row));
+                        Ok(index)
+                    })?
+                }
+                None => answer.tick(now)?,
+            };
+            control.check()?;
+            if let Some(KeyedChange::Batch(edits)) = update {
+                // A tick admits values already projected at the last read.
+                let current = if frame.is_some() {
+                    &incoming
+                } else {
+                    &previous
+                };
+                for edit in edits {
+                    let (kind, row) = match edit {
+                        Delta::Entered((_, i)) => (Change::Entered, &current[i]),
+                        Delta::Exited((_, i)) => (Change::Exited, &previous[i]),
+                        Delta::Modified { .. } => continue,
+                    };
+                    control.check()?;
+                    handler(kind, row);
+                }
+            }
+            if frame.is_some() {
+                std::mem::swap(&mut previous, &mut incoming);
+                incoming.clear();
+            }
+            Ok(())
+        })
+    }
+
+    fn subscribe<W: PartialEq + Clone + Send + 'static>(
+        &self,
+        gate: Option<Arc<reaction::Gate>>,
+        mut receive: impl FnMut(
+            &Control,
+            &mut Answer<T, K, W>,
+            Option<&Snapshot<T>>,
+            Duration,
+        ) -> Result<(), WatchError>
+        + Send
+        + 'static,
+    ) -> Result<Subscription, WatchError> {
+        self.rule
+            .validate()
+            .map_err(|e| WatchError::Eval(e.to_string()))?;
+        let mut subscription = Subscription::new();
+        subscription._producer = Some(Box::new(self.attach.clone()));
+        let control = subscription.control.clone();
+        for access in &self.access {
+            access.attach(&control)?;
+        }
+        control.check()?;
+        let mut answer = Answer::new(self.rule.clone(), self.key.clone(), self.limit);
+        let clock = if self.duration.is_zero() {
+            None
+        } else {
+            answer.for_at_least(self.duration);
+            Some(crate::Scope::get::<WatchClock>().map_err(|_| WatchError::MissingClock)?)
+        };
+        (self.attach)(
+            subscription.control.clone(),
+            Box::new(move |frame, now| receive(&control, &mut answer, frame, now)),
+            clock,
+            gate,
+        )?;
+        Ok(subscription)
+    }
+}
+
+impl<
+    T: Queryable + Send + Sync,
+    K: Ord + Clone + Send + Sync + 'static,
+    V: PartialEq + Clone + Send + Sync + 'static,
+> Watch<T, K, V>
+{
     /// Keep an observation yourself, including its initial answer. Only
     /// subsequent transitions invoke the handler. Modified supplies the new
     /// visible value.
@@ -350,89 +440,66 @@ impl<
         handler: impl Fn(Change, &V) + Send + Sync + 'static,
         gate: Option<Arc<reaction::Gate>>,
     ) -> Result<Observation<K, V>, WatchError> {
-        self.rule
-            .validate()
-            .map_err(|e| WatchError::Eval(e.to_string()))?;
-        let mut subscription = Subscription::new();
-        subscription._producer = Some(Box::new(self.attach.clone()));
-        let control = subscription.control.clone();
-        for access in &self.access {
-            access.attach(&control)?;
-        }
-        control.check()?;
-        let mut answer = Answer::new(
-            self.rule.clone(),
-            self.key.clone(),
-            self.project.clone(),
-            self.limit,
-        );
         let view: SharedView<K, V> = Arc::new(Mutex::new(None));
         let output = view.clone();
-        let clock = if self.duration.is_zero() {
-            None
-        } else {
-            answer.for_at_least(self.duration);
-            Some(crate::Scope::get::<WatchClock>().map_err(|_| WatchError::MissingClock)?)
-        };
+        let project = self.project.clone();
         let ordered = self.ordered;
-        let receiver =
-            move |frame: Option<&Snapshot<T>>, now: Duration| -> Result<(), WatchError> {
-                let next = match frame {
-                    Some(frame) => answer.observe(frame.revision, &frame.rows, ordered, now)?,
-                    None => answer.tick(now)?,
-                };
-                let revision = answer.revision();
-                control.check()?;
-                let mut state = output.lock().unwrap();
-                if let Some(visible) = state.as_mut() {
-                    let Some(update) = next else {
-                        visible.revision = revision;
-                        return Ok(());
-                    };
-                    let current = visible.current.clone();
-                    drop(state);
-                    let mut rows = (*current).clone();
-                    update.apply(&mut rows);
-                    control.check()?;
-                    {
-                        // Publish the new cursor and rows together. The local
-                        // Arc keeps the old values alive until the lock is free.
-                        let mut published = output.lock().unwrap();
-                        let view = published.as_mut().unwrap();
-                        view.current = Arc::new(rows);
-                        view.revision = revision;
-                    }
-                    if let KeyedChange::Batch(edits) = update {
-                        for edit in edits {
-                            let (kind, item) = match edit {
-                                Delta::Entered(pair) => (Change::Entered, pair),
-                                Delta::Exited(pair) => (Change::Exited, pair),
-                                Delta::Modified { after, .. } => (Change::Modified, after),
-                            };
-                            control.check()?;
-                            handler(kind, &item.1);
-                        }
-                    }
-                } else {
-                    let Some(KeyedChange::Baseline(rows)) = next else {
-                        unreachable!("first answer is a baseline")
-                    };
-                    drop(state);
-                    let rows = Arc::new(rows.into_iter().collect::<BTreeMap<_, _>>());
-                    *output.lock().unwrap() = Some(View {
-                        initial: rows.clone(),
-                        current: rows,
-                        revision,
-                    });
+        let subscription = self.subscribe(gate, move |control, answer, frame, now| {
+            let next = match frame {
+                Some(frame) => {
+                    answer.observe(frame.revision, &frame.rows, ordered, now, |row| {
+                        control.check()?;
+                        Ok(project(row))
+                    })?
                 }
-                Ok(())
+                None => answer.tick(now)?,
             };
-        (self.attach)(
-            subscription.control.clone(),
-            Box::new(receiver),
-            clock,
-            gate,
-        )?;
+            let revision = answer.revision();
+            control.check()?;
+            let mut state = output.lock().unwrap();
+            if let Some(visible) = state.as_mut() {
+                let Some(update) = next else {
+                    visible.revision = revision;
+                    return Ok(());
+                };
+                let current = visible.current.clone();
+                drop(state);
+                let mut rows = (*current).clone();
+                update.apply(&mut rows);
+                control.check()?;
+                {
+                    // Publish the new cursor and rows together. The local
+                    // Arc keeps the old values alive until the lock is free.
+                    let mut published = output.lock().unwrap();
+                    let view = published.as_mut().unwrap();
+                    view.current = Arc::new(rows);
+                    view.revision = revision;
+                }
+                if let KeyedChange::Batch(edits) = update {
+                    for edit in edits {
+                        let (kind, item) = match edit {
+                            Delta::Entered(pair) => (Change::Entered, pair),
+                            Delta::Exited(pair) => (Change::Exited, pair),
+                            Delta::Modified { after, .. } => (Change::Modified, after),
+                        };
+                        control.check()?;
+                        handler(kind, &item.1);
+                    }
+                }
+            } else {
+                let Some(KeyedChange::Baseline(rows)) = next else {
+                    unreachable!("first answer is a baseline")
+                };
+                drop(state);
+                let rows = Arc::new(rows.into_iter().collect::<BTreeMap<_, _>>());
+                *output.lock().unwrap() = Some(View {
+                    initial: rows.clone(),
+                    current: rows,
+                    revision,
+                });
+            }
+            Ok(())
+        })?;
         Ok(Observation { subscription, view })
     }
 }

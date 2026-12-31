@@ -406,6 +406,10 @@ The [queue](../../poc/0/live/README.md) is a separate, optional consumer of the 
 
 Two smaller failures belonged in Core. A manual observation lost its producer when the query was a temporary. A timer invalidating every slow read could keep the first listener waiting. [The tests](../../core/kor/tests/refresh.rs) retain the source on the handle and distinguish a sample from evidence of a change. The family supplies one sampling thread per active query, with a synchronous first read. This experiment proves convergence of complete answers. Consecutive changes and occurrence delivery still require a suitable source. The store does not provide an ordered feed.
 
+### P6b membership without extra derives
+
+An author could project a filename, then watch it. Receiving a complete attachment required `Clone` and `PartialEq` just to hear about entry and departure. Removing both requirements from `when` lets [the application](../../poc/0/live/tests/queue.rs) receive the borrowed attachment directly. The [membership checks](../../core/kor/tests/membership.rs) change the order, edit a matching value silently, tick a timed branch and revoke access during projection. A departure must still carry the last matching value. A manual observation keeps its comparison contract.
+
 ### Two adapters for one server
 
 Start PostgreSQL without pgvector. Save and reopen images. On a suitably configured database, add a separate vector adapter and index a small color histogram computed from actual decoded pixels. Query by color similarity and reopen a permitted result through Data. Verify exact nearest neighbors against direct distances on the same inputs, including a closer image outside the caller's scope. Keep the original record adapter unchanged. This result says nothing about semantic relevance.

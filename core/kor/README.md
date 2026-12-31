@@ -888,6 +888,8 @@ app.run(|| {
 
 The initial answer stays quiet. An outage already in progress can later leave the list. Losing access, losing continuity or stopping the watch never fabricates a departure. To announce recovery, separately watch `required.watch(|c| c.available())`. Unknown readiness satisfies neither rule.
 
+An entry or a departure depends on membership. Neither needs `Clone` or `PartialEq` on the row. When a matching row changes, `otherwise` still receives its last matching value. A manual observation with `.on` also compares values and lets you copy the current list. Project to the value you care about when the whole record cannot or should not be compared.
+
 ### Who owns the reaction?
 
 The running scope does. Returning from `monitor()` leaves the reaction in place. Returning from the enclosing `app.run` releases it. The async body of `kor::main!` already has a scope. In an embedded program, call the same function inside `app.scope(async { … })`. Returning, cancellation and deadlines release that operation's work, leaving other operations alone.

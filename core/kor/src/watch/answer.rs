@@ -14,7 +14,6 @@ pub(super) type Key<T, K> = Arc<dyn Fn(&T) -> K + Send + Sync>;
 pub(super) struct Answer<T: Queryable, K, V> {
     rule: Rule<T>,
     key: Key<T, K>,
-    project: Key<T, V>,
     identity: SnapshotIdentity,
     view: KeyedView<K, V>,
     limit: usize,
@@ -22,11 +21,10 @@ pub(super) struct Answer<T: Queryable, K, V> {
 }
 
 impl<T: Queryable, K: Ord + Clone, V: PartialEq + Clone> Answer<T, K, V> {
-    pub(super) fn new(rule: Rule<T>, key: Key<T, K>, project: Key<T, V>, limit: usize) -> Self {
+    pub(super) fn new(rule: Rule<T>, key: Key<T, K>, limit: usize) -> Self {
         Self {
             rule,
             key,
-            project,
             // LinqR allocates a fresh selection identity on every call. A
             // replacement grant gets a new Answer, even on the same source.
             identity: SnapshotIdentity::new(0, 0),
@@ -63,6 +61,7 @@ impl<T: Queryable, K: Ord + Clone, V: PartialEq + Clone> Answer<T, K, V> {
         rows: &[T],
         ordered: bool,
         now: Duration,
+        mut project: impl FnMut(&T) -> Result<V, WatchError>,
     ) -> Result<Option<KeyedChange<K, V>>, WatchError> {
         if ordered && let Some(last) = self.view.last_revision() {
             let expected = last
@@ -84,7 +83,7 @@ impl<T: Queryable, K: Ord + Clone, V: PartialEq + Clone> Answer<T, K, V> {
                 if visible.len() == self.limit {
                     return Err(WatchError::Capacity { limit: self.limit });
                 }
-                visible.push(((self.key)(row), (self.project)(row)));
+                visible.push(((self.key)(row), project(row)?));
             }
         }
         if let Some(episodes) = &mut self.episodes {
@@ -134,12 +133,7 @@ mod tests {
     }
 
     fn readings(limit: usize) -> Answer<Reading, i64, i64> {
-        Answer::new(
-            Reading::rule(|r| r.visible),
-            Arc::new(|r| r.id),
-            Arc::new(|r| r.value),
-            limit,
-        )
+        Answer::new(Reading::rule(|r| r.visible), Arc::new(|r| r.id), limit)
     }
 
     #[test]
@@ -147,13 +141,13 @@ mod tests {
         let mut answer = readings(1);
         assert_eq!(
             answer
-                .observe(5, &[reading(1, 0)], true, Duration::ZERO)
+                .observe(5, &[reading(1, 0)], true, Duration::ZERO, |r| Ok(r.value))
                 .unwrap(),
             Some(Baseline(vec![(1, 10)]))
         );
         assert_eq!(
             answer
-                .observe(6, &[reading(2, 0)], true, Duration::ZERO)
+                .observe(6, &[reading(2, 0)], true, Duration::ZERO, |r| Ok(r.value))
                 .unwrap(),
             Some(Batch(vec![Exited((1, 10)), Entered((2, 10))]))
         );
@@ -161,11 +155,15 @@ mod tests {
         commit.push(reading(3, 0));
         commit.retain(|r| r.id != 3);
         assert_eq!(
-            answer.observe(7, &commit, true, Duration::ZERO).unwrap(),
+            answer
+                .observe(7, &commit, true, Duration::ZERO, |r| Ok(r.value))
+                .unwrap(),
             None
         );
         assert_eq!(
-            answer.observe(8, &[], true, Duration::ZERO).unwrap(),
+            answer
+                .observe(8, &[], true, Duration::ZERO, |r| Ok(r.value))
+                .unwrap(),
             Some(Batch(vec![Exited((2, 10))]))
         );
     }
@@ -173,37 +171,38 @@ mod tests {
     #[test]
     fn each_projection_has_its_own_baseline_and_cursor() {
         let mut public = readings(1);
-        let mut detailed = Answer::new(
-            public.rule.clone(),
-            public.key.clone(),
-            Arc::new(|r| r.detail),
-            1,
-        );
+        let mut detailed = Answer::new(public.rule.clone(), public.key.clone(), 1);
         assert_ne!(public.identity, detailed.identity);
         let mut hidden = reading(2, 0);
         hidden.visible = false;
         public
-            .observe(3, &[hidden, reading(1, 1)], true, Duration::ZERO)
+            .observe(3, &[hidden, reading(1, 1)], true, Duration::ZERO, |r| {
+                Ok(r.value)
+            })
             .unwrap();
         assert_eq!(
             public
-                .observe(4, &[reading(1, 2)], true, Duration::ZERO)
+                .observe(4, &[reading(1, 2)], true, Duration::ZERO, |r| Ok(r.value))
                 .unwrap(),
             None
         );
         assert_eq!(
             detailed
-                .observe(4, &[reading(1, 2)], true, Duration::ZERO)
+                .observe(4, &[reading(1, 2)], true, Duration::ZERO, |r| Ok(r.detail))
                 .unwrap(),
             Some(Baseline(vec![(1, 2)]))
         );
         let next = [reading(1, 3)];
         assert_eq!(
-            public.observe(5, &next, true, Duration::ZERO).unwrap(),
+            public
+                .observe(5, &next, true, Duration::ZERO, |r| Ok(r.value))
+                .unwrap(),
             None
         );
         assert_eq!(
-            detailed.observe(5, &next, true, Duration::ZERO).unwrap(),
+            detailed
+                .observe(5, &next, true, Duration::ZERO, |r| Ok(r.detail))
+                .unwrap(),
             Some(Batch(vec![Modified {
                 before: (1, 2),
                 after: (1, 3)
@@ -216,15 +215,21 @@ mod tests {
     fn an_invalid_snapshot_never_becomes_a_batch_of_exits() {
         let mut answer = readings(2);
         answer
-            .observe(1, &[reading(1, 0)], true, Duration::ZERO)
+            .observe(1, &[reading(1, 0)], true, Duration::ZERO, |r| Ok(r.value))
             .unwrap();
         let duplicate = [reading(2, 0), reading(2, 1)];
         assert!(matches!(
-            answer.observe(2, &duplicate, true, Duration::ZERO),
+            answer.observe(2, &duplicate, true, Duration::ZERO, |r| Ok(r.value)),
             Err(WatchError::Source(_))
         ));
         assert!(matches!(
-            readings(1).observe(1, &[reading(1, 0), reading(2, 0)], true, Duration::ZERO),
+            readings(1).observe(
+                1,
+                &[reading(1, 0), reading(2, 0)],
+                true,
+                Duration::ZERO,
+                |r| Ok(r.value)
+            ),
             Err(WatchError::Capacity { limit: 1 })
         ));
     }
@@ -233,20 +238,27 @@ mod tests {
     fn a_refresh_can_skip_revisions_but_an_ordered_answer_cannot() {
         let mut answer = readings(1);
         assert_eq!(
-            answer.observe(7, &[], true, Duration::ZERO).unwrap(),
+            answer
+                .observe(7, &[], true, Duration::ZERO, |r| Ok(r.value))
+                .unwrap(),
             Some(Baseline(vec![]))
         );
         assert!(matches!(
-            answer.observe(9, &[], true, Duration::ZERO),
+            answer.observe(9, &[], true, Duration::ZERO, |r| Ok(r.value)),
             Err(WatchError::Gap {
                 expected: 8,
                 observed: 9
             })
         ));
-        assert_eq!(answer.observe(9, &[], false, Duration::ZERO).unwrap(), None);
+        assert_eq!(
+            answer
+                .observe(9, &[], false, Duration::ZERO, |r| Ok(r.value))
+                .unwrap(),
+            None
+        );
         assert!(
             answer
-                .observe(8, &[reading(1, 0)], false, Duration::ZERO)
+                .observe(8, &[reading(1, 0)], false, Duration::ZERO, |r| Ok(r.value))
                 .is_err()
         );
     }
