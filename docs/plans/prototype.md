@@ -52,6 +52,28 @@ Write a short Rust program that saves a titled document to a SQLite file and one
 
 Keep these baselines through P8. Count the files, imports, concepts and business decisions a new human or coding agent must recover to make the same change. A shorter application call that forces every contributor to learn a second programming model is a poor trade.
 
+### P0 verification
+
+The [separate direct workspace](../../poc/0/direct/README.md) has two binaries and no KoR dependency. On Windows x86-64, Rust 1.89.0 and stable 1.100.1 each passed all five process tests. The [comparison record](../study/p0-direct-rust.md) identifies the inputs and decisions to carry forward. One writer changed a title without erasing the blob. Another writer holding the same revision lost. The image program produced a second PNG without changing the source.
+
+The next two branches can proceed independently. Do not bring either program's dependency graph into Core.
+
+```mermaid
+flowchart TD
+    F["F12.3 · Verified public composition"] --> P["P0 · Direct Rust comparisons"]
+    P --> Data["P1 Data · Identity, tracking and one LinqR predicate"]
+    P --> Media["P1 Media · Borrow pixels and make a smaller copy"]
+    Data --> Mapping["P1 · Reusable relational mapping and operations"]
+    Mapping --> SQLite["KoR SQLite binding"]
+    Mapping --> PG["KoR PostgreSQL binding"]
+    SQLite --> Common["P1a and P1b · Outside rule and swappable hosts"]
+    PG --> Common
+    Common --> Placement["P2 · Place a document field two ways"]
+    Placement --> Interrupted["P3 · Interrupt across stores"]
+    Interrupted --> Asset["P4 · Stored assets and references"]
+    Media --> Asset
+```
+
 ## P1 · Separate the two small beginnings
 
 Run both branches after P0. They should build independently.

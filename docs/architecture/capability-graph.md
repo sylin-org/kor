@@ -103,7 +103,7 @@ Assembly works on definitions. `provide`, `acquire` and role constructors remain
 
 ### Where the foundation ends
 
-[Removing both command contributors](../plans/foundation.md#f123-verification) leaves the host able to assemble an empty table. No role name, region rule, transport choice or conflict rule belongs in Core. [PoC 0](../plans/prototype.md) now asks which operations Data and Media should each own. The direct Rust comparisons come first. A shared capability needs evidence from both the author using it and the contributor supplying it.
+[Removing both command contributors](../plans/foundation.md#f123-verification) leaves the host able to assemble an empty table. No role name, region rule, transport choice or conflict rule belongs in Core. [PoC 0](../plans/prototype.md) now asks which operations Data and Media should each own. The [P0 baselines](../study/p0-direct-rust.md) show where the work diverges. Document edits depend on one observed revision and a conditional write. Resizing pixels needs neither a record nor an application. Follow the [P1 dependencies](../plans/prototype.md#p0-verification) separately until an asset actually needs persistence.
 
 ## App establishes the root scope
 

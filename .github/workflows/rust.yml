@@ -69,3 +69,10 @@ jobs:
               cargo build --locked --workspace --all-features --target wasm32-unknown-unknown
             )
           done
+      - name: Keep the direct PoC 0 comparisons independent
+        working-directory: poc/0/direct
+        run: |
+          cargo fmt --all -- --check
+          cargo +1.89.0 test --locked --workspace
+          cargo test --locked --workspace
+          cargo clippy --locked --workspace --all-targets -- -D warnings

@@ -90,6 +90,8 @@ rustup run 1.89.0 python -B scripts/check_subtraction.py
 python -B scripts/check_subtraction.py
 ```
 
+The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.
+
 `cargo audit` requires `cargo-audit`. Test [setting resolution](core/kor/tests/settings.rs) without a reader and the [real file cases](core/kor/tests/settings_file.rs) with `toml` enabled. Keep examples, compiler diagnostics and conformance tests in the same change as the behavior they describe. The [engineering rules](AGENTS.md) apply to every crate. As domain, pillar and adapter capabilities arrive, exercise the cases that apply.
 
 - Pure domain builds (`kor` with `--no-default-features`) must check cleanly for `wasm32-unknown-unknown` without pulling in async runtimes, web servers, or database drivers.
