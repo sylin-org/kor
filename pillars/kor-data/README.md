@@ -94,6 +94,18 @@ For column permissions enable the `guard` feature on `kor-data`. A host can use 
 
 The [outside example](../../poc/0/relational/tests/permit.rs) makes the boundary explicit. A permit applies to the selected read. An ordinary application read remains available, and the developer can supply a different presentation. A read permit says nothing about authorization for a later write.
 
+## Limit related records
+
+A [staffing contributor](../../poc/0/staffing/README.md) can say which tickets use which agent's time.
+
+```rust,ignore
+Agent::limit(Ticket::assigned(), |t| t.assignee, |a| a.capacity)
+```
+
+The first argument selects the tickets to count. The second chooses the relationship, which matters when a ticket also has a reporter. The third supplies each agent's upper bound. All three are inspectable without opening a store. A missing assignee consumes no slot. A retained assignee still needs to exist in the ticket's tenant, even after resolution.
+
+The current declaration accepts one scalar parent key, an optional reference and a `u64` capacity. A separate rule can require an assignee. [Bind the pair](../../families/kor-data-relational/README.md#protect-the-last-slot) once at the host. An ordinary save then checks the same limit as an explicit replacement.
+
 ## Supply a store
 
 Implement [`Read<T>`](src/provider.rs) to answer the supplied question. An editable answer needs one observation of the full row and revision. Implement `Write<T>` separately. Data submits a checked proposal. A provider compares its required contract with the application's and changes the record atomically. Only return the new revision after commit. An uncertain outcome needs reconciliation. See the [relational family](../../families/kor-data-relational/README.md) for an implementation.

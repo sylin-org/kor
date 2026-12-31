@@ -22,6 +22,7 @@ linqr = { workspace = true, features = ["policy"] }
 kor = { workspace = true, features = ["entity"] }
 kor-data = { workspace = true, features = ["guard"] }
 p1-completion.workspace = true
+p1-staffing.workspace = true
 futures-executor = "0.3"
 
 [lints]

@@ -54,5 +54,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 - [Ordered lookups](tests/batch.rs) compare one set query with individual key lookups. [Snapshot checks](tests/snapshot.rs) change a price and add a missing one while the read is in progress.
 - [Unique customer addresses](tests/unique.rs) race separate hosts on one tenant and verify independent claims across tenants.
 - [Process checks](tests/process.rs) start a creator, two independent editors and a fresh observer. The loser retries the stale edit after the winner has committed.
+- [Two writers claiming the last slot](tests/capacity_process.rs) use different keys. A fresh observer checks that only the winning ticket exists.
+- [Related edits](tests/capacity.rs) change capacity while assigning a ticket, move an assignment and reopen a resolved ticket. [Adoption](tests/adopt.rs) checks the same rule over older rows in multiple tenants.
 
-The [prototype epic](../../../docs/plans/prototype.md#p1-data-dependencies) distinguishes this race on one record from the open race between different records competing for a final slot.
+The [prototype epic](../../../docs/plans/prototype.md#p1-data-dependencies) records what these runs establish and the remaining limits.

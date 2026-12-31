@@ -138,7 +138,17 @@ The [compiler test](../../families/kor-data-relational/src/read.rs) checks two m
 
 Each case opened one reader session. Counts exclude catalog checks, transaction commands and driver preparation. Network packets were not measured. SQLite used WAL to let the other connection commit before the reader finished. Both SQL drivers could use the same LinqR translation. A separate provider-specific batch implementation would duplicate it. The family supplies both paths. Each engine caught a skipped permission on either path, a lost duplicate and a split read without its shared snapshot.
 
-Still open are the last-slot race between different rows, durable work, offline handoff and the second database family.
+### P1 related write evidence
+
+[Staffing](../../poc/0/staffing/README.md) chooses the assignee and reuses the domain's saved predicate. [The host](../../poc/0/relational/tests/capacity_process.rs) installs both tables together. On SQLite and PostgreSQL, two processes saw a free slot and submitted different tickets. A fresh process found just the winner. The loser retained its proposal. After the winner committed, retrying that proposal failed the rule.
+
+[Independent hosts](../../poc/0/relational/tests/capacity.rs) also raced an assignment against reducing capacity to zero. Only one operation committed. Reassignment checks a hidden competing ticket. Reopening checks the same owner again. Separate tenants can reuse both identities. [Statement observations](../../poc/0/relational/tests/dependencies.rs) show that editing a reporter or renaming an agent skips the count. Changing the assignee, assignment state or capacity counts just the affected owner in the current tenant.
+
+[Adoption](../../poc/0/relational/tests/adopt.rs) found two missing owners and two over capacity across two tenants. Repairing the missing references left two excess groups. Each refused adoption preserved both former writer contracts. After repair, one transaction installed both requirements and stale applications lost write access. Changing the relationship, table pairing or captured literal also failed the contract comparison.
+
+Both engines caught six deliberate faults. Removing the bound or the tenant join accepted invalid writes. Skipping the audit or ignoring a captured argument admitted an invalid contract. Omitting predicate dependencies missed a change, and counting every edit charged unrelated work to the writer.
+
+The proof covers one upper bound, a single-column parent key and optional references. The domain does not yet have deletion, restore, shift checks or a multi-record command. Still open are durable work, offline handoff and the second database family.
 
 ### P1a · An outside rule on a real save
 

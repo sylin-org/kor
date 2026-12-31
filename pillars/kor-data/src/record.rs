@@ -54,6 +54,18 @@ pub trait Record: HasKey + Send + Sync {
         async move { lookup.await?.ok_or(Error::Unavailable) }
     }
 
+    /// Limit matching children by a field on the parent they name.
+    fn limit<C: Record>(
+        rows: linqr::Rule<C>,
+        owner: impl Fn(&C::Proxy) -> linqr::capture::Val<Option<Self::Key>>,
+        capacity: impl Fn(&Self::Proxy) -> linqr::capture::Val<u64>,
+    ) -> Result<crate::CountLimit<Self, C>, crate::LimitError>
+    where
+        Self::Key: linqr::ColumnType,
+    {
+        crate::CountLimit::new(rows, owner, capacity)
+    }
+
     /// Create once. A conflicting key leaves the proposed value with the caller.
     fn save(self) -> impl Future<Output = Result<Tracked<Self>, Refused<Self>>> + Send {
         detached(self, Intent::Create)

@@ -93,6 +93,8 @@ Start `kor-data-sqlite` and `kor-data-postgres` together. Their [shared suite](p
 
 ### Milestone 0 · Save a ticket and protect the last slot (`M0.1` to `M0.7`)
 
+[PoC 0 evidence](prototype.md#p1-related-write-evidence) now covers direct saves competing for the last slot, an assignment racing a capacity reduction and an audit before adoption. The current `Agent::limit` declaration supplies the queryable rule. Commands, deletion and restore remain open.
+
 Start with the same Todo application on file-backed SQLite and PostgreSQL. Save it, restart the process, edit the loaded Todo and save again. A stale copy must fail. This application needs no jobs, subscriptions, AI provider, web server or CLI.
 
 Then add the support domain. Start with the assignment rules and Data alone. Run the same invalid assignment directly and through a command. Repeat after enabling scope contributors, reactions and watches with their required providers. Run `prepare_reply` against a real approved local model when testing the AI example. Record unrun cases as open. Repeat the refusal with the CLI removed. The [Revision 8 decisions](../architecture/decisions.md#6-revision-8-decision-ledger) govern the [cases below](#m0-acceptance-cases). The [findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) record alternatives and counterexamples.

@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+mod limit;
 pub mod provider;
 mod query;
 mod record;
 
 pub use kor::Entity;
+pub use limit::{CountLimit, LimitError};
 pub use query::Records;
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};

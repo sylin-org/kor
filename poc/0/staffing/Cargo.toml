@@ -1,0 +1,16 @@
+[package]
+name = "p1-staffing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kor-data.workspace = true
+p1-domain.workspace = true
+
+[dev-dependencies]
+linqr.workspace = true
+
+[lints]
+workspace = true

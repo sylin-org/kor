@@ -99,7 +99,7 @@ The [model](poc/0/domain/README.md), [rule author](poc/0/completion/README.md), 
 ```sh
 manifest=poc/0/Cargo.toml
 cargo fmt --manifest-path "$manifest" --all -- --check
-for package in p1-domain p1-completion p1-records p1-questions; do
+for package in p1-domain p1-completion p1-staffing p1-records p1-questions; do
   cargo +1.89.0 test --locked --manifest-path "$manifest" -p "$package"
   cargo test --locked --manifest-path "$manifest" -p "$package"
   cargo clippy --locked --manifest-path "$manifest" -p "$package" --all-targets -- -D warnings
@@ -107,6 +107,7 @@ done
 cargo test --locked --manifest-path "$manifest" -p p1-records --no-default-features
 cargo build --locked --manifest-path "$manifest" -p p1-domain --target wasm32-unknown-unknown
 cargo build --locked --manifest-path "$manifest" -p p1-completion --target wasm32-unknown-unknown
+cargo build --locked --manifest-path "$manifest" -p p1-staffing --target wasm32-unknown-unknown
 ```
 
 ### Test the relational adapters

@@ -4,9 +4,12 @@
 
 mod contract;
 mod execute;
+mod limit;
 mod mapping;
 mod read;
 mod write;
+
+pub use limit::{Audit, Related};
 pub use mapping::{SchemaChange, Table};
 
 pub use linqr_store::sql::{RelationalDialect as Dialect, RelationalValue as Value};
@@ -35,6 +38,8 @@ pub enum Error {
     UnknownCommit,
     Conflict,
     Incompatible,
+    MissingParent,
+    OverLimit,
     Driver(&'static str),
 }
 
@@ -106,6 +111,8 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Self::Conflict => "The observed row changed. Read it again before retrying.",
             Self::Incompatible => "The store requires a different write contract. Check the installed rules.",
+            Self::MissingParent => "A referenced parent is absent from this tenant.",
+            Self::OverLimit => "The matching records exceed their parent's limit.",
             Self::Unique => "An existing row has this key.",
             Self::Busy => "A competing transaction prevented the operation. Retry the whole operation.",
             Self::Unavailable => "Could not access this store. Check its location and credentials.",
@@ -177,6 +184,8 @@ impl From<Error> for kor_data::Error {
             Error::Unique | Error::Conflict | Error::Busy => Self::Conflict,
             Error::InvalidValue => Self::InvalidValue,
             Error::Incompatible => Self::Incompatible,
+            Error::MissingParent => Self::Rejected(vec!["missing_parent".into()]),
+            Error::OverLimit => Self::Rejected(vec!["over_limit".into()]),
             Error::UnknownCommit => Self::UnknownCommit,
             other => Self::Provider(Box::new(other)),
         }

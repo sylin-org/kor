@@ -21,3 +21,23 @@ pub struct Country {
     pub code: String,
     pub name: String,
 }
+
+#[entity]
+pub struct Agent {
+    pub name: String,
+    pub capacity: u64,
+}
+
+#[entity]
+pub struct Ticket {
+    pub subject: String,
+    pub assigned: bool,
+    pub assignee: Option<Id<Agent>>,
+    pub reporter: Option<Id<Agent>>,
+}
+
+impl Ticket {
+    pub fn assigned() -> linqr::Rule<Self> {
+        Self::rule(|ticket| ticket.assigned)
+    }
+}

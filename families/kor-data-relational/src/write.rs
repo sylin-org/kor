@@ -6,7 +6,7 @@ use kor_data::Tenant;
 use kor_data::provider::{Intent, Proposal, Write};
 use linqr::ir::Scalar;
 use linqr::{BoxFuture, HasKey};
-use linqr_store::sql::{PlaceholderStyle, check_relational_scalar, scalar_to_relational};
+use linqr_store::sql::{check_relational_scalar, scalar_to_relational};
 
 impl<T: HasKey> Write<T> for Table<T> {
     fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
@@ -14,7 +14,8 @@ impl<T: HasKey> Write<T> for Table<T> {
         let db = self.db.clone();
         let dialect = db.dialect();
         let layout = self.layout.clone();
-        let description = contract::describe(policy, dialect);
+        let description = self.requirements(policy);
+        let limit = self.limit.clone();
         Box::pin(async move {
             let description = description?;
             let params = bind::<T>(tenant, values, intent, dialect)?;
@@ -22,8 +23,16 @@ impl<T: HasKey> Write<T> for Table<T> {
             db.transaction(move |session| {
                 layout.verify(session)?;
                 contract::check(session, dialect, &layout.name, &description)?;
+                let affected = match &limit {
+                    Some(limit) => limit.affected(session, &layout, &params, intent)?,
+                    None => None,
+                };
                 let rows = session.query(&sql, &params)?;
-                revision(&rows, intent)
+                let stamp = revision(&rows, intent)?;
+                if let (Some(limit), Some(parent)) = (limit, affected) {
+                    limit.check(session, tenant, parent)?;
+                }
+                Ok(stamp)
             })
             .await
             .map_err(Into::into)
@@ -63,11 +72,7 @@ fn bind<T: HasKey>(
 }
 
 fn statement(layout: &Layout, intent: Intent, dialect: Dialect) -> String {
-    let marker = match dialect.capabilities().placeholder_style {
-        PlaceholderStyle::DollarNumbered => '$',
-        PlaceholderStyle::QuestionNumbered => '?',
-    };
-    let slot = |i: usize| format!("{marker}{}", i + 1);
+    let slot = |i| crate::mapping::slot(dialect, i);
     let table = quote(&layout.name);
     let revision = quote(REVISION);
     let changes = || {

@@ -9,7 +9,7 @@ use linqr_store::{lower_to_physical, schema_fingerprint};
 
 use crate::{Dialect, Error, Session, Value};
 
-fn segment(bytes: &mut Vec<u8>, part: &[u8]) {
+pub(crate) fn segment(bytes: &mut Vec<u8>, part: &[u8]) {
     bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
     bytes.extend_from_slice(part);
 }
@@ -29,29 +29,7 @@ pub(crate) fn describe<T: HasKey>(policy: &Policy<T>, dialect: Dialect) -> Resul
     let mut bytes = Vec::new();
     segment(&mut bytes, layout.as_bytes());
     segment(&mut bytes, sql.as_bytes());
-    for value in values {
-        match value {
-            Value::Null => bytes.push(0),
-            Value::Bool(b) => bytes.extend([1, u8::from(b)]),
-            Value::I64(n) => {
-                bytes.push(2);
-                bytes.extend(n.to_be_bytes());
-            }
-            Value::Text(t) => {
-                bytes.push(3);
-                segment(&mut bytes, t.as_bytes());
-            }
-            Value::Bytes(v) => {
-                bytes.push(4);
-                segment(&mut bytes, &v);
-            }
-            Value::Uuid(id) => {
-                bytes.push(5);
-                bytes.extend(id.to_be_bytes());
-            }
-            _ => return Err(Error::Unsupported),
-        }
-    }
+    encode(&mut bytes, values)?;
     // LinqR's schema fingerprint excludes contributor notes. Preserve the
     // existing contract when a model has no additional requirements.
     for field in kor_data::provider::unique_fields::<T>() {
@@ -103,4 +81,59 @@ pub(crate) fn check(
     } else {
         Err(Error::Incompatible)
     }
+}
+
+pub(crate) fn encode(bytes: &mut Vec<u8>, values: Vec<Value>) -> Result<(), Error> {
+    for value in values {
+        match value {
+            Value::Null => bytes.push(0),
+            Value::Bool(b) => bytes.extend([1, u8::from(b)]),
+            Value::I64(n) => {
+                bytes.push(2);
+                bytes.extend(n.to_be_bytes());
+            }
+            Value::Text(t) => {
+                bytes.push(3);
+                segment(bytes, t.as_bytes());
+            }
+            Value::Bytes(v) => {
+                bytes.push(4);
+                segment(bytes, &v);
+            }
+            Value::Uuid(id) => {
+                bytes.push(5);
+                bytes.extend(id.to_be_bytes());
+            }
+            _ => return Err(Error::Unsupported),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn change(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    expected: Vec<u8>,
+    required: Vec<u8>,
+) -> Result<(), Error> {
+    let sql = match dialect {
+        Dialect::SqliteHeadless => {
+            "UPDATE __kor_writers SET required=?1 WHERE model=?2 AND required=?3"
+        }
+        Dialect::Postgres => "UPDATE __kor_writers SET required=$1 WHERE model=$2 AND required=$3",
+        _ => return Err(Error::Unsupported),
+    };
+    let count = session.execute(
+        sql,
+        &[
+            crate::Value::Bytes(required),
+            crate::Value::Text(table.to_owned()),
+            crate::Value::Bytes(expected),
+        ],
+    )?;
+    if count != 1 {
+        return Err(Error::Incompatible);
+    }
+    Ok(())
 }

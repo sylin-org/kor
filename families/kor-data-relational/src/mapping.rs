@@ -12,6 +12,7 @@ use crate::{Column, Database, Dialect, Error, Session};
 pub struct Table<T> {
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
+    pub(crate) limit: Option<Arc<crate::limit::Bound>>,
     model: PhantomData<fn() -> T>,
 }
 
@@ -137,6 +138,7 @@ impl Database {
                 columns,
                 unique,
             }),
+            limit: None,
             model: PhantomData,
         })
     }
@@ -147,6 +149,25 @@ impl Layout {
         let mut keys: Vec<_> = self.columns.iter().filter(|c| c.primary != 0).collect();
         keys.sort_by_key(|c| c.primary);
         keys
+    }
+
+    pub(crate) fn ensure(
+        &self,
+        session: &mut dyn Session,
+        dialect: Dialect,
+        required: Vec<u8>,
+    ) -> Result<SchemaChange, Error> {
+        let missing = session.columns(&self.name)?.is_empty();
+        if missing {
+            session.execute(&self.create(dialect), &[])?;
+            contract::install(session, dialect, &self.name, required)?;
+        } else {
+            self.verify(session)?;
+            contract::check(session, dialect, &self.name, &required)?;
+            return Ok(SchemaChange::Unchanged);
+        }
+        self.verify(session)?;
+        Ok(SchemaChange::Created)
     }
 
     fn create(&self, dialect: Dialect) -> String {
@@ -202,6 +223,14 @@ impl Layout {
 }
 
 impl<T: HasKey> Table<T> {
+    pub(crate) fn requirements(&self, policy: &Policy<T>) -> Result<Vec<u8>, Error> {
+        let mut bytes = contract::describe(policy, self.db.dialect)?;
+        if let Some(limit) = &self.limit {
+            limit.attach(&self.layout, &mut bytes);
+        }
+        Ok(bytes)
+    }
+
     /// The resolved physical name, including an explicit override.
     pub fn name(&self) -> &str {
         &self.layout.name
@@ -222,21 +251,12 @@ impl<T: HasKey> Table<T> {
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
         let layout = self.layout.clone();
         let dialect = self.db.dialect;
+        if self.limit.is_some() {
+            return Err(Error::Incompatible);
+        }
         let required = contract::describe(policy, dialect)?;
         self.db
-            .transaction(move |session| {
-                let missing = session.columns(&layout.name)?.is_empty();
-                if missing {
-                    session.execute(&layout.create(dialect), &[])?;
-                    contract::install(session, dialect, &layout.name, required)?;
-                } else {
-                    layout.verify(session)?;
-                    contract::check(session, dialect, &layout.name, &required)?;
-                    return Ok(SchemaChange::Unchanged);
-                }
-                layout.verify(session)?;
-                Ok(SchemaChange::Created)
-            })
+            .transaction(move |session| layout.ensure(session, dialect, required))
             .await
     }
 
@@ -245,33 +265,23 @@ impl<T: HasKey> Table<T> {
     pub async fn change_rules(&self, old: &Policy<T>, new: &Policy<T>) -> Result<(), Error> {
         let layout = self.layout.clone();
         let dialect = self.db.dialect;
-        let expected = contract::describe(old, dialect)?;
-        let required = contract::describe(new, dialect)?;
+        let expected = self.requirements(old)?;
+        let required = self.requirements(new)?;
         self.db
             .transaction(move |session| {
                 layout.verify(session)?;
-                let sql = match dialect {
-                    Dialect::SqliteHeadless => {
-                        "UPDATE __kor_writers SET required=?1 WHERE model=?2 AND required=?3"
-                    }
-                    Dialect::Postgres => {
-                        "UPDATE __kor_writers SET required=$1 WHERE model=$2 AND required=$3"
-                    }
-                    _ => return Err(Error::Unsupported),
-                };
-                let count = session.execute(
-                    sql,
-                    &[
-                        crate::Value::Bytes(required),
-                        crate::Value::Text(layout.name.clone()),
-                        crate::Value::Bytes(expected),
-                    ],
-                )?;
-                if count != 1 {
-                    return Err(Error::Incompatible);
-                }
+                contract::change(session, dialect, &layout.name, expected, required)?;
                 Ok(())
             })
             .await
     }
+}
+
+pub(crate) fn slot(dialect: Dialect, i: usize) -> String {
+    use linqr_store::sql::PlaceholderStyle;
+    let marker = match dialect.capabilities().placeholder_style {
+        PlaceholderStyle::DollarNumbered => '$',
+        PlaceholderStyle::QuestionNumbered => '?',
+    };
+    format!("{marker}{}", i + 1)
 }

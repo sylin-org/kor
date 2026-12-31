@@ -117,7 +117,7 @@ Assembly works on definitions. `provide`, `acquire` and role constructors remain
 | Commit that edit | A validated proposal, compatible writer rules and a conditional change in one transaction | Database details in the domain or Core |
 | Change engines for a fresh store | The [family](../../families/kor-data-relational/README.md) and one native session implementation | Either driver, independently |
 
-The [same program](../../poc/0/relational/README.md) now performs each step on both databases. A [fresh process](../../poc/0/relational/tests/process.rs) verifies which of two editors committed. The source and revision protect one observed record. Two different records can still claim the last available slot. That case needs a [shared decision about the affected parent](../plans/prototype.md#p1a--an-outside-rule-on-a-real-save).
+The [same program](../../poc/0/relational/README.md) now performs each step on both databases. A [fresh process](../../poc/0/relational/tests/process.rs) verifies which of two editors committed. The source and revision protect one observed record. Two distinct records can compete for the same slot without sharing a revision.
 
 [Scoped uniqueness](capability-families.md#one-declaration-through-the-rings) depends on both the installed writer requirement and the actual constraint. The [catalog check](../../poc/0/relational/tests/unique.rs) removes the constraint. A current writer sees an incompatible catalog. An old writer whose model matches that weakened catalog still fails the stored requirement. The application supplies only `#[unique]`.
 
@@ -125,7 +125,9 @@ The [same program](../../poc/0/relational/README.md) now performs each step on b
 
 [Ordered lookup](../../pillars/kor-data/README.md#look-up-several-keys-together) reused that selection. Data knows which caller positions share a key. The family knows when a lookup must span several statements. Both drivers use the same combined question when it fits. A [second session](../../poc/0/relational/tests/snapshot.rs) can commit between statements without changing any answer in the first snapshot.
 
-A read snapshot alone cannot decide whether another assignment may commit. The next dependency is a rule shared across two models, together with a writer requirement on both sides.
+[Competing assignments](../plans/prototype.md#p1-related-write-evidence) depend on an inspectable rule over two models. Data captures the relationship, child predicate and parent limit. The family uses those inputs for a tenant-wide count inside each affected write and for a whole-store audit. Both writer contracts include both table names and the bound rule. Removing the relationship from a fresh host leaves individual record saves intact. An older host cannot skip an installed requirement.
+
+A durable reaction needs another decision at that same commit. Which changes created work, and what must a new process be able to recover? Establish that before moving a store with outstanding work. An in-memory watch has a different owner and lifetime.
 
 ## App establishes the root scope
 

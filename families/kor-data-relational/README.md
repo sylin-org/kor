@@ -24,6 +24,21 @@ Data asks one LinqR question over the distinct keys and restores positions after
 
 All parts of a split request run on one worker and one connection, inside a SQLite read transaction or a PostgreSQL read-only repeatable-read transaction. The [snapshot test](../../poc/0/relational/tests/snapshot.rs) uses `wrap_sessions` to put a concurrent write between reads and count data statements while delegating every operation to the real session.
 
+## Protect the last slot
+
+```rust,ignore
+let roster = db.tables(staffing()?)?;
+roster.ensure().await?;
+let (agents, tickets) = roster.into_tables();
+let app = App::builder().store(agents).store(tickets).build()?;
+```
+
+The [host](../../poc/0/relational/tests/capacity_process.rs) selects one real database for both tables. Use `agents.related(tickets, staffing()?)?` for custom table names from the same database. The current binding supports one limit per table. Either writer can then run in a separate process.
+
+[One grouped query](src/limit.rs) counts only the selected rows and checks references even on inactive rows. A save checks the proposed owner in the same transaction as the edit. A departed owner can only gain room. A capacity edit checks that parent. For a tracked edit the family reads the relevant fields under the transaction and skips the count when none changed. The write still compares the full revision. A reader's permit cannot hide a competing assignment from the count.
+
+For existing, independently managed tables, `roster.audit().await?` counts missing owners and owners over capacity across all tenants. `roster.adopt().await?` checks both old writer contracts, replaces them and repeats the audit in one transaction. A refusal rolls back both changes. Use `ensure_with` or `adopt_with` to preserve local rules on each model. Old applications cannot keep writing through the earlier managed bindings. Direct SQL outside KoR needs its own coordination.
+
 ## Supply a session
 
 Implement `Session` for one native connection and pass its opener and dialect to `Database::new`. The family supplies [mapping](src/mapping.rs), [question translation](src/read.rs), [read execution](src/execute.rs), [conditional writes](src/write.rs) and transaction handling. LinqR and `linqr-store` supply the compiler. The adapters connect directly to their respective driver libraries.

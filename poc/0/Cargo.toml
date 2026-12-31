@@ -1,5 +1,5 @@
 [workspace]
-members = ["domain", "completion", "records", "questions", "relational"]
+members = ["domain", "completion", "staffing", "records", "questions", "relational"]
 exclude = ["direct"]
 resolver = "3"
 
@@ -15,6 +15,7 @@ kor-data = { path = "../../pillars/kor-data" }
 linqr = { version = "=0.4.1", default-features = false }
 p1-domain = { path = "domain" }
 p1-completion = { path = "completion" }
+p1-staffing = { path = "staffing" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
