@@ -142,6 +142,8 @@ Run the [copy checks](poc/0/storage/README.md) and `cargo test --locked -p kor-s
 
 Run the [placement checks](poc/0/placement/README.md#run-the-checks) with the inline host, with Storage and with both engines. Keep the default dependency tree free of Storage. Reuse the same document declaration and run each phase in a fresh process.
 
+The same Storage builds include the [process interruption tests](poc/0/placement/README.md#interrupt-the-save-or-move). Run the file adapter's tests with both feature sets as well. Keep the temporary database, directory and all child processes private to the test.
+
 ### Other checks
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.

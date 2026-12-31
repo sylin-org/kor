@@ -77,7 +77,10 @@ flowchart TD
     Inline --> Placement["Place one field in a file library"]
     Files --> Placement
     Placement --> Interrupted["P3 · Interrupt across stores"]
-    Interrupted --> Asset["P4 · Stored assets and references"]
+    Files --> Private["Partition access and exclusive cleanup"]
+    Private --> Interrupted
+    Interrupted --> Relocate["Move one field without a domain write"]
+    Relocate --> Asset["P4 · Stored assets and references"]
     Media --> Asset
 ```
 
@@ -290,6 +293,28 @@ Interrupt P2 at the boundaries where different owners can disagree. Test the [pr
 Measure object reads, copies, time under the database write lock and remaining orphans. Distinguish a logical content replacement from relocation of identical bytes. Relocation alone must not manufacture a domain transition or repeat an AI side effect. Record how active readers and tracked observations survive or conflict safely.
 
 Reject an indivisible cross-store promise the selected adapters cannot keep. Keep the native inline path free of external staging and cleanup.
+
+### P3 recovery evidence
+
+[Run the interruption checks](../../poc/0/placement/README.md#interrupt-the-save-or-move) on file-backed SQLite and PostgreSQL 17. Each run uses real processes and private file partitions. The tests distinguish the result of the business write from the work of removing an unused file.
+
+| Interruption or race | Observed on both engines |
+| --- | --- |
+| Exit after the inline payload insert | One original row and one original payload survived. |
+| Exit after external publication before the owner update | The original opened. The first collection removed one orphan. The second found zero. |
+| Exit after commit or return an error for its reply | Restart protected both committed versions. The live caller received `UnknownCommit` and retrying the create conflicted. |
+| Remove a shared owner or one tenant | The other reference opened. Removing the last owner allowed one removal. Replaying the retired key could not revive an old handle. |
+| Pause a writer or hold a reader in another process | Exclusive cleanup refused. A public file and another table's private version with the same ID survived. |
+| Kill a move before, halfway through or after the switch | Both versions reopened together under the authoritative layout. Repeating the cleanup removed no more files. |
+| Edit a title after the copy | The switch conflicted. Moving two versions in each direction on a fresh attempt preserved revisions and a single pending publication request. |
+
+The [database drain](../../families/kor-data-relational/src/contract.rs) matters even under an exclusive storage guard. A client can exit while PostgreSQL is still processing its commit. Maintenance waits for previous writers on the model's registration before taking a fresh inventory. SQLite takes the write lock before reading. A [third PostgreSQL session](../../poc/0/placement/tests/drain.rs) observed the actual wait.
+
+Removing the guard originally went unnoticed on SQLite because the writer had already taken the database lock. Moving the test pause to the gap between publication and the transaction exposed the missing protection. Other deliberate changes lost an in-use version, mixed tenants, revived retired keys or accepted a stale switch. Each failed a real storage test.
+
+The interruption run made six explicit external reads and one inline read per engine. Each move to files prepared two versions and verified their bytes before the write transaction. A separate session observed both prepared objects while the prior layout was active. Five relocation cleanup passes each removed two files and each immediate repeat removed zero. The shared-reference test uses native owner deletion. A tracked observation can become unavailable after reclamation. Only durable owners promise retention.
+
+In one Rust 1.89 run on Windows, elapsed times from the reply to `BEGIN` through the reply to `COMMIT` were 4.65 ms on SQLite and 8.73 ms on PostgreSQL for the switch to files. The reverse took 4.64 ms and 8.94 ms. These are single observations that include driver overhead. Exact lock occupancy was not measured. [The current move](../../families/kor-data-relational/README.md#move-a-field) holds the inventory in memory. A table paired by a shared limit still requires a separate design.
 
 ## P4 · Save an image as a field, an asset or a reference
 

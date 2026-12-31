@@ -25,33 +25,41 @@ impl<T: HasKey> Write<T> for Table<T> {
             let params = bind::<T>(tenant, values, intent, dialect)?;
             let sql = statement(&layout, intent, dialect);
             #[cfg(feature = "blob")]
-            let content = crate::content::prepare(content?, tenant).await?;
-            db.transaction(move |session| {
-                layout.verify(session)?;
-                contract::check(session, dialect, &layout.name, &description)?;
-                let affected = match &limit {
-                    Some(limit) => limit.affected(session, &layout, &params, intent)?,
-                    None => None,
-                };
-                let prior = changes
-                    .map(|work| work.before(session, &layout, dialect, &params, intent))
-                    .transpose()?;
-                let rows = session.query(&sql, &params)?;
-                let stamp = revision(&rows, intent)?;
-                if let (Some(limit), Some(parent)) = (limit, affected) {
-                    limit.check(session, tenant, parent)?;
-                }
-                #[cfg(feature = "blob")]
-                if let Some(content) = content {
-                    content.commit(session, dialect, tenant)?;
-                }
-                if let Some(prior) = prior {
-                    prior.reconcile(session, stamp)?;
-                }
-                Ok(stamp)
-            })
-            .await
-            .map_err(Into::into)
+            let content = crate::content::prepare(content?, tenant, &db).await?;
+            let result = db
+                .transaction(move |session| {
+                    layout.verify(session)?;
+                    contract::check(session, dialect, &layout.name, &description)?;
+                    let affected = match &limit {
+                        Some(limit) => limit.affected(session, &layout, &params, intent)?,
+                        None => None,
+                    };
+                    let prior = changes
+                        .map(|work| work.before(session, &layout, dialect, &params, intent))
+                        .transpose()?;
+                    let rows = session.query(&sql, &params)?;
+                    let stamp = revision(&rows, intent)?;
+                    if let (Some(limit), Some(parent)) = (limit, affected) {
+                        limit.check(session, tenant, parent)?;
+                    }
+                    #[cfg(feature = "blob")]
+                    if let Some(content) = &content {
+                        content.commit(session, dialect, tenant)?;
+                    }
+                    if let Some(prior) = prior {
+                        prior.reconcile(session, stamp)?;
+                    }
+                    // Keep private storage access on this worker until COMMIT,
+                    // including when the caller has already dropped its future.
+                    #[cfg(feature = "blob")]
+                    return Ok((stamp, content));
+                    #[cfg(not(feature = "blob"))]
+                    Ok(stamp)
+                })
+                .await?;
+            #[cfg(feature = "blob")]
+            let result = result.0;
+            Ok(result)
         })
     }
 }

@@ -88,3 +88,19 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 ```
 
 Run each test command with `cargo +1.89.0 test` as well. [Reused IDs](tests/versions.rs) exercise equal-length content collisions, duplicate creates and a change of tenant.
+
+## Interrupt the save or move
+
+Run these with a fresh database and a private temporary directory. Repeat with `cargo +1.89.0 test`. The first run only needs SQLite. The second includes PostgreSQL.
+
+```sh
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --features storage -- --nocapture
+python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --all-features -- --nocapture
+```
+
+- [Interrupted saves](tests/interruption.rs) exit in the native transaction, after preparing a file and after a committed write. Another case loses the commit reply without exiting.
+- [Competing owners](tests/reclaim.rs) share one version and remove the owner rows directly through native SQL. This isolates the cleanup test. Managed deletion is still open. The test also pauses an actual writer and checks a second tenant, a second table and a public file with the same version number.
+- [Final PostgreSQL commit](tests/drain.rs) uses three sessions. One holds the last write after its file guard is gone. A third session observes cleanup waiting for the writer. The newly committed owner still opens its bytes.
+- [Relocation](tests/relocate.rs) kills a process before, during and after the switch in both directions. A concurrent title edit changes no bytes. It must still invalidate the captured inventory.
+
+[Measured outcomes](../../../docs/plans/prototype.md#p3-recovery-evidence) apply to a trusted local directory and a single authoritative database. These process exits do not simulate power loss.

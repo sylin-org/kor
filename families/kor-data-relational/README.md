@@ -95,3 +95,25 @@ let documents = documents.external(|d| d.content, library)?;
 Skip the second line for inline content. Both [hosts](../../poc/0/placement/README.md) use the same document and `save`. The model row carries the content version. A companion table keys each immutable version by tenant, field and version. It holds the byte count, placement and either native binary data or a reference to the library version. Inline bytes commit with the row. External publication finishes before the record transaction starts. A duplicate version requires matching bytes. The record still has to win its own revision or create check.
 
 A complete read binds a reader for the observed version. A title projection has no reader. An observed reference can be shared in the same binding, field and tenant. To copy bytes across bindings, explicitly open the source and supply a fresh value. Querying, sorting or indexing the private version is unsupported. The [handoff](src/handoff/mod.rs) also refuses these tables until it can move their content.
+
+## Reclaim abandoned content
+
+`documents.reclaim().await?` checks all tenants. Run this on the administrative table binding. A library must supply [private partitions](../../pillars/kor-storage/README.md#reclaim-only-what-you-own). Each writer registration has a persistent random namespace. Store the database and the matching library together. An independently writable database clone must have an independent library before it performs maintenance. The clone would otherwise have the same authority to retire files.
+
+A save holds shared access until the database worker has committed. The collector tries to acquire exclusive access first. If a reader or writer still holds the partition, it returns `Busy`. It retires a version only after the last owner in that field and tenant disappears. A small record of the retired key prevents reuse. A retained observation can fail with `Unavailable` after collection. To keep a version available, retain an owning record. Today's outbox requests identify revisions and make no claim to preserve a full historical image.
+
+The database commits the resulting inventory before Storage removes any file. If commit is uncertain, start a fresh collection. A crash during removal can leave extra files. A retry collects the remainder. The file provider counts abandoned staging files as well as removed versions.
+
+## Move a field
+
+```rust,ignore
+let before = db.table::<Document>()?;
+let after = db.table::<Document>()?.external(|d| d.content, library.clone())?;
+let moved = before.relocate_to(&after).await?;
+```
+
+Construct both bindings from one database. Keep the same name and reactions. The current operation handles one changed field, across all tenants of one independent table. Both directions preserve every live logical version. A change to any owner's revision, even a title edit, invalidates the copy. The writer contract changes with the locations. Old writers then fail their contract check. A reader bound to the old layout can report `RouteChanged`.
+
+To switch back, call `after.relocate_to(&before)`. After confirming which layout is active, `before.reclaim_from(&library)` cleans that table's private files in the unused library. The same call handles a failed move to the library while the inline layout remains active. Keep the policy when invoking the variants that accept one.
+
+The [prototype](src/content/relocate.rs) holds an inventory and inline payloads in memory. Use bounded data sets for this experiment. It rejects related tables, non-partitioned destinations and a concurrent change of reactions. It assumes KoR owns all writes and the library preserves immutable content. See the [restart cases](../../poc/0/placement/README.md#interrupt-the-save-or-move).

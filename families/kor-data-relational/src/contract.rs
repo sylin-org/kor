@@ -48,12 +48,12 @@ pub(crate) fn install(
 ) -> Result<(), Error> {
     let (create, insert) = match dialect {
         Dialect::SqliteHeadless => (
-            "CREATE TABLE IF NOT EXISTS __kor_writers (model TEXT PRIMARY KEY NOT NULL, required BLOB NOT NULL) STRICT",
-            "INSERT INTO __kor_writers VALUES (?1, ?2)",
+            "CREATE TABLE IF NOT EXISTS __kor_writers (model TEXT PRIMARY KEY NOT NULL, required BLOB NOT NULL, namespace BLOB NOT NULL DEFAULT (randomblob(16))) STRICT",
+            "INSERT INTO __kor_writers (model, required) VALUES (?1, ?2)",
         ),
         Dialect::Postgres => (
-            "CREATE TABLE IF NOT EXISTS __kor_writers (model TEXT COLLATE \"C\" PRIMARY KEY NOT NULL, required BYTEA NOT NULL)",
-            "INSERT INTO __kor_writers VALUES ($1, $2)",
+            "CREATE TABLE IF NOT EXISTS __kor_writers (model TEXT COLLATE \"C\" PRIMARY KEY NOT NULL, required BYTEA NOT NULL, namespace UUID NOT NULL DEFAULT gen_random_uuid())",
+            "INSERT INTO __kor_writers (model, required) VALUES ($1, $2)",
         ),
         _ => return Err(Error::Unsupported),
     };
@@ -80,6 +80,29 @@ pub(crate) fn check(
         Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1 FOR SHARE",
         _ => return Err(Error::Unsupported),
     };
+    verify(session, sql, table, expected)
+}
+
+#[cfg(feature = "storage")]
+pub(crate) fn drain(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    expected: &[u8],
+) -> Result<(), Error> {
+    match dialect {
+        Dialect::SqliteHeadless => check(session, dialect, table, expected),
+        Dialect::Postgres => verify(
+            session,
+            "SELECT required FROM __kor_writers WHERE model = $1 FOR UPDATE",
+            table,
+            expected,
+        ),
+        _ => Err(Error::Unsupported),
+    }
+}
+
+fn verify(session: &mut dyn Session, sql: &str, table: &str, expected: &[u8]) -> Result<(), Error> {
     let rows = session.query(sql, &[Value::Text(table.into())])?;
     if let [row] = rows.as_slice()
         && let [Value::Bytes(actual)] = row.as_slice()

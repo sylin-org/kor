@@ -37,8 +37,8 @@ fn inactive(direction: u8, id: Id, contract: &[u8]) -> Vec<u8> {
 
 fn mark(session: &mut dyn Session, dialect: Dialect, direction: u8, id: Id) -> Result<(), Error> {
     let sql = match dialect {
-        Dialect::SqliteHeadless => "INSERT INTO __kor_writers VALUES ('',?1)",
-        Dialect::Postgres => "INSERT INTO __kor_writers VALUES ('',$1)",
+        Dialect::SqliteHeadless => "INSERT INTO __kor_writers (model, required) VALUES ('',?1)",
+        Dialect::Postgres => "INSERT INTO __kor_writers (model, required) VALUES ('',$1)",
         _ => return Err(Error::Unsupported),
     };
     if session.execute(sql, &[Value::Bytes(inactive(direction, id, &[]))])? != 1 {

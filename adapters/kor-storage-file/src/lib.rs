@@ -2,13 +2,21 @@
 
 //! Immutable versions in an application-owned directory. Keep the directory
 //! and its `.kor-library` identity file together across restarts.
+//! Each private partition has its own identity and cross-process lock.
 
-use kor_storage::{Library, Metadata, Objects, Version};
+mod partition;
+
+use kor_storage::{Library, Metadata, Objects, Partitions, Version};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::NamedTempFile;
 use uuid::{Uuid, Variant};
+
+const MARKER: &str = ".kor-library";
+const STAGE: &str = ".kor-stage-";
+const RANDOM: usize = 16;
 
 /// Open a file library, creating the directory on first use.
 pub async fn open(path: impl AsRef<Path>) -> io::Result<Library> {
@@ -19,6 +27,7 @@ pub async fn open(path: impl AsRef<Path>) -> io::Result<Library> {
 pub struct Files {
     root: PathBuf,
     identity: u128,
+    guard: Option<Arc<File>>,
 }
 
 impl Files {
@@ -29,11 +38,20 @@ impl Files {
     }
 
     fn provision(path: &Path) -> io::Result<Self> {
+        partition::check_public(path)?;
         fs::create_dir_all(path)?;
         let root = path.canonicalize()?;
-        let marker = root.join(".kor-library");
+        partition::check_public(&root)?;
+        Self::bind(root, None)
+    }
+
+    fn bind(root: PathBuf, guard: Option<Arc<File>>) -> io::Result<Self> {
+        let marker = root.join(MARKER);
         let identity = match read_identity(&marker) {
             Err(e) if e.kind() == ErrorKind::NotFound => {
+                if guard.is_some() {
+                    partition::check_unmarked(&root)?;
+                }
                 let id = Uuid::new_v4();
                 match install(&root, &marker, |file| {
                     io::copy(&mut id.as_bytes().as_slice(), file)
@@ -46,7 +64,11 @@ impl Files {
             }
             result => result?,
         };
-        Ok(Self { root, identity })
+        Ok(Self {
+            root,
+            identity,
+            guard,
+        })
     }
 
     fn path(&self, version: Version) -> PathBuf {
@@ -88,10 +110,15 @@ fn install(
 ) -> io::Result<Metadata> {
     // Refuse a known collision before consuming the caller's stream.
     // persist_noclobber below handles writers racing this check.
-    if destination.try_exists()? {
-        return Err(ErrorKind::AlreadyExists.into());
+    match fs::symlink_metadata(destination) {
+        Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
-    let mut file = NamedTempFile::new_in(root)?;
+    let mut file = tempfile::Builder::new()
+        .prefix(STAGE)
+        .rand_bytes(RANDOM)
+        .tempfile_in(root)?;
     let length = fill(&mut file)?;
     file.as_file().sync_all()?;
     file.persist_noclobber(destination)?;
@@ -106,7 +133,15 @@ impl Objects for Files {
     fn open(&self, version: Version) -> io::Result<Box<dyn Read + Send>> {
         let path = self.path(version);
         regular(&path)?;
-        Ok(Box::new(File::open(path)?))
+        let file = File::open(path)?;
+        match &self.guard {
+            Some(guard) => Ok(Box::new(partition::Reader::new(file, guard.clone()))),
+            None => Ok(Box::new(file)),
+        }
+    }
+
+    fn partitions(&self) -> Option<&dyn Partitions> {
+        self.guard.is_none().then_some(self)
     }
 
     fn publish(&self, version: Version, source: &mut dyn Read) -> io::Result<Metadata> {
@@ -130,7 +165,7 @@ impl Objects for Files {
 mod tests {
     use super::*;
 
-    fn scratch() -> io::Result<tempfile::TempDir> {
+    pub(super) fn scratch() -> io::Result<tempfile::TempDir> {
         let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
         fs::create_dir_all(&target)?;
         tempfile::tempdir_in(target)

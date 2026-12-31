@@ -10,6 +10,21 @@ use std::sync::Arc;
 #[cfg(feature = "storage")]
 use kor_storage::{Library, Version};
 
+#[cfg(feature = "storage")]
+mod maintenance;
+#[cfg(feature = "storage")]
+mod relocate;
+
+#[cfg(feature = "storage")]
+fn library_key(library: &Library) -> Vec<u8> {
+    let mut id = library.identity().to_be_bytes().to_vec();
+    // The root and a private partition of that root are distinct locations.
+    if library.partitioned() {
+        id.push(1);
+    }
+    id
+}
+
 #[derive(Clone)]
 pub(crate) struct Placement {
     id: FieldId,
@@ -31,7 +46,7 @@ impl Placement {
     fn library_id(&self) -> Vec<u8> {
         #[cfg(feature = "storage")]
         if let Some(library) = &self.library {
-            return library.identity().to_be_bytes().to_vec();
+            return library_key(library);
         }
         Vec::new()
     }
@@ -58,10 +73,13 @@ impl Placement {
     async fn open(
         self,
         db: Database,
-        table: String,
+        owner: Arc<Layout>,
         tenant: Tenant,
         version: Uuid,
     ) -> Result<Arc<[u8]>, Refusal> {
+        #[cfg(feature = "storage")]
+        let access = self.access(&db, &owner.name).await?;
+        let table = content_name(&owner.name)?;
         let d = db.dialect();
         let key = self.key(d, tenant, version);
         let rows = db
@@ -81,7 +99,7 @@ impl Placement {
             Value::Bytes(bytes) if library.is_empty() => bytes,
             #[cfg(feature = "storage")]
             Value::Null => {
-                let lib = self.library.ok_or(Refusal::InvalidValue)?;
+                let lib = access.ok_or(Refusal::InvalidValue)?;
                 lib.read(Version(version.as_u128()))
                     .await
                     .map_err(|_| Refusal::Unavailable)?
@@ -95,9 +113,15 @@ impl Placement {
     }
 }
 
+fn content_name(model: &str) -> Result<String, Error> {
+    let name = format!("__kor_content_{model}");
+    check_name(&name)?;
+    Ok(name)
+}
+
 fn lookup(table: &str, dialect: Dialect, fields: &str) -> String {
     format!(
-        "SELECT {fields} FROM {} WHERE tenant={} AND field={} AND version={}",
+        "SELECT {fields} FROM {} WHERE tenant={} AND field={} AND version={} AND size >= 0",
         quote(table),
         slot(dialect, 0),
         slot(dialect, 1),
@@ -134,12 +158,6 @@ impl<T: HasKey> Table<T> {
         Ok(self)
     }
 
-    fn content_name(&self) -> Result<String, Error> {
-        let name = format!("__kor_content_{}", self.name());
-        check_name(&name)?;
-        Ok(name)
-    }
-
     pub(crate) fn content_layout(&self) -> Result<Option<Layout>, Error> {
         if self.placements.is_empty() {
             return Ok(None);
@@ -162,7 +180,7 @@ impl<T: HasKey> Table<T> {
             });
         }
         Ok(Some(Layout {
-            name: self.content_name()?,
+            name: content_name(self.name())?,
             columns,
             unique: vec![],
         }))
@@ -176,7 +194,7 @@ impl<T: HasKey> Table<T> {
                 field: placement.id,
             };
             let db = self.db.clone();
-            let table = self.content_name()?;
+            let table = self.layout.clone();
             let p = placement.clone();
             blob::get(record, p.id)?.bind_from(origin, move |version| {
                 Box::pin(p.clone().open(db.clone(), table.clone(), tenant, version))
@@ -198,6 +216,8 @@ impl<T: HasKey> Table<T> {
             owner: self.layout.clone(),
             layout,
             fields,
+            #[cfg(feature = "storage")]
+            pins: Vec::new(),
         }))
     }
 }
@@ -206,12 +226,15 @@ pub(crate) struct Content {
     owner: Arc<Layout>,
     layout: Layout,
     fields: Vec<(Placement, Blob)>,
+    #[cfg(feature = "storage")]
+    pins: Vec<Library>,
 }
 
 /// Finish external I/O before beginning the native write transaction.
 pub(crate) async fn prepare(
     content: Option<Content>,
     tenant: Tenant,
+    _db: &Database,
 ) -> Result<Option<Content>, Refusal> {
     let Some(content) = content else {
         return Ok(None);
@@ -228,39 +251,50 @@ pub(crate) async fn prepare(
         }
     }
     #[cfg(feature = "storage")]
-    for (place, value) in &content.fields {
-        if let (Some(lib), Some(bytes)) = (&place.library, value.pending()) {
-            let version = Version(value.version().as_u128());
-            match lib
-                .publish(version, std::io::Cursor::new(bytes.clone()))
-                .await
-            {
-                Ok(meta) if meta.length == bytes.len() as u64 => (),
-                Ok(_) => return Err(Refusal::InvalidValue),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // Replayed IDs alone prove neither equality nor a successful record commit.
-                    if lib.read(version).await.map_err(|_| Refusal::Unavailable)? != bytes.as_ref()
-                    {
-                        return Err(Refusal::Conflict);
-                    }
+    let content = {
+        let mut content = content;
+        for (place, value) in &content.fields {
+            if let Some(lib) = place.access(_db, &content.owner.name).await? {
+                if let Some(bytes) = value.pending() {
+                    publish(&lib, Version(value.version().as_u128()), bytes).await?;
                 }
-                Err(e) => return Err(Refusal::Provider(Box::new(e))),
+                content.pins.push(lib);
             }
         }
-    }
+        content
+    };
     Ok(Some(content))
+}
+
+#[cfg(feature = "storage")]
+async fn publish(lib: &Library, version: Version, bytes: Arc<[u8]>) -> Result<(), Refusal> {
+    match lib
+        .publish(version, std::io::Cursor::new(bytes.clone()))
+        .await
+    {
+        Ok(meta) if meta.length == bytes.len() as u64 => Ok(()),
+        Ok(_) => Err(Refusal::InvalidValue),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if lib.read(version).await.map_err(|_| Refusal::Unavailable)? == bytes.as_ref() {
+                Ok(())
+            } else {
+                Err(Refusal::Conflict)
+            }
+        }
+        Err(e) => Err(Refusal::Provider(Box::new(e))),
+    }
 }
 
 impl Content {
     pub fn commit(
-        self,
+        &self,
         session: &mut dyn Session,
         dialect: Dialect,
         tenant: Tenant,
     ) -> Result<(), Error> {
         self.layout.verify(session)?;
         let name = &self.layout.name;
-        for (place, value) in self.fields {
+        for (place, value) in &self.fields {
             let mut params = place.key(dialect, tenant, value.version());
             let library = place.library_id();
             let Some(bytes) = value.pending() else {

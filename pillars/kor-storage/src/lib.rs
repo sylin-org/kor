@@ -2,6 +2,7 @@
 //! Publish and copy immutable object versions. Providers supply a reader and
 //! conditional publication. A native copy can replace the streamed transfer.
 
+use std::collections::HashSet;
 use std::io::{self, Read};
 use std::sync::Arc;
 
@@ -33,6 +34,42 @@ pub trait Objects: Send + Sync + 'static {
     fn native_copy(&self, _source: Version, _destination: Version) -> io::Result<Option<Metadata>> {
         Ok(None)
     }
+
+    /// Advertise support for private storage without acquiring a guard or doing I/O.
+    fn partitions(&self) -> Option<&dyn Partitions> {
+        None
+    }
+}
+
+/// Private object namespaces isolated from public objects and from other owners.
+/// Each owner identifies one durable authority for deciding which versions live.
+/// Access and maintenance must exclude each other across independent processes.
+pub trait Partitions: Send + Sync {
+    /// Return a private binding that holds shared access until its last clone
+    /// and worker finish. An open reader must remain usable if it outlives the binding.
+    fn access(&self, owner: u128) -> io::Result<Library>;
+
+    /// Try to acquire exclusive access until the returned guard drops.
+    /// Return [`io::ErrorKind::WouldBlock`] if the partition is in use.
+    fn maintain(&self, owner: u128) -> io::Result<Box<dyn Maintenance>>;
+}
+
+/// Exclusive maintenance of one private partition. The caller owns the
+/// reference inventory and runs this blocking operation on its worker.
+pub trait Maintenance: Send {
+    /// Remove versions outside the complete live set and return the number
+    /// removed. Include pending and retained references. After an interruption
+    /// the caller can acquire a new guard, rebuild the set and retry.
+    fn retain(&mut self, live: &HashSet<Version>) -> io::Result<usize>;
+}
+
+fn require_partitions(objects: &dyn Objects) -> io::Result<&dyn Partitions> {
+    objects.partitions().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Select a library that supports private partitions.",
+        )
+    })
 }
 
 /// A binding to an object provider. Clones share the same binding.
@@ -46,6 +83,25 @@ impl Library {
 
     pub fn identity(&self) -> u128 {
         self.0.identity()
+    }
+
+    /// Check for private partitions without opening one.
+    pub fn partitioned(&self) -> bool {
+        self.0.partitions().is_some()
+    }
+
+    /// Hold shared access to this owner's objects. Keep the returned binding
+    /// alive through commit of any reference to a published version.
+    pub async fn access(&self, owner: u128) -> io::Result<Library> {
+        self.run(move |objects| require_partitions(objects)?.access(owner))
+            .await
+    }
+
+    /// Acquire exclusive access before taking the inventory of live references.
+    /// Only the owner's private partition can be collected through this guard.
+    pub async fn maintain(&self, owner: u128) -> io::Result<Box<dyn Maintenance>> {
+        self.run(move |objects| require_partitions(objects)?.maintain(owner))
+            .await
     }
 
     async fn run<T: Send + 'static>(

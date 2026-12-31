@@ -137,6 +137,8 @@ An [offline move](../plans/prototype.md#p1-offline-handoff-evidence) requires th
 
 [One field can use either placement](../plans/prototype.md#p2-placement-evidence). Data owns a binary value and its reader. The relational family can persist it alongside the row in a separate native table, so metadata reads skip the payload. Adding Storage gives the host a field-level choice. The record still owns the revision. An external version can outlive a rejected proposal, so safe cleanup needs evidence of ownership beyond the outcome of an individual save.
 
+[Recovery](../plans/prototype.md#p3-recovery-evidence) connects two narrower responsibilities. Storage can exclude other users of a private partition. Only the owner of all committed references can decide which versions to keep. The database worker carries access through commit. A move compares a fresh owner inventory after draining older writers, then changes the placement and writer contract together. Physical moves leave the domain revision and pending work alone.
+
 ## App establishes the root scope
 
 `App` is the KoR host. Creating one establishes the starting scope for its composition and gives the application an owner for the work it will run. A process can host several independent apps. An empty app needs no executor, service loop or connection.

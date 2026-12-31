@@ -71,14 +71,20 @@ impl<T: HasKey> Table<T> {
         for placement in &self.placements {
             placement.describe(&mut bytes);
         }
+        self.describe_reactions(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn describe_reactions(&self, bytes: &mut Vec<u8>) -> Result<(), Error> {
+        let dialect = self.db.dialect;
         for r in &self.reactions {
             bytes.extend([0xfd, 1, u8::from(r.transition == Transition::Enter)]);
-            contract::segment(&mut bytes, r.name.as_bytes());
+            contract::segment(bytes, r.name.as_bytes());
             let sql = r.predicate.render(dialect.capabilities().placeholder_style);
-            contract::segment(&mut bytes, sql.as_bytes());
-            contract::encode(&mut bytes, r.args.clone())?;
+            contract::segment(bytes, sql.as_bytes());
+            contract::encode(bytes, r.args.clone())?;
         }
-        Ok(bytes)
+        Ok(())
     }
 
     pub(crate) fn changes(&self) -> Result<Option<Changes>, Error> {
