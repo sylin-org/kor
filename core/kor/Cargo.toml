@@ -10,7 +10,8 @@ publish.workspace = true
 
 [features]
 discovery = ["dep:macros", "macros/discovery"]
-entity = ["dep:macros", "macros/entity", "dep:uuid"]
+entity = ["dep:macros", "macros/entity", "dep:uuid", "policy"]
+policy = ["linqr/policy"]
 report = []
 launcher = ["discovery", "report", "dep:futures-executor"]
 toml = ["dep:toml_edit"]

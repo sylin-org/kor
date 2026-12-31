@@ -4,7 +4,7 @@ This is the detailed walkthrough behind [KoR's application story](../../README.m
 
 ## Save a Todo
 
-The [PoC 0 host](../../poc/0/relational/README.md) shows how to run this part today. The [staffing contributor](../../poc/0/staffing/README.md) exercises assignment capacity today using `Agent::limit`. The method attributes below, watches and AI examples describe the intended experience.
+The [PoC 0 host](../../poc/0/relational/README.md) shows how to run this part today. The [staffing contributor](../../poc/0/staffing/README.md) exercises assignment capacity today using `Agent::limit`. The [ticket tests](../../poc/0/relational/tests/tickets.rs) run ordinary predicates, single-row invariants and named views on both SQL drivers. The relationship method, commands, ticket watches and AI examples describe the intended experience.
 
 ```rust
 use kor::prelude::*;
@@ -68,7 +68,7 @@ Start with two agents and four tickets. The labels `a1`, `a2` and `#41` through 
 
 ### Declare the domain once
 
-These [declarations](../../poc/0/domain/src/support.rs) compile with the `entity` feature and LinqR, without Data. [Assign a ticket](../../poc/0/domain/tests/support.rs) and query its stage in memory. The later SQL examples still need an enum mapping.
+These [declarations](../../poc/0/domain/src/support.rs) compile with the `entity` feature and LinqR, without Data. [Assign a ticket](../../poc/0/domain/tests/support.rs) and query its stage in memory. The [relational family](../../poc/0/relational/tests/symbols.rs) stores stage names and preserves their declared order.
 
 ```rust
 use kor::prelude::*;
@@ -138,7 +138,7 @@ impl Ticket {
 
 Only ticket `#43` needs attention. Ticket `#44` keeps Jo's ID after resolution. It uses none of her capacity, but its reference still points to Jo. By default, even after `#41` is reassigned, that live reference prevents deleting Jo. If the business needs historical attribution, the author can choose its lifetime separately. Storing a snapshot is one option.
 
-The same method works on a ticket and on LinqR's query proxy. `ticket.needs_attention()` answers for one value. `Ticket::query(|t| t.needs_attention())` describes the matching population. The single-row check `assigned_has_owner` becomes part of LinqR's `Ticket::policy()`.
+The same method works on a ticket and on LinqR's query proxy. `ticket.needs_attention()` answers for one value. `Ticket::query(|t| t.needs_attention())` describes the matching population. The single-row check `assigned_has_owner` belongs to `Ticket::model_policy()?`. The host combines it with installed contributions. See the [generic caller](../../poc/0/records/tests/model.rs). The cross-row `within_capacity` spelling remains a proposal.
 
 Capacity depends on other rows. KoR's data layer combines the relationship, the fields used by the predicate and changes in scope or deletion status. It checks all active assignments in the applicable business scope, even when a caller may see only some of them.
 
@@ -232,7 +232,9 @@ KoR compares the original committed row with the final proposal. Each consumer u
 
 ### Share a view across HTTP, MCP and a live stream
 
-Supervisors need the ticket ID, subject and priority. Publishing those three fields is an explicit decision. Install the definition with `app.with(support)`. The [host](../architecture/capability-graph.md#app-establishes-the-root-scope) supplies the starting scope. The same definition can participate in another app with different bindings.
+Supervisors need the ticket ID, subject and priority. [The SQL test](../../poc/0/relational/tests/tickets.rs) already uses `Ticket::query(|t| t.needs_attention()).select(AttentionItem::project).all().await?`. [The MongoDB test](../../poc/0/document/tests/embedded.rs) projects a permitted draft summary and verifies what the server actually returned.
+
+Publishing those three fields is an explicit decision. Install the definition with `app.with(support)`. The [host](../architecture/capability-graph.md#app-establishes-the-root-scope) supplies the starting scope. The same definition can participate in another app with different bindings.
 
 ```rust
 #[view(Ticket)]

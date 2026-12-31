@@ -33,6 +33,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 
 [M0.1](../plans/delivery.md#m01-domain-evidence) gives the Entity two independent consumers. A [delivery contributor](../../core/kor/README.md#mark-a-field-for-a-delivery-contributor) can inspect a field hint before a host exists. Data uses the complete declared paths to check a mapping. A protected field can be absent from a query, and a queryable field can be protected. Neither fact decides who may see the value.
 
+[M0.2](../plans/delivery.md#m02-expression-evidence) connects the declaration to a managed operation. LinqR captures [one predicate](../../core/kor/README.md#write-one-predicate) for use on a value or in a query. Data combines the model's checks with the host's contributions. [A queue author](../../poc/0/relational/tests/tickets.rs) chooses which fields to request. [A reader with a permit](../../poc/0/document/tests/embedded.rs) checks the original paths even when the view renames them.
+
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows apply when the application opts into branch isolation. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
 ```mermaid
@@ -44,9 +46,12 @@ flowchart TD
     Scope --> Storage["Storage · isolate branch attachments"]
     Scope -.-> Data["Data pipeline · read and write in scope"]
     Route --> Data
-    Rules["Domain rules and independent Archive contributor"] --> Data
     Declaration["Entity declaration · fields and keys"] --> Questions["LinqR · questions and predicates"]
-    Questions --> Data
+    Declaration -->|model checks| Rules["Data · combine rules for this host"]
+    Parts -->|installed checks| Rules
+    Rules --> Data
+    Archive["Independent Archive contributor"] --> Data
+    Questions -->|filter or select a view| Data
     Declaration -->|complete field paths| Data
     Data --> Entity["Entity · require, query, save"]
     Data --> Changes["Committed changes"]
@@ -194,6 +199,8 @@ The [subtraction check](../../scripts/check_subtraction.py) inspects a single co
 | `report` | Static sections and a replaceable renderer over existing inventory. No new dependency. |
 | `discovery` | [`kor-macros`](../../core/kor-macros/Cargo.toml) reads Cargo manifests with `toml_edit` and generates typed calls with `syn`, `quote` and `proc-macro2`. That work stays on the build host. |
 | `toml` | Adds `toml_edit` with parsing enabled to read a deployment document in the application. Its syntax and table support come from `toml_parser`, `toml_datetime`, `winnow` and `indexmap` with `hashbrown` and `equivalent`. In-memory settings work with this source file removed. |
+| `policy` | Enables `linqr/policy` for the model's own checks. Data can assemble rules without enabling the domain macros. |
+| `entity` | Adds `policy`, the domain attributes from `kor-macros` and UUID v7 generation. The [domain alone](../../poc/0/domain/Cargo.toml) builds without a store or runtime. |
 | `watch` | LinqR's `router` and `policy` features supply event matching and shared rule methods. `linqr-stream` compares keyed answers. Its stream support uses `futures-core`, `futures-util`, `futures-task` and `pin-project-lite`. KoR owns admission, sharing and release. |
 | `launcher` | Combines discovery and reporting with `futures-executor` for the native entry point. Its futures support also uses `slab`. A host supplying its own executor can omit the whole feature. |
 

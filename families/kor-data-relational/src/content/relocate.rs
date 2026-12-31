@@ -37,8 +37,11 @@ impl<T: HasKey> Table<T> {
     /// Move one binary field to another placement in this database. Includes
     /// every tenant. A concurrent edit invalidates the copy. No domain write,
     /// revision or reaction is produced by a successful switch.
-    pub async fn relocate_to(&self, next: &Self) -> Result<usize, Error> {
-        self.relocate_with(next, &Policy::new()).await
+    pub async fn relocate_to(&self, next: &Self) -> Result<usize, Error>
+    where
+        T: kor_data::Entity,
+    {
+        self.relocate_with(next, &T::model_policy()?).await
     }
 
     /// Keep the installed write rules while moving one field.

@@ -105,6 +105,18 @@ def test(work, package, *flags, provider=None, failure=None):
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("core/kor/src/declared.rs", "T::invariants()", "Ok(T::invariants().unwrap_or_default())",
+         "p1-domain", "invariants", "a_predicate_can_work_on_a_value_but_exceed_the_capture_limit",
+         "RuleError::Capture"),
+        ("pillars/kor-data/src/lib.rs", ".try_fold(T::model_policy()?", ".try_fold(Policy::new()",
+         "p1-records", "model", "generic_hosts_combine_the_same_model_with_independent_contributions",
+         "lost the model invariant"),
+        ("families/kor-data-relational/src/mapping.rs", "self.ensure_with(&T::model_policy()?)",
+         "self.ensure_with(&Policy::new())",
+         "p1-relational", "tickets", "sqlite", "reason: Incompatible"),
+        ("families/kor-data-relational/src/execute.rs", "linqr_store::enum_value(meta, &s).ok_or(Decode)?",
+         "linqr_store::enum_value(meta, &s).unwrap_or(Scalar::Null)",
+         "p1-relational", "symbols", "sqlite", "Err(Error::Decode)"),
         ("core/kor/src/declared.rs", "T::protection(path).map(|child| marked || child)",
          "T::protection(path).map(|_| marked)",
          "p1-domain", "embedded", "protection_follows_declared_names_through_optional_values",
@@ -149,6 +161,11 @@ def mutate(work, mongodb):
          "p2-placement", "placement", "restart", "rename exited with"),
     ]
     if mongodb:
+        cases.append((
+            "core/kor/src/declared.rs", "T::protection(path).map(|child| marked || child)",
+            "T::protection(path)", "p1-document", "embedded",
+            "mongodb_projects_only_the_draft_field_an_editor_may_read", "GuardedError::Denied",
+        ))
         cases.append((
             "adapters/kor-data-mongodb/src/write.rs", 'filter.insert("left.revision", revision);',
             "let _ = revision;", "p1-document", "records",

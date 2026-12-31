@@ -126,6 +126,7 @@ fn compile<T: HasKey>(
                 | ValueKind::U64
                 | ValueKind::Uuid
                 | ValueKind::Str
+                | ValueKind::Enum(_)
                 | ValueKind::Bytes
                 | ValueKind::Null
         )
@@ -242,6 +243,9 @@ pub(crate) fn scalar(
             Scalar::U64(s.parse().map_err(|_| Decode)?)
         }
         (ValueKind::Str, Value::Text(s)) if !s.contains('\0') => Scalar::Str(s),
+        (ValueKind::Enum(meta), Value::Text(s)) => {
+            linqr_store::enum_value(meta, &s).ok_or(Decode)?
+        }
         (ValueKind::Bytes, Value::Bytes(bytes)) => Scalar::Bytes(bytes),
         (ValueKind::Bool, Value::Bool(b)) if dialect == Dialect::Postgres => Scalar::Bool(b),
         (ValueKind::Uuid, Value::Uuid(id)) if dialect == Dialect::Postgres => Scalar::Uuid(id),

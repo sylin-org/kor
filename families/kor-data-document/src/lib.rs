@@ -20,6 +20,7 @@ pub enum SchemaChange {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    Rules(linqr::policy::RuleError),
     InvalidValue,
     Unsupported,
     Incomplete,
@@ -34,6 +35,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Rules(error) => return error.fmt(f),
             Self::InvalidValue => "A value cannot be stored in this document.",
             Self::Unsupported => "The collection cannot execute this operation.",
             Self::Incomplete => "Check for skipped fields or nested structs without #[value].",
@@ -48,7 +50,20 @@ impl std::fmt::Display for Error {
         })
     }
 }
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Rules(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<linqr::policy::RuleError> for Error {
+    fn from(error: linqr::policy::RuleError) -> Self {
+        Self::Rules(error)
+    }
+}
 impl From<Error> for kor_data::Error {
     fn from(error: Error) -> Self {
         match error {
@@ -131,8 +146,11 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
         })
     }
 
-    pub async fn ensure(&self) -> Result<SchemaChange, Error> {
-        self.ensure_with(&Policy::new()).await
+    pub async fn ensure(&self) -> Result<SchemaChange, Error>
+    where
+        T: kor_data::Entity,
+    {
+        self.ensure_with(&T::model_policy()?).await
     }
 
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {

@@ -59,18 +59,18 @@ struct Writer<T: HasKey>(Arc<dyn provider::Write<T>>);
 
 /// Choose the models managed by this application.
 pub trait Manage {
-    /// Combine the visible `Policy<T>` declarations once, before any work runs.
-    fn manage<T: HasKey>(self) -> Self;
+    /// Combine the model's rules with visible `Policy<T>` contributions once, before any work runs.
+    fn manage<T: Entity>(self) -> Self;
 
     /// Read this model through the selected source, under its own rules.
-    fn read_from<T: HasKey>(self, source: impl provider::Read<T>) -> Self;
+    fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self;
 
     /// Read and write through one binding. The host owns the rules for T.
-    fn store<T: HasKey>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self;
+    fn store<T: Entity>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self;
 
     /// Keep the same binding available to the host, for example to check its
     /// schema against the rules assembled during build.
-    fn store_shared<T: HasKey>(
+    fn store_shared<T: Entity>(
         self,
         store: Arc<impl provider::Read<T> + provider::Write<T>>,
     ) -> Self;
@@ -94,7 +94,7 @@ impl<T: HasKey> std::ops::Deref for Rules<T> {
 
 impl Manage for AppBuilder {
     #[track_caller]
-    fn read_from<T: HasKey>(self, source: impl provider::Read<T>) -> Self {
+    fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self {
         self.manage::<T>().context(record::Source::<T> {
             read: Arc::new(source),
             write: None,
@@ -102,12 +102,12 @@ impl Manage for AppBuilder {
     }
 
     #[track_caller]
-    fn store<T: HasKey>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self {
+    fn store<T: Entity>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self {
         self.store_shared(Arc::new(store))
     }
 
     #[track_caller]
-    fn store_shared<T: HasKey>(
+    fn store_shared<T: Entity>(
         self,
         store: Arc<impl provider::Read<T> + provider::Write<T>>,
     ) -> Self {
@@ -121,13 +121,13 @@ impl Manage for AppBuilder {
     }
 
     #[track_caller]
-    fn manage<T: HasKey>(self) -> Self {
+    fn manage<T: Entity>(self) -> Self {
         let binding = Arc::new(OnceLock::new());
         self.context(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
                 let combined = parts
                     .iter()
-                    .try_fold(Policy::new(), |rules, part| rules.and(part.value))?;
+                    .try_fold(T::model_policy()?, |rules, part| rules.and(part.value))?;
                 let rules = Arc::new(combined);
                 assert!(binding.set(rules.clone()).is_ok(), "assembled twice");
                 Ok::<_, RuleError>(Rules(rules))

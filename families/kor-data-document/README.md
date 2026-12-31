@@ -1,5 +1,7 @@
 # KoR Data · Document
 
+`collection.ensure().await?` uses the model’s own declarations. Use `ensure_with(&policy)` for the complete policy assembled by a host that adds rules. [The MongoDB cases](../../poc/0/document/tests/embedded.rs) check a local invariant, an optional draft and a view that selects just one of its fields.
+
 An article can have a draft. The draft belongs to the article and has no ID of its own.
 
 ```rust

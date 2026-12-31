@@ -10,6 +10,10 @@ use linqr::{Queryable, policy::Policy};
 #[derive(Queryable)]
 struct Order { id: i64, units: i64 }
 
+impl kor_data::Entity for Order {
+    const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+}
+
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let quantities = Policy::<Order>::new()
     .must("quantity", "Order at least one unit.", |order| order.units > 0)?;
@@ -27,11 +31,11 @@ app.run(|| {
 # }
 ```
 
-This example uses a pre-existing keyed LinqR type. The [outside host](../../poc/0/records/README.md) consumes a separate [`#[entity]` model](../../poc/0/domain/src/lib.rs) and [completion rule](../../poc/0/completion/README.md). It can validate a proposal or use `rules::<Todo>()?.failing()` to select existing violations. A warning leaves a valid submission usable.
+The manual `Entity` implementation above is for a pre-existing keyed LinqR type. For a new model, [`#[entity]`](../../core/kor/README.md#write-one-predicate) supplies the field list and binds any model declarations. A `HasKey` bound alone can no longer register a model. A generic host uses `T: Entity`. A generic operation can continue to ask for `rules::<T>()` with just `T: HasKey`. The [outside host](../../poc/0/records/README.md) consumes a separate [`#[entity]` model](../../poc/0/domain/src/lib.rs) and [completion rule](../../poc/0/completion/README.md). It can validate a proposal or use `rules::<Todo>()?.failing()` to select existing violations. A warning leaves a valid submission usable.
 
 ## What participates
 
-`manage` collects visible policy values when the application builds. Supply the value with `.with(quantities)`. A constructor that could produce a policy at runtime stays idle. LinqR rejects duplicate codes and predicates at composition. A managed type without contributions has an empty policy. Forgetting to manage the type returns an error when its rules are requested.
+`manage` starts with `T::model_policy()?` and folds in visible policy values when the application builds. Supply the value with `.with(quantities)`. A constructor that could produce a policy at runtime stays idle. LinqR rejects duplicate codes and predicates at composition. An empty policy requires both an empty model policy and no contributions. [Two hosts](../../poc/0/records/tests/model.rs) can give the same model different additional checks. Forgetting to manage the type returns an error when its rules are requested.
 
 The declaration belongs to one application. An operation uses the policy of the host that owns its running scope. The same allocation can be borrowed by a constructor as `&kor_data::Rules<Order>`. A separate `Arc<Policy<Order>>` supplied for a preview stays independent. A builder that has yet to produce an application cannot supply a checked policy.
 
@@ -55,7 +59,7 @@ async fn restock(id: i64) -> Result<(), kor_data::Error> {
 
 A new value's `save` creates one record. A duplicate returns `Refused` with the original proposal. Use `upsert` to request replacement explicitly. A saved or retrieved `Tracked<T>` edits the observation it came from. A failed edit keeps the caller's changes. An edit cannot move to a different identity, host binding or tenant. `Tenant(i64)` selects a partition, with zero as the default. The caller supplies that choice. It grants no authority.
 
-A whole-row question carries the revision needed for an edit. `select` on a scalar returns the plain value. Select a column before asking for distinct values. A whole-entity `distinct` cannot preserve the required observation.
+A whole-row question carries the revision needed for an edit. A [named view](../../poc/0/relational/tests/tickets.rs) returns a plain value even if it contains the key. `select` on a scalar returns the plain value. Select a column before asking for distinct values. A whole-entity `distinct` cannot preserve the required observation.
 
 ```compile_fail
 use kor_data::Record;
@@ -78,6 +82,10 @@ use linqr::Queryable;
 
 #[derive(Queryable)]
 struct Order { id: i64, units: i64 }
+
+impl kor_data::Entity for Order {
+    const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+}
 
 async fn restock(id: i64) -> Result<(), kor_data::Error> {
     let mut order = Order::require(id).await?;

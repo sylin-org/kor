@@ -8,7 +8,7 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 - `table.verify().await?` checks the physical layout. It accepts a matching table managed outside KoR.
 - `table.verify_with(&policy).await?` also checks the installed writer requirements in the same read snapshot. A missing table, a [different required rule](../../poc/0/relational/tests/approval.rs) or a [different library behind the same name](../../poc/0/marketing/tests/approval.rs) fails the check. Neither verification method creates tables or adopts a legacy table. Opening SQLite can create the database file.
-- `table.ensure().await?` explicitly creates a missing table for a host with no required rules. To install rules from the start use `table.ensure_with(&policy).await?`.
+- `table.ensure().await?` creates or verifies a table with the model’s own requirements. If a host adds rules, [use its combined policy](../../poc/0/relational/tests/tickets.rs) with `table.ensure_with(&policy).await?`. The same distinction applies to related tables, handoff and content maintenance.
 - Reopening an existing managed table checks the mapping and the stored writer requirements. To change a requirement use `table.change_rules(&old, &new).await?`. Audit existing rows separately.
 
 The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
@@ -88,7 +88,7 @@ Implement `Session` for one native connection and pass its opener and dialect to
 
 A worker opens a fresh session on demand. One operation owns the session through commit or rollback. A lost reply after submission can leave the outcome unknown. Reconcile it before retrying. The current implementations have no connection pool or automatic replay.
 
-A managed read places the tenant filter before the caller's window. One data statement retrieves both an editable value and its revision. Scalar projections request only the required columns. Catalog inspection is additional work. Keep the schema stable during reads. The catalog check and data query use separate statements. The current family accepts text, binary values, UUIDs, booleans and integers in the supported signed range. Unsupported shapes fail without an in-memory fallback.
+A managed read places the tenant filter before the caller's window. One data statement retrieves both an editable value and its revision. Scalar and [named projections](../../poc/0/relational/tests/tickets.rs) request only the selected columns. Catalog inspection is additional work. Keep the schema stable during reads. The catalog check and data query use separate statements. The current family accepts text, binary values, UUIDs, booleans, integers in the supported signed range and [unit enum symbols](../../poc/0/relational/tests/symbols.rs). A symbol is stored as its LinqR label. Changing the order changes the writer contract. Reading an unrecognized label fails even for a nullable field. Unsupported shapes fail without an in-memory fallback.
 
 See [the shared checks](../../poc/0/relational/README.md#run-the-checks) and [remaining PoC work](../../docs/plans/prototype.md#p1b--swap-sqlite-and-postgresql).
 

@@ -6,10 +6,24 @@ use std::any::Any;
 /// Query an installation snapshot using LinqR's collection operations.
 pub use linqr::prelude::LinqSource;
 
+/// A result that can be decoded without carrying an entity observation.
+/// Scalar columns and named views opt in. An entity does not become a
+/// detached value just because a query operator dropped its identity.
+pub trait Projection: linqr::FromRow {}
+
+impl<T: linqr::ColumnType> Projection for T {}
+
 /// The fields the author declared, including any excluded from queries.
 /// A store must account for those fields before it offers a complete edit.
 pub trait Entity: linqr::HasKey {
     const DECLARED_FIELDS: &'static [&'static str];
+
+    /// Build just the invariants declared by this model, before an app
+    /// combines them with rules from independent contributors.
+    #[cfg(feature = "policy")]
+    fn model_policy() -> Result<linqr::policy::Policy<Self>, linqr::policy::RuleError> {
+        Ok(linqr::policy::Policy::new())
+    }
 
     /// Whether a field or one of its parents carries `#[protected]`. Use
     /// Rust field names, including those of embedded values. Empty and
@@ -34,7 +48,7 @@ mod identity;
 #[cfg(feature = "entity")]
 pub use identity::{__fresh_id, GeneratedIdentity, Id, RetryIds};
 #[cfg(feature = "entity")]
-pub use macros::{entity, value};
+pub use macros::{entity, value, view};
 #[cfg(feature = "entity")]
 #[doc(hidden)]
 pub mod declared;
@@ -42,7 +56,7 @@ pub mod declared;
 /// Common imports for a domain declaration and its collection queries.
 #[cfg(feature = "entity")]
 pub mod prelude {
-    pub use crate::{Entity, Id, LinqSource, entity, new, value};
+    pub use crate::{Entity, Id, LinqSource, entity, new, value, view};
     pub use linqr::{HasKey, Queryable};
 }
 mod error;

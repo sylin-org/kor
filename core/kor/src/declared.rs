@@ -2,6 +2,7 @@
 //! value knows its own fields, even if LinqR does not query all of them.
 //! Other types contribute one leaf. This keeps scalar aliases transparent
 //! and leaves an unverified nested struct visibly incomplete.
+use linqr::policy::{Policy, RuleError};
 use std::marker::PhantomData;
 
 pub trait Embedded {
@@ -64,5 +65,28 @@ impl<T> Declare for &Field<T> {
 
     fn declare(self, name: &'static str, into: &mut Vec<Vec<&'static str>>) {
         into.push(vec![name]);
+    }
+}
+
+// Resolve at the concrete struct, before a generic application receives T.
+// An entity may have no annotated impl. A second source of local invariants
+// is a conflicting impl, independent of macro expansion order.
+pub trait Invariants: super::Entity {
+    fn invariants() -> Result<Policy<Self>, RuleError>;
+}
+
+pub trait PolicySource<T: super::Entity> {
+    fn local_policy(self) -> Result<Policy<T>, RuleError>;
+}
+
+impl<T: Invariants> PolicySource<T> for &&Field<T> {
+    fn local_policy(self) -> Result<Policy<T>, RuleError> {
+        T::invariants()
+    }
+}
+
+impl<T: super::Entity> PolicySource<T> for &Field<T> {
+    fn local_policy(self) -> Result<Policy<T>, RuleError> {
+        Ok(Policy::new())
     }
 }

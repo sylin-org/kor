@@ -8,8 +8,8 @@ use linqr::exec::{AllOp, Answer, Binding, Dispatch, FirstOp, ObserveRowsFuture, 
 use linqr::monitor::Reporting;
 use linqr::query::ComposeMode;
 use linqr::{
-    BoxFuture, ColumnType, ExecAsync, Fetch, HasKey, LinqSource, Observe, Predicate, Projected,
-    RunFacts, WholeRow,
+    BoxFuture, ExecAsync, Fetch, HasKey, LinqSource, Observe, Predicate, Projected, RunFacts,
+    WholeRow,
 };
 
 use crate::{Error, Record, Row, Tracked};
@@ -151,7 +151,7 @@ impl<T: HasKey> ReadAs<T, T> for WholeRow {
 
 // distinct() switches to Projected even for an unchanged entity. Accepting
 // every FromRow here would silently turn that read into a detached entity.
-impl<T: HasKey, U: ColumnType> ReadAs<T, U> for Projected {
+impl<T: HasKey, U: kor::Projection> ReadAs<T, U> for Projected {
     type Row = U;
     const TRACKED: bool = false;
 

@@ -78,8 +78,11 @@ impl Placement {
 impl<T: HasKey> Table<T> {
     /// Reclaim unused objects in this table's private partitions. This
     /// administrative operation sees all tenants and leaves public files alone.
-    pub async fn reclaim(&self) -> Result<usize, Error> {
-        self.reclaim_with(&Policy::new()).await
+    pub async fn reclaim(&self) -> Result<usize, Error>
+    where
+        T: kor_data::Entity,
+    {
+        self.reclaim_with(&T::model_policy()?).await
     }
 
     /// Check the installed rules before retiring any references.
@@ -89,8 +92,11 @@ impl<T: HasKey> Table<T> {
 
     /// Clean a library that is no longer selected, including unused copies
     /// left behind by a relocation that never committed.
-    pub async fn reclaim_from(&self, library: &Library) -> Result<usize, Error> {
-        self.reclaim_from_with(library, &Policy::new()).await
+    pub async fn reclaim_from(&self, library: &Library) -> Result<usize, Error>
+    where
+        T: kor_data::Entity,
+    {
+        self.reclaim_from_with(library, &T::model_policy()?).await
     }
 
     /// Verify the active policy before collecting an earlier placement.

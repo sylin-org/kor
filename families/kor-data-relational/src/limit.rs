@@ -92,8 +92,13 @@ impl<P: Record, C: Record> Related<P, C> {
     }
 
     /// Create or verify the two bindings together.
-    pub async fn ensure(&self) -> Result<SchemaChange, Error> {
-        self.ensure_with(&Policy::new(), &Policy::new()).await
+    pub async fn ensure(&self) -> Result<SchemaChange, Error>
+    where
+        P: Entity,
+        C: Entity,
+    {
+        self.ensure_with(&P::model_policy()?, &C::model_policy()?)
+            .await
     }
 
     /// Preserve each endpoint's own requirements alongside the shared limit.
@@ -126,8 +131,13 @@ impl<P: Record, C: Record> Related<P, C> {
     }
 
     /// Add the limit to two existing, independently managed tables.
-    pub async fn adopt(&self) -> Result<(), Error> {
-        self.adopt_with(&Policy::new(), &Policy::new()).await
+    pub async fn adopt(&self) -> Result<(), Error>
+    where
+        P: Entity,
+        C: Entity,
+    {
+        self.adopt_with(&P::model_policy()?, &C::model_policy()?)
+            .await
     }
 
     /// Replace both unlinked contracts and recheck every tenant under the

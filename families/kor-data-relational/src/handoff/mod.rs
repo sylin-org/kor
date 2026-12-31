@@ -47,7 +47,7 @@ impl Database {
 impl Handoff {
     /// Keep this table's physical name, keys and reactions.
     pub fn include<T: Entity>(self, table: Table<T>) -> Result<Self, Error> {
-        self.include_with(table, &Policy::new())
+        self.include_with(table, &T::model_policy()?)
     }
 
     /// Recompile the local requirements against both dialects.
@@ -69,7 +69,7 @@ impl Handoff {
         self,
         pair: Related<P, C>,
     ) -> Result<Self, Error> {
-        self.include_related_with(pair, &Policy::new(), &Policy::new())
+        self.include_related_with(pair, &P::model_policy()?, &C::model_policy()?)
     }
 
     /// Retain the individual requirements on both members of the pair.

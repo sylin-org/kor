@@ -2,6 +2,8 @@
 
 The [model](../domain/src/lib.rs) knows about a title and a completion flag. The [rule author](../completion/src/lib.rs) knows when a title is required. A different crate decides where the data lives.
 
+The [support queue](tests/tickets.rs) uses a named predicate on the ticket and in both SQL dialects. It reads a three-field view, edits a tracked ticket and retries a refused assignment. [Stage symbols](tests/symbols.rs) keep their declared names and sort order.
+
 ```rust
 use kor::App;
 use kor::prelude::*;

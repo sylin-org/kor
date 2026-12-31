@@ -6,6 +6,10 @@
 mod discovery;
 #[cfg(feature = "entity")]
 mod entity;
+#[cfg(feature = "entity")]
+mod rules;
+#[cfg(feature = "entity")]
+mod view;
 
 #[cfg(feature = "discovery")]
 /// Compose the active direct contributors of the invoking package.
@@ -22,7 +26,7 @@ pub fn app(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     discovery::app(input)
 }
 
-/// Make a named struct queryable with a conventional identity or its declared key.
+/// Declare a model on a struct, or its queryable predicates on an inherent impl.
 #[cfg(feature = "entity")]
 #[proc_macro_attribute]
 pub fn entity(
@@ -30,10 +34,16 @@ pub fn entity(
     input: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
     syn::parse_macro_input!(options as syn::parse::Nothing);
-    let item = syn::parse_macro_input!(input as syn::ItemStruct);
-    entity::expand(item)
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    match syn::parse_macro_input!(input as syn::Item) {
+        syn::Item::Struct(item) => entity::expand(item),
+        syn::Item::Impl(item) => rules::expand(item),
+        item => Err(syn::Error::new_spanned(
+            item,
+            "expected a named struct or inherent impl",
+        )),
+    }
+    .unwrap_or_else(syn::Error::into_compile_error)
+    .into()
 }
 
 /// Describe a unit enum or an embedded value, including fields excluded from queries.
@@ -46,6 +56,20 @@ pub fn value(
     syn::parse_macro_input!(options as syn::parse::Nothing);
     let item = syn::parse_macro_input!(input as syn::Item);
     entity::value(item)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Project named fields from one model's query proxy.
+#[cfg(feature = "entity")]
+#[proc_macro_attribute]
+pub fn view(
+    model: proc_macro::TokenStream,
+    input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+    let model = syn::parse_macro_input!(model as syn::Path);
+    let item = syn::parse_macro_input!(input as syn::ItemStruct);
+    view::expand(model, item)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

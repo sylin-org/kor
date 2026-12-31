@@ -53,7 +53,44 @@ pub struct Article {
 
 `#[value]` makes a named struct queryable without assigning it an identity. Both attributes retain the author's field paths, including [nested fields excluded from queries](../../poc/0/domain/tests/embedded.rs). A family can check that it accounts for every field before offering an editable record. The relational family handles required embedded values. It still needs a way to distinguish an absent parent from present values with empty children.
 
-Use `#[value]` on a unit enum like [Stage](../../poc/0/domain/src/support.rs) to compare it on a value and in a LinqR collection query. KoR supplies `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Queryable` for that enum. Put `#[value]` above your own `#[derive(...)]` so it can skip traits you already supply. The relational family still needs a mapping for these symbols.
+Use `#[value]` on a unit enum like [Stage](../../poc/0/domain/src/support.rs) to compare it on a value and in a LinqR collection query. KoR supplies `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq` and `Queryable` for that enum. Put `#[value]` above your own `#[derive(...)]` so it can skip traits you already supply. The [relational family](../../poc/0/relational/tests/symbols.rs) stores the LinqR symbol name.
+
+### Write one predicate
+
+```rust
+# #[cfg(feature = "entity")]
+# {
+use kor::prelude::*;
+
+#[entity]
+struct Parcel {
+    id: i64,
+    weight: i64,
+}
+
+#[entity]
+impl Parcel {
+    pub fn heavy(&self) -> bool { self.weight > 20 }
+
+    /// A parcel needs a positive weight.
+    #[must]
+    fn weighed(&self) -> bool { self.weight > 0 }
+}
+
+#[view(Parcel)]
+struct Label { id: i64 }
+
+let parcel = Parcel { id: 12, weight: 23 };
+assert!(parcel.heavy());
+let parcels = vec![parcel];
+let labels = parcels.query(|p| p.heavy()).select(Label::project).all().unwrap();
+assert_eq!(labels[0].id, 12);
+# }
+```
+
+Use `#[entity] impl` for plain `&self` predicates that LinqR can also run as a query. Keep mutations such as [assign](../../poc/0/domain/src/support.rs) in an ordinary `impl`. The predicate works without a host. Put invariants for one model in one annotated block. `#[must]` rejects a failing proposal. `#[should]` reports advice. A bare marker uses the method name as its code and the doc comment as its description. Give an external code explicitly if it must survive renaming, as in `#[must("positive", "Weigh the parcel first.")]`.
+
+`Parcel::model_policy()?` builds the model's checks. [Data](../../pillars/kor-data/README.md#what-participates) combines them with the host's contributions. `#[view(Parcel)]` selects fields by name. For an optional embedded value, use [a dotted source path](../../poc/0/domain/README.md#choose-the-fields-in-a-view) and keep the optional output type.
 
 ### Mark a field for a delivery contributor
 

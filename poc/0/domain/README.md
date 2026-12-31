@@ -151,3 +151,29 @@ cargo build --locked --no-default-features --target wasm32-unknown-unknown
 ```
 
 The [integration tests](tests/identity.rs) check generated keys, supplied identities, borrowed business keys, composite lookups and the same predicate against one value and a collection. The WebAssembly build checks portability at compile time.
+
+## Choose the fields in a view
+
+The [queue](tests/views.rs) asks for `tickets.select(AttentionItem::project)`. A field uses its own name unless you choose a path with `#[select(draft.summary)]`. Rust catches a missing source field at the declaration.
+
+```compile_fail,E0609
+use kor::prelude::*;
+use p1_domain::Todo;
+
+#[view(Todo)]
+struct Card {
+    headline: String,
+}
+```
+
+A view must preserve the source type, including the possibility of a missing value.
+
+```compile_fail,E0271
+use kor::prelude::*;
+use p1_domain::{Agent, Ticket};
+
+#[view(Ticket)]
+struct Owner {
+    assignee: Id<Agent>,
+}
+```

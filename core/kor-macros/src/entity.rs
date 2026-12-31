@@ -3,6 +3,12 @@ use quote::{format_ident, quote};
 use syn::{Error, Fields, ItemStruct, Meta, Result, Token, parse_quote, punctuated::Punctuated};
 
 pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
+    if !item.generics.params.is_empty() {
+        return Err(Error::new_spanned(
+            &item.generics,
+            "declare a concrete entity so its local rules can be bound",
+        ));
+    }
     let name = &item.ident;
     let vis = &item.vis;
     let Fields::Named(fields) = &mut item.fields else {
@@ -98,6 +104,10 @@ pub(super) fn expand(mut item: ItemStruct) -> Result<TokenStream> {
 
         impl ::kor::Entity for #name {
             const DECLARED_FIELDS: &'static [&'static str] = &[#(#declared_fields),*];
+            fn model_policy() -> ::core::result::Result<::linqr::policy::Policy<Self>, ::linqr::policy::RuleError> {
+                use ::kor::declared::PolicySource as _;
+                (&&::kor::declared::field::<#name>()).local_policy()
+            }
             fn is_protected(path: &[&str]) -> bool { (#protection).unwrap_or(false) }
             fn declared_paths() -> ::std::vec::Vec<::std::vec::Vec<&'static str>> { #paths }
         }

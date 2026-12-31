@@ -4,9 +4,16 @@ use futures_executor::block_on;
 use kor::{App, prelude::*};
 use kor_data::{Manage, Record};
 use kor_data_document::{Error, SchemaChange};
-use kor_data_mongodb::mongodb;
+use kor_data_mongodb::{from_client, mongodb};
+use linqr::{
+    Under,
+    entity::ColumnDef,
+    guard::{AccessDecision, ColumnUsage, Guard, GuardContributor, GuardedError, Permit},
+};
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
+use mongodb::event::{EventHandler, command::CommandEvent};
+use mongodb::options::ClientOptions;
 use mongodb::sync::Client;
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -23,6 +30,14 @@ struct Article {
     title: String,
     #[protected]
     draft: Option<Draft>,
+}
+
+#[entity]
+impl Article {
+    #[must]
+    fn titled(&self) -> bool {
+        !self.title.is_empty()
+    }
 }
 
 #[value]
@@ -85,6 +100,110 @@ fn an_embedded_value_cannot_silently_drop_a_field() -> Test {
         db.named_collection::<PartialArticle>("partial_articles"),
         Err(Error::Incomplete)
     ));
+    Ok(())
+}
+
+#[test]
+fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
+    #[view(Article)]
+    struct Preview {
+        title: String,
+        #[select(draft.summary)]
+        excerpt: Option<String>,
+    }
+
+    #[view(Article)]
+    struct WithNote {
+        #[select(draft.note)]
+        excerpt: Option<String>,
+    }
+
+    struct Editor;
+    impl GuardContributor<()> for Editor {
+        fn check_column(&self, column: &ColumnDef, usage: ColumnUsage, _: &()) -> AccessDecision {
+            if usage == ColumnUsage::Project
+                && Article::is_protected(&column.path)
+                && column.path != ["draft", "summary"]
+            {
+                AccessDecision::Deny("private draft".into())
+            } else {
+                AccessDecision::Permit
+            }
+        }
+    }
+
+    let permit = Permit::from_guard(Guard::new().with(Editor), ());
+    let denied = Article::records().under(&permit).select(WithNote::project);
+    assert!(matches!(
+        block_on(denied.all()),
+        Err(GuardedError::Denied(d)) if d.field == "draft.note" && d.usage == ColumnUsage::Project
+    ));
+
+    let mut options = ClientOptions::parse(std::env::var("KOR_TEST_MONGODB")?).run()?;
+    let (send, replies) = std::sync::mpsc::channel();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Succeeded(e) = event
+            && e.command_name == "aggregate"
+        {
+            let _ = send.send(e.reply);
+        }
+    }));
+    let db = from_client(Client::with_options(options)?, "embedded");
+    let stories = db.named_collection::<Article>("stories")?;
+    block_on(stories.ensure())?;
+    let app = App::builder().store(stories).build()?;
+    block_on(app.scope(async {
+        let untitled = Article {
+            id: 1,
+            title: String::new(),
+            draft: None,
+        };
+        let Err(refused) = untitled.upsert().await else {
+            panic!("an upsert skipped the article invariant")
+        };
+        assert!(matches!(refused.reason, kor_data::Error::Rejected(codes) if codes == ["titled"]));
+        for (id, title, draft) in [
+            (
+                1,
+                "First",
+                Some(Draft {
+                    summary: "Release".into(),
+                    note: Some("Private note".into()),
+                }),
+            ),
+            (2, "Second", None),
+        ] {
+            Article {
+                id,
+                title: title.into(),
+                draft,
+            }
+            .save()
+            .await?;
+        }
+        assert!(matches!(
+            Article::records().under(&permit).all().await,
+            Err(GuardedError::Denied(_))
+        ));
+        let items = Article::records()
+            .under(&permit)
+            .order_by(|a| a.id)
+            .select(Preview::project)
+            .all()
+            .await?;
+        assert_eq!(items[0].title, "First");
+        assert_eq!(items[0].excerpt.as_deref(), Some("Release"));
+        assert_eq!(items[1].excerpt, None);
+        Test::Ok(())
+    }))??;
+
+    let reply = replies.try_recv()?;
+    let returned = reply.get_document("cursor")?.get_array("firstBatch")?;
+    assert_eq!(
+        returned[0],
+        Bson::Document(doc! { "c0": "First", "c1": "Release" })
+    );
+    assert!(replies.try_recv().is_err());
     Ok(())
 }
 

@@ -68,6 +68,8 @@ jobs:
               cargo build --locked --workspace --all-features --target wasm32-unknown-unknown
             )
           done
+      - run: cargo +1.89.0 test --locked -p kor --features policy
+      - run: cargo +1.89.0 test --locked -p kor-data --no-default-features
       - run: cargo +1.89.0 test --locked -p kor --features entity
       - name: Compile a domain without a host or a store
         working-directory: poc/0

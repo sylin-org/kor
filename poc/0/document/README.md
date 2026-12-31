@@ -14,7 +14,7 @@ python -B scripts/check_mongodb.py cargo test --locked --manifest-path poc/0/Car
 
 - [Records](tests/records.rs) reuse two independent hosts, two tenants, the same address race, stale edits and permitted key lookups.
 - [Native commands](tests/native.rs) check the actual filter, sort, limit, projected fields and returned data. A denied projection sends no aggregation command.
-- [Embedded values](tests/embedded.rs) check BSON before and after an edit, missing and null values, required children and a refused partial mapping.
+- [Embedded values](tests/embedded.rs) check BSON before and after an edit, missing and null values, required children and a refused partial mapping and an upsert rejected by the model. The projection test inspects the server reply to verify that the private note never reaches the reader.
 - [Catalog drift](tests/catalog.rs) changes a rule argument, removes a required index and disables validation. Each change must stop the incompatible operation.
 
 The [document family](../../../families/kor-data-document/README.md) and [MongoDB adapter](../../../adapters/kor-data-mongodb/README.md) have separate responsibilities. Relational limits, pending work and offline handoff remain separate capabilities.

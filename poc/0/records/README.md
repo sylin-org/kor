@@ -11,6 +11,8 @@ let app = App::builder()
 
 A generic check asks for `rules::<T>()` inside the running scope. Another caller asks which existing rows fail. Both use the same combined policy. The two-host test checks the same value concurrently under different rules, then nests one host in the other. A call after its scope ends cannot recover the old binding.
 
+The [support ticket](tests/model.rs) has its own assignment invariant. A generic host adds a rank requirement in just one application. Both hosts keep the assignment check, and a duplicate fails the build.
+
 Run from this directory. The second pair removes the completion crate from the build.
 
 ```sh

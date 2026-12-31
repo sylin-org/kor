@@ -14,7 +14,7 @@ That's the experience we're designing for KoR. It also gives the person writing 
 - [Watch a queue](poc/0/live/README.md) and [prepare previews](poc/0/previews/README.md). Close the queue. The worker still has a job to do.
 - [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md), [find similar colors](poc/0/colors/README.md) or [search a caption](poc/0/captions/README.md).
 
-These are working Prelude experiments. The support story below also shows proposed syntax for domain methods, reporting and serving an application.
+These are working Prelude experiments. The support story below also shows proposed syntax for subscriptions, reporting and serving an application.
 
 [Build and test KoR](CONTRIBUTING.md#rust-checks) · [Start with a Todo](docs/guides/support.md#save-a-todo) · [Build a capability](#build-something-another-team-can-use) · [Vision](VISION.md) · [Documentation](docs/README.md)
 
@@ -80,7 +80,7 @@ If you take that relay away, which teams lose their last route? `facts.without("
 
 ## Save the first ticket
 
-You can declare the [support model](poc/0/domain/src/support.rs) and use it in memory today. Saving this particular enum to SQL still needs a relational mapping. For a running example with both drivers, start with [Todo](docs/guides/support.md#save-a-todo).
+Declare the [support model](poc/0/domain/src/support.rs) and work with tickets in memory. When you want to keep them, [choose SQLite or PostgreSQL](poc/0/relational/tests/tickets.rs) in the host. Here’s the part a ticket author writes.
 
 ```rust
 use kor::prelude::*;
@@ -120,17 +120,33 @@ impl Ticket {
 }
 ```
 
-The same method works in a unit test, a query and a subscription.
+You can ask about a ticket in a unit test or use the same method to [query a store](poc/0/relational/tests/tickets.rs). The queue needs only three fields.
 
 ```rust
+#[view(Ticket)]
+struct AttentionItem {
+    id: Id<Ticket>,
+    subject: String,
+    priority: u8,
+}
+
 assert!(!ticket.needs_attention());
 
-let count = Ticket::query(|t| t.needs_attention()).count().await?;
+let queue = Ticket::query(|t| t.needs_attention())
+    .select(AttentionItem::project)
+    .all().await?;
+```
+
+To [require an owner](poc/0/domain/src/support.rs) on assigned tickets, mark the check with `#[must]`. A failed save returns the proposed ticket for correction. A contributor can add another requirement without editing this model.
+
+The next step in the design is to keep the answer live.
+
+```rust
 let urgent = Ticket::watch(|t| t.needs_attention());
 urgent.when(add_to_queue).otherwise(remove_from_queue);
 ```
 
-The count answers a one-time question. Declaring the watch opens nothing. The first `when` establishes the starting queue. The [scope running this code](docs/architecture/capability-graph.md#who-owns-a-reaction) keeps listening after the helper returns. Only a subsequent entry calls `add_to_queue`.
+The query answers a one-time question. Declaring the watch opens nothing. The first `when` establishes the starting queue. The [scope running this code](docs/architecture/capability-graph.md#who-owns-a-reaction) keeps listening after the helper returns. Only a subsequent entry calls `add_to_queue`.
 
 A customer reports that deliveries have stopped altogether.
 

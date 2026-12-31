@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::contract;
-use linqr::entity::ColType;
+use linqr::entity::{ColType, ScalarDomain};
 use linqr::{HasKey, policy::Policy};
 use linqr_store::sql::{column_name, table_name};
 
@@ -53,7 +53,7 @@ pub(crate) fn native(ty: ColType, dialect: Dialect) -> Result<String, Error> {
     Ok(match (ty, dialect) {
         (I64 | U64 | Bool, SqliteHeadless) => "INTEGER",
         (Uuid | Bytes, SqliteHeadless) => "BLOB",
-        (Text, SqliteHeadless | Postgres) => "TEXT",
+        (Text | Sym, SqliteHeadless | Postgres) => "TEXT",
         (I64 | U64, Postgres) => "BIGINT",
         (Bool, Postgres) => "BOOLEAN",
         (Uuid, Postgres) => "UUID",
@@ -106,6 +106,18 @@ impl Database {
         for (index, field) in T::schema().columns.iter().enumerate() {
             let name = column_name(field);
             check_name(&name)?;
+            if field.ty == ColType::Sym {
+                // LinqR ranks every label in SQL and decodes by its u16 position.
+                let labels = field.variants.ok_or(Error::Schema)?;
+                if labels.is_empty() || field.domain != ScalarDomain::Enum(labels) {
+                    return Err(Error::Schema);
+                }
+                if labels.len() > usize::from(u16::MAX) + 1
+                    || labels.iter().any(|label| label.contains('\0'))
+                {
+                    return Err(Error::Unsupported);
+                }
+            }
             let key = T::KEY_FIELDS.iter().position(|f| usize::from(f.0) == index);
             if columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
                 || (key.is_some() && field.nullable)
@@ -330,8 +342,11 @@ impl<T: HasKey> Table<T> {
     }
 
     /// Create a missing table or check the existing one. Never rewrite it.
-    pub async fn ensure(&self) -> Result<SchemaChange, Error> {
-        self.ensure_with(&Policy::new()).await
+    pub async fn ensure(&self) -> Result<SchemaChange, Error>
+    where
+        T: kor_data::Entity,
+    {
+        self.ensure_with(&T::model_policy()?).await
     }
 
     /// Install the initial writer requirements or confirm they are unchanged.

@@ -17,7 +17,7 @@ guard = ["linqr/guard"]
 [dependencies]
 futures-lite = { version = "2", optional = true }
 linqr-store = { version = "=0.4.1", default-features = false, optional = true }
-kor = { path = "../../core/kor", default-features = false }
+kor = { path = "../../core/kor", default-features = false, features = ["policy"] }
 linqr = { workspace = true, features = ["policy"] }
 
 [lints]

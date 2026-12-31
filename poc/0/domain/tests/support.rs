@@ -35,6 +35,8 @@ fn assign_a_ticket_before_either_record_is_saved() -> Result<(), linqr::EvalErro
     });
     let id = ticket.id;
     assert!(ticket.needs_attention());
+    let attention = Ticket::rule(|t| t.needs_attention());
+    assert!(attention.matches(&ticket)?);
     assert!(Ticket::is_protected(&["description"]));
     assert!(!Ticket::is_protected(&["subject"]));
 
@@ -43,8 +45,10 @@ fn assign_a_ticket_before_either_record_is_saved() -> Result<(), linqr::EvalErro
     assert_eq!(ticket.assignee, Some(sam.id));
     assert_eq!(ticket.stage, Stage::Assigned);
     assert!(!ticket.needs_attention());
+    assert!(!attention.matches(&ticket)?);
     let queue = vec![ticket];
-    assert_eq!(queue.query(|t| t.stage == Stage::Assigned).count()?, 1);
+    assert_eq!(queue.query(|t| t.assigned()).count()?, 1);
+    assert_eq!(queue.query(|t| t.needs_attention()).count()?, 0);
     assert_eq!(queue.query(|t| t.stage == Stage::Resolved).count()?, 0);
     Ok(())
 }

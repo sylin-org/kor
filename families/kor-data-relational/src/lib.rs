@@ -37,6 +37,7 @@ pub struct Column {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
+    Rules(linqr::policy::RuleError),
     Unique,
     Busy,
     Unavailable,
@@ -131,6 +132,7 @@ impl std::fmt::Display for Error {
             Self::Unique => "An existing row has this key.",
             Self::Busy => "A competing transaction prevented the operation. Retry the whole operation.",
             Self::Unavailable => "Could not access this store. Check its location and credentials.",
+            Self::Rules(error) => return error.fmt(f),
             Self::InvalidValue => "A value is outside the supported column domain.",
             Self::Incomplete => "This mapping cannot preserve every declared field. Check for skipped or unrecognized values.",
             Self::Unsupported => "This operation needs a capability the binding cannot supply.",
@@ -141,7 +143,20 @@ impl std::fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Rules(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<linqr::policy::RuleError> for Error {
+    fn from(error: linqr::policy::RuleError) -> Self {
+        Self::Rules(error)
+    }
+}
 
 impl Database {
     /// Submit a single indivisible operation. Native transaction details stay
