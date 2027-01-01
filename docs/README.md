@@ -6,15 +6,19 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 
 ## Design
 
-**Architectural north star** · [KOR-ADR-019 · Compose decisions from ordinary Rust](architecture/contribution.md), [KOR-ADR-020 · Compose operations before execution](architecture/operations.md) and [KOR-ADR-021 · Choose execution from the requested guarantees](architecture/execution.md). Start here when designing a contributor, a pillar or a new Core mechanism.
+**Architectural north star** · [KOR-ADR-019 · Compose decisions from ordinary Rust](architecture/contribution.md), [KOR-ADR-020 · Compose operations before execution](architecture/operations.md), [KOR-ADR-021 · Choose execution from the requested guarantees](architecture/execution.md) and [KOR-ADR-022 · Make effective decisions understandable and replaceable](architecture/understanding.md). Start here when designing a contributor, a pillar or a new Core mechanism.
 
 - [Who decides?](architecture/ownership.md) traces a request from the author to a native operation. [Developer sovereignty](architecture/developer-sovereignty.md) separates a default from an explicit choice.
 - [Capability graph](architecture/capability-graph.md) follows a module from definition through installation, demand and release. [Capability families](architecture/capability-families.md) explain what adapters inherit.
 - [Open decisions](architecture/open-decisions.md), [scope and destinations](architecture/scope-and-destinations.md) and [tenancy](architecture/tenancy.md) explain how contributors can change where work happens.
-- [Work and outcomes](architecture/work-and-outcomes.md) covers transactions, scope, failure and cleanup.
+- [Work and outcomes](architecture/work-and-outcomes.md) covers transactions, scope, failure and cleanup. [KOR-ADR-023](architecture/observation.md) assigns observation to interested contributors.
 - [Support walkthrough](guides/support.md) and [application experience](guides/application-experience.md) follow one application as it grows.
 
 ## Plans and verification
+
+[Observation mandates](plans/observation.md) follow an interest from installation through login to a confirmed or uncertain effect.
+
+[Three proposed experiments](plans/understanding.md) test whether another author can explain an operation, add semantic search and change an established business rule.
 
 The [provider execution review](study/provider-execution/README.md) follows the [execution mandates](plans/execution.md) from a composed write to native statements, transaction boundaries and recovery after a lost acknowledgement.
 

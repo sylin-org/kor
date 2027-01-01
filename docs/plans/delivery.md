@@ -4,6 +4,8 @@
 
 ## Working goal
 
+**Observation** · [ADR-023](../architecture/observation.md) and the [implementation mandates](observation.md) cover independent interest in Data and Media, startup and session implications, and explicit atomicity.
+
 **Current direction** · [KOR-ADR-019](../architecture/contribution.md) governs the [contributor epic](contributors.md). Media takes a bound renderer. Data uses the selected assembly as a root fact for receiver-only operations.
 
 **Scoped operations** · [KOR-ADR-020](../architecture/operations.md) and the [implementation mandates](operations.md) led to [independent reads and writes, retained layouts and prepared previews](../study/scoped-operations/README.md). [ADR-021](../architecture/execution.md) and the [provider execution review](../study/provider-execution/README.md) revisit which confirmations a caller actually requested.
@@ -13,6 +15,8 @@ KoR is a general-purpose Rust meta-framework. Each milestone asks what an indepe
 The [operation contracts](#m0-contracts) describe the intended behavior. The evidence sections record earlier experiments. The current checkout contains unfinished changes and has not been verified against those contracts. For a fresh assessment, start with the independent review linked above. Record your own predictions before examining the [remaining discrepancies](#review-before-m04). The milestones identify questions and earlier work. Implementation and release decisions remain with the maintainer.
 
 ## Recurring architectural review
+
+[ADR-022](../architecture/understanding.md) applies this review to [three author tasks](understanding.md) covering explanation, independent extension and application evolution.
 
 At each milestone, follow a real request from the first call through each contributor to the final effect. Repeat the review inside each contributor, family and adapter. Record the answers beside the result.
 
