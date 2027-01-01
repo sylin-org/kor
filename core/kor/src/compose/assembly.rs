@@ -3,9 +3,10 @@
 use std::any::Any;
 use std::error::Error;
 use std::panic::Location;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use super::{Catalog, Factory, HeldValue, Input, Need, Provider};
+use super::{Catalog, Factory, Input, Need, Provider};
+use crate::scope::Fact;
 use crate::{AppBuilder, CompositionError, Scope};
 
 /// A borrowed declaration and its position in this application. The same
@@ -19,11 +20,11 @@ pub struct Contribution<'a, T> {
 }
 
 type Cause = Box<dyn Error + Send + Sync>;
-type Collect = dyn Fn(&AppBuilder, &Catalog, &[usize]) -> Result<HeldValue, Cause> + Send + Sync;
+type Collect = dyn Fn(&AppBuilder, &Catalog, &[usize]) -> Result<Fact, Cause> + Send + Sync;
 
 pub(super) struct Assembly {
     collect: Box<Collect>,
-    pub value: OnceLock<HeldValue>,
+    pub value: OnceLock<Fact>,
 }
 
 /// Combine zero or more visible declarations into one owned value at build.
@@ -74,7 +75,9 @@ where
                 }
             })
             .collect::<Vec<_>>();
-        collect(&parts).map(HeldValue::new).map_err(Into::into)
+        collect(&parts)
+            .map(|value| Arc::new(value) as Fact)
+            .map_err(Into::into)
     };
     Provider {
         lifecycle: None,
@@ -89,9 +92,28 @@ where
 }
 
 impl Catalog {
+    pub(super) fn check_context(
+        &self,
+        app: &AppBuilder,
+        id: usize,
+        request: Input,
+    ) -> Result<(), CompositionError> {
+        let input = request.name;
+        let source = self.item(app, id).value::<Provider>();
+        if !source.is_some_and(|p| matches!(p.make, Factory::Assemble(_))) {
+            return Err(CompositionError::NotAssembly { input });
+        }
+        // A removal preview sees the root fact installed by this very request.
+        let facts = &app.root.facts;
+        if !app.built && facts.iter().any(|f| f.as_ref().type_id() == request.id) {
+            return Err(CompositionError::ConflictingContext { input });
+        }
+        Ok(())
+    }
+
     // Only the consuming build reaches this step. A bind or a removal
     // preview can validate the declarations but never calls their author.
-    pub(super) fn assemble(&self, app: &AppBuilder) -> Result<(), CompositionError> {
+    pub(super) fn assemble(&self, app: &mut AppBuilder) -> Result<(), CompositionError> {
         for (id, slot) in self.slots.iter().enumerate() {
             let item = self.item(app, id);
             let Some(Provider {
@@ -111,10 +133,14 @@ impl Catalog {
                         source,
                     }
                 })?;
+            let fact = slot.context.then(|| value.clone());
             assert!(
                 target.value.set(value).is_ok(),
                 "one assembly per installation"
             );
+            if let Some(fact) = fact {
+                app.root.facts.push(fact);
+            }
         }
         Ok(())
     }

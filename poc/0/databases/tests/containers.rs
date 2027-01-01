@@ -120,7 +120,10 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
             let grant = kor::linqr::guard::Permit::unrestricted();
             assert_eq!(
                 base.compare(&grant, |n| n.text).await?,
-                kor_data::Conflict::Compared {proposed:"wrong".into(), current:"archive".into()}
+                kor_data::Conflict::Compared {
+                    proposed: "wrong".into(),
+                    current: "archive".into()
+                }
             );
             partition("2026")
                 .scope(async {
@@ -422,7 +425,7 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     app.scope(at(PRIVATE, "d", "north").verify::<Entry>())
         .await??;
 
-    let archived = app
+    let mut archived = app
         .scope(in_archive(async {
             Entry {
                 id: 7,
@@ -459,9 +462,19 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
             .is_err()
     );
     app.scope(in_archive(archived.save()))
-            .with(home.clone()).with(member("east")).with(Region("us")).await???;
-    assert_eq!(app.scope(in_archive(Entry::require(7)))
-            .with(home.clone()).with(member("east")).with(Region("us")).await???.text, "history");
+        .with(home.clone())
+        .with(member("east"))
+        .with(Region("us"))
+        .await???;
+    assert_eq!(
+        app.scope(in_archive(Entry::require(7)))
+            .with(home.clone())
+            .with(member("east"))
+            .with(Region("us"))
+            .await???
+            .text,
+        "history"
+    );
     // E points to exactly D's address but has no allocation there.
     assert!(
         app.scope(Entry::find(7))
@@ -584,17 +597,18 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         pending.await???;
     }
     let stored = owned
-        .run(|s| s.query("SELECT text FROM entries__k_sbranch_east__k_parchive", &[]))
+        .run(|s| s.query("SELECT __kor_scope_region, text FROM entries__k_sbranch_east__k_parchive ORDER BY __kor_scope_region", &[]))
         .await?;
     assert_eq!(
         stored,
-        [vec![kor_data_relational::Value::Text(
-            "finished in place".into()
-        )]]
+        [("ca", "finished in place"), ("us", "history")].map(|(region, text)| vec![
+            kor_data_relational::Value::Bytes(region.as_bytes().to_vec()),
+            kor_data_relational::Value::Text(text.into()),
+        ])
     );
     assert!(
         matches!(app.scope(in_archive(archived.save())).with(home).with(member("east")).with(Region("ca")).await??,
-        Err(Error::UnknownStore(name)) if name==PRIVATE)
+        Err(kor_data::Refused { reason: Error::UnknownStore(name), .. }) if name==PRIVATE)
     );
     Ok(())
 }

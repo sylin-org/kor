@@ -11,6 +11,7 @@ kor = { workspace = true, features = ["entity","discovery"] }
 kor-data = { workspace = true, features = ["guard", "blob"] }
 
 [dev-dependencies]
+p1-allocation = { path = "../allocation" }
 kor-data-document = { path = "../../../families/kor-data-document" }
 p1-records = { path = "../records", default-features = false }
 p1-domain.workspace = true

@@ -68,7 +68,9 @@ fn the_installed_writer_checks_parameters_and_rejects_earlier_hosts() -> Test {
                 assert!(matches!(failed.reason, Error::Rejected(_)));
                 let mut todo = task("Available", false).save().await?;
                 todo.title = "Reserved".into();
-                assert!(matches!(todo.save().await, Err(Error::Rejected(_))));
+                let refused = todo.save().await.err().expect("reserved title");
+                assert!(matches!(refused.reason, Error::Rejected(codes) if codes == ["reserved"]));
+                assert_eq!(refused.proposal.title, "Reserved");
                 assert_eq!(Todo::require(todo.id).await?.title, "Available");
                 Test::Ok(())
             })

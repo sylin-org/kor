@@ -1,11 +1,11 @@
 //! Resolve the identity of one use before asking a family to choose a layout.
-use crate::{Error, Tenant};
+use crate::{Error, NamePart, Position, Tenant, resource};
 use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Path(Vec<String>);
 
 /// A change to the current partition. Other scope facts are inherited.
@@ -130,49 +130,48 @@ impl<T> Container<T> {
     }
 }
 
-#[derive(Default)]
-struct Mapping {
+struct Mapping<T> {
+    name: Option<&'static str>,
     fields: BTreeMap<&'static str, Arc<Discriminate>>,
     names: BTreeMap<&'static str, (bool, Arc<Resolve>)>,
+    model: PhantomData<fn() -> T>,
 }
 
-struct Binding<T>(Arc<OnceLock<Arc<Mapping>>>, PhantomData<fn() -> T>);
-
-pub(super) fn install<T: 'static>(app: AppBuilder) -> AppBuilder {
-    let slot = Arc::new(OnceLock::new());
-    app.context(Binding::<T>(slot.clone(), PhantomData))
-        .with(assemble(
-            move |parts: &[Contribution<'_, Container<T>>]| {
-                let mut mapping = Mapping::default();
-                for part in parts {
-                    let Container {
-                        name, component, ..
-                    } = part.value;
-                    let duplicate = match component {
-                        Component::Discriminator(value) => {
-                            mapping.fields.insert(name, value.clone()).is_some()
-                        }
-                        Component::Name { by_key, resolve } => mapping
-                            .names
-                            .insert(name, (*by_key, resolve.clone()))
-                            .is_some(),
-                    };
-                    if name.is_empty() || duplicate {
-                        return Err(Error::AmbiguousContainer(std::any::type_name::<T>(), name));
-                    }
+pub(super) fn install<T: crate::Entity>(app: AppBuilder) -> AppBuilder {
+    app.with(assemble(|parts: &[Contribution<'_, Container<T>>]| {
+        let mut mapping = Mapping::<T> {
+            name: resource::resource_name::<T>()?,
+            fields: BTreeMap::new(),
+            names: BTreeMap::new(),
+            model: PhantomData,
+        };
+        for part in parts {
+            let Container {
+                name, component, ..
+            } = part.value;
+            let duplicate = match component {
+                Component::Discriminator(value) => {
+                    mapping.fields.insert(name, value.clone()).is_some()
                 }
-                if mapping
+                Component::Name { by_key, resolve } => mapping
                     .names
-                    .iter()
-                    .any(|(name, (by_key, _))| *by_key && !mapping.fields.contains_key(name))
-                {
-                    return Err(Error::Incompatible);
-                }
-                slot.set(Arc::new(mapping))
-                    .map_err(|_| Error::Incompatible)?;
-                Ok(Binding::<T>(slot.clone(), PhantomData))
-            },
-        ))
+                    .insert(name, (*by_key, resolve.clone()))
+                    .is_some(),
+            };
+            if name.is_empty() || duplicate {
+                return Err(Error::AmbiguousContainer(std::any::type_name::<T>(), name));
+            }
+        }
+        if mapping
+            .names
+            .iter()
+            .any(|(name, (by_key, _))| *by_key && !mapping.fields.contains_key(name))
+        {
+            return Err(Error::Incompatible);
+        }
+        Ok(mapping)
+    }))
+    .context_from::<Mapping<T>>()
 }
 
 type Keys = Arc<[(&'static str, String)]>;
@@ -185,6 +184,8 @@ pub struct Partition {
     pub keys: Keys,
     pub(crate) facts: Keys,
     suffix: String,
+    resource: Option<Arc<resource::ResolvedName>>,
+    path: Option<Arc<Path>>,
     path_start: Option<usize>,
     dedicated: Option<&'static str>,
     owner: Option<String>,
@@ -198,6 +199,8 @@ impl Partition {
             keys: facts.clone(),
             facts,
             suffix: String::new(),
+            resource: None,
+            path: None,
             path_start: None,
             dedicated: None,
             owner: None,
@@ -228,8 +231,7 @@ impl Partition {
                 .collect(),
         );
         shape.facts = Arc::default();
-        shape.add_path()?;
-        Ok(Some(shape))
+        mapping.resolve(shape).map(Some)
     }
 
     fn add_path(&mut self) -> Result<(), Error> {
@@ -237,6 +239,9 @@ impl Partition {
             for part in &path.0 {
                 self.path_start.get_or_insert(self.suffix.len());
                 self.component("p", None, part)?;
+            }
+            if !path.0.is_empty() {
+                self.path = Some(path);
             }
         }
         Ok(())
@@ -247,6 +252,7 @@ impl Partition {
     pub(crate) fn different_path_only(&self, other: &Self) -> bool {
         fn without_path(partition: &Partition) -> Partition {
             let mut base = partition.clone();
+            base.path = None;
             if let Some(start) = base.path_start.take() {
                 base.suffix.truncate(start);
             }
@@ -280,10 +286,36 @@ impl Partition {
     /// Return a distinct name even on a provider with case-insensitive identifiers.
     /// The family checks its own length and character limits before dispatch.
     pub fn relation(&self, base: &str, fixed: bool) -> Result<String, Error> {
+        self.identifier(base, fixed, '_')
+    }
+
+    /// Contributions in effective order, with declaration sites for an explanation.
+    pub fn name_parts(&self) -> &[NamePart] {
+        self.resource.as_ref().map_or(&[], |r| &r.names)
+    }
+
+    /// Join this family's chosen base name with the resolved name parts.
+    pub fn identifier(&self, base: &str, fixed: bool, separator: char) -> Result<String, Error> {
         if base.to_ascii_lowercase().contains("__k_") || (fixed && self.has_name()) {
             return Err(Error::Incompatible);
         }
+        if !fixed
+            && let Some(resource) = &self.resource
+            && let Some(name) = resource.render(base, separator, self.path())
+        {
+            return Ok(name);
+        }
         Ok(format!("{base}{}", self.suffix))
+    }
+
+    /// The declared portable model name. A native override can take precedence.
+    pub fn resource_name(&self) -> Option<&'static str> {
+        self.resource.as_ref().and_then(|r| r.name)
+    }
+
+    /// Ordered path before family encoding.
+    pub fn path(&self) -> &[String] {
+        self.path.as_ref().map_or(&[], |p| &p.0)
     }
 
     fn discharge(&mut self, axis: &'static str) -> Result<(), Error> {
@@ -365,12 +397,8 @@ pub fn ownership(axis: &str, value: &str) -> Result<String, Error> {
     Ok(format!("{}:{axis}{value}", axis.len()))
 }
 
-fn mapping<T: 'static>() -> Result<Arc<Mapping>, Error> {
-    if Scope::current().map_err(Error::Scope)?.is_closed() {
-        return Err(Error::Scope(ScopeError::Closed));
-    }
-    let binding = Scope::get::<Binding<T>>().map_err(Error::Scope)?;
-    binding.0.get().cloned().ok_or(Error::NoSource)
+fn mapping<T: 'static>() -> Result<Arc<Mapping<T>>, Error> {
+    crate::assembled::<T, _>(Error::NoSource)
 }
 
 pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
@@ -398,7 +426,7 @@ pub(super) fn explicit<T: 'static>(keys: Vec<(&'static str, String)>) -> Result<
     mapping.resolve(Partition::new(None, keys))
 }
 
-impl Mapping {
+impl<T> Mapping<T> {
     fn resolve(&self, mut partition: Partition) -> Result<Partition, Error> {
         // Every author sees the same facts before any are discharged.
         let mut active = Vec::new();
@@ -413,6 +441,19 @@ impl Mapping {
             }
             partition.component(if by_key { "s" } else { "n" }, Some(name), &value)?;
         }
+        let mut resolved = resource::resolve()?;
+        resolved.name = self.name;
+        resolved.legacy = !partition.suffix.is_empty();
+        for part in &resolved.names {
+            let tag = match part.position {
+                Position::Prefix => "b",
+                Position::Suffix => "a",
+            };
+            partition.component(tag, None, &part.value)?;
+        }
+        if resolved.name.is_some() || !resolved.names.is_empty() {
+            partition.resource = Some(Arc::new(resolved));
+        }
         partition.add_path()?;
         Ok(partition)
     }
@@ -424,6 +465,7 @@ pub fn uses_containers<T: 'static>() -> Result<bool, Error> {
     let mapping = mapping::<T>()?;
     Ok(!mapping.fields.is_empty()
         || !mapping.names.is_empty()
+        || resource::varies()?
         || Scope::get::<Path>().is_ok_and(|path| !path.0.is_empty()))
 }
 

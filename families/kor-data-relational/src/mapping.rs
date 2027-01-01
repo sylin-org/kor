@@ -76,8 +76,16 @@ impl Database {
     /// Map a model using its conventional name or the declared relational name.
     pub fn table<T: kor_data::Entity>(&self) -> Result<Table<T>, Error> {
         let schema = T::schema();
-        let mut table = self.named_table::<T>(table_name(schema))?;
-        table.fixed = schema.note(linqr_store::sql::OWNER, "table").is_some();
+        let fixed = schema.note(linqr_store::sql::OWNER, "table").is_some();
+        let mut name = table_name(schema);
+        if !fixed
+            && let Some(logical) =
+                kor_data::provider::resource_name::<T>().map_err(|_| Error::Schema)?
+        {
+            name = logical.rsplit('.').next().unwrap().to_owned();
+        }
+        let mut table = self.named_table::<T>(name)?;
+        table.fixed = fixed;
         Ok(table)
     }
 
@@ -435,11 +443,17 @@ impl<T: HasKey> Table<T> {
     }
 
     pub(crate) fn can_enlist(&self) -> bool {
-        #[cfg(feature="blob")]
-        if self.placements.iter().any(crate::content::Placement::external_io) {
+        #[cfg(feature = "blob")]
+        if self
+            .placements
+            .iter()
+            .any(crate::content::Placement::external_io)
+        {
             return false;
         }
-        self.reactions.iter().all(|reaction| reaction.transition == kor_data::Transition::WhileMatching)
+        self.reactions
+            .iter()
+            .all(|reaction| reaction.transition == kor_data::Transition::WhileMatching)
     }
 
     pub(crate) fn has_auxiliary(&self) -> bool {

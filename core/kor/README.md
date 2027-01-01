@@ -555,6 +555,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Build calls the function once per installation, even if nobody requests the menu. Keep it free of side effects. A failure stops the build before any `Lifecycle::installed` callback runs. Retrieve the contributor's error through `std::error::Error::source`. On success, a caller borrows the result as `&Menu`. Adding another format requires a new composition.
 
+If an operation has no menu parameter, add `.context_from::<Menu>()` to the builder. Inside the operation, `Scope::get::<Menu>()?` returns a shared handle to the same menu a bound consumer borrows. With several offers, use `.select::<Menu>("imports")` to choose a named assembly. Build rejects a hidden, ambiguous, deferred or runtime source and a competing root `.context(menu)`. Assembly alone gives no scope access.
+
+Installation callbacks and new operations inherit the result. A scope captured before build keeps its old facts. A nested `.with(other_menu)` shadows the scoped menu while the bound consumer keeps the selected one. Keep mandatory rules behind a private type and prevent callers from replacing them.
+
 Use `provide` for ordinary work on demand. A parameter of type `Vec<&Format>` receives all visible sources, including runtime providers, and requires at least one. Use `assemble` when the declarations themselves must form a valid set before the application starts.
 
 ## Review choices before installation

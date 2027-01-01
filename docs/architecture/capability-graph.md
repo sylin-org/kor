@@ -10,7 +10,11 @@ This graph traces who supplies a decision and which operations use it. [Core](..
 
 ## From availability to an operation
 
-[KOR-ADR-019](contribution.md) guides new composition work. A visible declaration, a selected assembly and a fact in the executing scope are three different things. A bound consumer can receive the assembly and read the current facts. A receiver-only operation has no such argument. The [bridge investigation](../study/2027-01-01-architecture-review/bridge.md) tests how it can share that selection without activating providers or exporting local declarations.
+[KOR-ADR-019](contribution.md) guides new composition work. A visible declaration, a selected assembly and a fact in the executing scope are three different things. A bound consumer can receive the assembly and read the current facts. A receiver-only operation has no such argument. The [bridge investigation](../study/2027-01-01-architecture-review/bridge.md) explains why independent copies could disagree.
+
+The root can now request `context_from::<T>()`. [Validation](../../core/kor/src/compose/catalog.rs) requires a single fixed visible assembly. [Build](../../core/kor/src/compose/assembly.rs) shares that allocation with the root before installation callbacks. A repeated request selects the same fact. A competing root fact is an error. LinqR can query `app.capabilities().query(|c| c.context)` to see these selections. Visibility, startup and runtime demand remain separate.
+
+A nested fact of the same type shadows a scoped read without changing a bound input. A captured pre-build scope keeps its snapshot. Use private types for invariant state. [Data](../../pillars/kor-data/src/lib.rs) also checks the registration identity of public model rules. [Media](../../pillars/kor-media/src/previews.rs) takes a bound renderer and reads only the display at use.
 
 A module can remain installed for the life of the host while its list of resources changes. One resource can serve many sessions. One session can need several resources. Core supplies installation, scope, demand and ownership. The [owner of each decision](open-decisions.md#give-a-decision-an-owner) supplies its convention and interprets contributions.
 

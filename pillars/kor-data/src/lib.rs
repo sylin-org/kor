@@ -10,6 +10,7 @@ pub mod provider;
 mod query;
 mod reaction;
 mod record;
+mod resource;
 mod retention;
 mod route;
 mod transaction;
@@ -20,7 +21,9 @@ mod watch;
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
 pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers, with};
-pub use databases::{Database, DatabaseLocation, Databases, Model, manage, module};
+pub use databases::{
+    Database, DatabaseLocation, Databases, Model, Resource, manage, module, resource, source,
+};
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError, Reference};
 pub use query::Records;
@@ -29,6 +32,7 @@ pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_match
 pub use record::Conflict;
 pub use record::{Error, FindMany, Record, Refused, Tenant};
 use record::{Row, fetch};
+pub use resource::{NamePart, Position, ResourcePart, prefix, suffix};
 pub use retention::{Retention, RetentionAction, retains};
 pub use route::{Placement, Store, Stores, uses_named_stores};
 #[cfg(feature = "watch")]
@@ -36,7 +40,8 @@ pub use watch::WatchQuery;
 
 use std::any::type_name;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::marker::PhantomData;
+use std::sync::Arc;
 
 use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
 use linqr::HasKey;
@@ -67,19 +72,22 @@ pub trait Manage {
     ) -> Self;
 }
 
-// A build creates a fresh slot for each registration. The assembly supplies
-// the same immutable policy to both constructor inputs and running scopes.
-struct Binding<T: HasKey>(Arc<OnceLock<Arc<Policy<T>>>>);
+// Visible even in a scope captured before build. A public Rules value can
+// outlive its host, so require the identity of this private registration.
+struct Registration<T>(Arc<()>, PhantomData<fn() -> T>);
 
 /// Borrow the policy assembled for this model as an application input.
 /// An independently supplied `Arc<Policy<T>>` remains a different input.
-pub struct Rules<T: HasKey>(Arc<Policy<T>>);
+pub struct Rules<T: HasKey> {
+    policy: Arc<Policy<T>>,
+    registration: Arc<()>,
+}
 
 impl<T: HasKey> std::ops::Deref for Rules<T> {
     type Target = Policy<T>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.policy
     }
 }
 
@@ -126,18 +134,19 @@ impl Manage for AppBuilder {
 
     #[track_caller]
     fn manage<T: Entity>(self) -> Self {
-        let binding = Arc::new(OnceLock::new());
-        retention::install::<T>(container::install::<T>(self))
-            .context(Binding::<T>(binding.clone()))
+        let registration = Arc::new(());
+        retention::install::<T>(container::install::<T>(resource::install(self)))
+            .context(Registration::<T>(registration.clone(), PhantomData))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
                 let combined = parts
                     .iter()
                     .try_fold(T::model_policy()?, |rules, part| rules.and(part.value))?;
-                let rules = Arc::new(combined);
-                assert!(binding.set(rules.clone()).is_ok(), "assembled twice");
-                Ok::<_, RuleError>(Rules(rules))
+                Ok::<_, RuleError>(Rules {
+                    policy: Arc::new(combined),
+                    registration: registration.clone(),
+                })
             }))
-            .require::<Rules<T>>()
+            .context_from::<Rules<T>>()
     }
 }
 
@@ -148,9 +157,24 @@ pub fn rules<T: HasKey>() -> Result<Arc<Policy<T>>, AccessError> {
     if scope.is_closed() {
         return Err(AccessError::Scope(ScopeError::Closed));
     }
-    let binding =
-        Scope::get::<Binding<T>>().map_err(|_| AccessError::Unmanaged(type_name::<T>()))?;
-    binding.0.get().cloned().ok_or(AccessError::Unbuilt)
+    let registration =
+        Scope::get::<Registration<T>>().map_err(|_| AccessError::Unmanaged(type_name::<T>()))?;
+    let rules = Scope::get::<Rules<T>>().map_err(|_| AccessError::Unbuilt)?;
+    if !Arc::ptr_eq(&registration.0, &rules.registration) {
+        return Err(AccessError::ForeignRules(type_name::<T>()));
+    }
+    Ok(rules.policy.clone())
+}
+
+// A scope captured before build has the registration but no assembly results.
+fn assembled<T: 'static, A: Send + Sync + 'static>(unbuilt: Error) -> Result<Arc<A>, Error> {
+    if Scope::current().map_err(Error::Scope)?.is_closed() {
+        return Err(Error::Scope(ScopeError::Closed));
+    }
+    match Scope::get::<A>() {
+        Err(ScopeError::Missing { .. }) if Scope::get::<Registration<T>>().is_ok() => Err(unbuilt),
+        result => result.map_err(Error::Scope),
+    }
 }
 
 /// The caller needs a live application that has registered the model.
@@ -160,6 +184,7 @@ pub enum AccessError {
     Scope(ScopeError),
     Unmanaged(&'static str),
     Unbuilt,
+    ForeignRules(&'static str),
 }
 
 impl fmt::Display for AccessError {
@@ -171,6 +196,9 @@ impl fmt::Display for AccessError {
                 "Register {model} with .manage::<{model}>() before building the app."
             ),
             Self::Unbuilt => f.write_str("Build the application before asking for its data rules."),
+            Self::ForeignRules(model) => {
+                write!(f, "The rules for {model} belong to another registration.")
+            }
         }
     }
 }

@@ -1,13 +1,14 @@
 //! Resolve a model's source once, before a provider prepares any work.
 use crate::{
     Error, Manage,
+    databases::{Allocation, allocation, host_default},
     provider::{Partition, Read, Write},
     record::Source,
 };
 use kor::{AppBuilder, Contribution, Entity, Scope, assemble};
 use linqr::HasKey;
 use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// A name for a record store. Supply one on a request with
 /// `app.scope(work).with(store)` to choose explicitly for that work.
@@ -120,10 +121,11 @@ impl<T: HasKey> Stores<T> {
     }
 
     fn check(
-        &self,
-        defaults: &[Contribution<'_, crate::Database>],
-    ) -> Result<Option<Store>, Error> {
-        let default = crate::databases::host_default(defaults)?;
+        self: &Arc<Self>,
+        parts: &[Contribution<'_, crate::Database>],
+    ) -> Result<Sources<T>, Error> {
+        let default = host_default(parts)?;
+        let allocation = allocation(parts)?;
         if self.repeated {
             return Err(Error::AmbiguousStore);
         }
@@ -133,19 +135,21 @@ impl<T: HasKey> Stores<T> {
             }
         }
         let first = self.entries.first().ok_or(Error::NoSource)?;
-        if let Some(name) = self.model.clone() {
+        let fallback = if let Some(name) = self.model.clone().or(default) {
             self.source(&name)?;
-            Ok(Some(name))
-        } else if let Some(name) = default {
-            self.source(&name)?;
-            Ok(Some(name))
+            Some(name)
         } else if self.entries.len() == 1 {
-            Ok(Some(first.0.clone()))
-        } else if self.place.is_some() {
-            Ok(None)
+            Some(first.0.clone())
+        } else if self.place.is_some() || allocation.is_some() {
+            None
         } else {
-            Err(Error::AmbiguousStore)
-        }
+            return Err(Error::AmbiguousStore);
+        };
+        Ok(Sources::Named {
+            stores: self.clone(),
+            fallback,
+            allocation,
+        })
     }
 
     #[track_caller]
@@ -154,59 +158,63 @@ impl<T: HasKey> Stores<T> {
         T: Entity,
     {
         let stores = Arc::new(self);
-        let slot = Arc::new(OnceLock::new());
         builder
             .manage::<T>()
-            .context(Sources::<T>::Named(slot.clone()))
             .with(assemble(
-                move |defaults: &[Contribution<'_, crate::Database>]| {
-                    let bindings = Arc::new(Bindings {
-                        fallback: stores.check(defaults)?,
-                        stores: stores.clone(),
-                    });
-                    assert!(
-                        slot.set(bindings.clone()).is_ok(),
-                        "one assembly per store set"
-                    );
-                    Ok::<_, Error>(bindings)
-                },
+                move |parts: &[Contribution<'_, crate::Database>]| stores.check(parts),
             ))
+            .context_from::<Sources<T>>()
     }
-}
-
-pub(super) struct Bindings<T: HasKey> {
-    stores: Arc<Stores<T>>,
-    fallback: Option<Store>,
 }
 
 pub(super) enum Sources<T: HasKey> {
     Fixed(Arc<Source<T>>),
     Configured(crate::databases::Model<T>),
-    Named(Arc<OnceLock<Arc<Bindings<T>>>>),
+    Named {
+        stores: Arc<Stores<T>>,
+        fallback: Option<Store>,
+        allocation: Option<Allocation>,
+    },
 }
 
 impl<T: HasKey> Sources<T> {
-    pub(super) fn select(
-        &self,
-        partition: &mut Partition,
-    ) -> Result<Arc<Source<T>>, Error> {
-        let requested = Scope::get::<Store>().ok().map(|s| (*s).clone());
-        let bindings = match self {
-            Self::Configured(model) => return model.select(partition, requested),
-            Self::Named(slot) => slot.get().ok_or(Error::NoSource)?,
+    pub(super) fn select(&self, partition: &mut Partition) -> Result<Arc<Source<T>>, Error> {
+        let request = Scope::get::<Store>().as_deref().ok().cloned();
+        match self {
+            Self::Configured(model) => model.select(partition, request),
+            Self::Named {
+                stores,
+                fallback,
+                allocation,
+            } => {
+                let request = requested(allocation.as_ref(), request)?;
+                let name = decide(stores.place.as_deref(), partition, request)?
+                    .or_else(|| fallback.clone())
+                    .ok_or(Error::AmbiguousStore)?;
+                stores.source(&name)
+            }
             Self::Fixed(source) => {
-                if let Some(name) = requested {
+                if let Some(name) = request {
                     return Err(Error::UnknownStore(name));
                 }
-                return Ok(source.clone());
+                Ok(source.clone())
             }
-        };
-        let stores = &bindings.stores;
-        let name = decide(stores.place.as_deref(), partition, requested)?
-            .or_else(|| bindings.fallback.clone())
-            .ok_or(Error::AmbiguousStore)?;
-        stores.source(&name)
+        }
     }
+}
+
+pub(super) fn requested(
+    allocation: Option<&Allocation>,
+    request: Option<Store>,
+) -> Result<Option<Store>, Error> {
+    let Some(read) = allocation else {
+        return Ok(request);
+    };
+    let required = read()?;
+    if request.is_some_and(|name| name != required) {
+        return Err(Error::StoreDenied);
+    }
+    Ok(Some(required))
 }
 
 pub(crate) fn decide(

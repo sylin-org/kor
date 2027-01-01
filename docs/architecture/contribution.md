@@ -1,6 +1,8 @@
 # KOR-ADR-019 · Compose decisions from ordinary Rust
 
-**Accepted by the maintainer on 2027-01-01.** This is the architectural direction for the [contributor epic](../plans/contributors.md). Apply it under the [ten founding laws](../../VISION.md#ten-founding-laws). The examples describe the desired author experience. Exact pillar APIs and the [assembly and scope experiment](../study/2027-01-01-architecture-review/bridge.md) remain open.
+**Accepted by the maintainer on 2027-01-01.** This is the architectural direction for the [contributor epic](../plans/contributors.md). Apply it under the [ten founding laws](../../VISION.md#ten-founding-laws). The examples describe the desired author experience. See the [capability graph](capability-graph.md#from-availability-to-an-operation) for the implemented bridge and the epic for its evidence and limits.
+
+[KOR-ADR-020](operations.md) extends this decision to scoped operations, the lifetime of derived answers and ownership of assets. See the [implementation mandates](../plans/operations.md) for the next experiments.
 
 ## Decision
 
@@ -92,4 +94,4 @@ Media intersects limits and selects an eligible encoder. Data orders and renders
 - **Ask questions of the same evidence.** Core knows placement, visibility and dependencies. The pillar knows whether a codec preserves transparency or an identifier is legal. LinqR can query these descriptions for execution, preflight, tests and administration. An inventory can include dormant or local offers. Eligibility and authority still apply.
 - **Explain the actual decision.** Preserve relevant declaration origins and effective inputs where useful. Show which ceiling constrained a preview or which convention supplied a separator. Redact sensitive values. A closure's internal scope reads do not automatically become graph edges.
 - **Cache only demonstrated work.** A recipient can reuse a plan and, when measured, memoize by effective participating inputs and their validity. A language change need not invalidate a table name. A changed partition or encoder may. A connection, an identifier and encoded bytes have different ownership and invalidation rules.
-- **Test removal and reuse.** Remove the integration and account for the reads, fields, work and dependencies that disappear. Existing stored data may still require a compatible mapping or explicit migration. Follow the same decision through a second independently authored consumer. Repeat after the motivating application disappears.
+- **Test removal and reuse.** Remove the integration and account for the reads, fields, work and dependencies that disappear. Existing assets remain with their governing configuration. Access from another environment requires an authorized choice. Follow the same decision through a second independently authored consumer. Repeat after the motivating application disappears.

@@ -238,7 +238,9 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
         }
         .upsert()
         .await?;
-        assert!(matches!(edit.save().await, Err(kor_data::Error::Conflict)));
+        let refused = edit.insert().await.err().expect("key is occupied");
+        assert!(matches!(refused.reason, kor_data::Error::Conflict));
+        let edit = refused.proposal;
         assert!(matches!(
             edit.compare(&permit, WithNote::project).await?,
             Conflict::Unavailable
@@ -281,7 +283,21 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
             edit.draft.as_ref().unwrap().note.as_deref(),
             Some("Private note")
         );
-        assert!(matches!(edit.save().await, Err(kor_data::Error::Conflict)));
+        let refused = edit
+            .insert()
+            .await
+            .err()
+            .expect("comparison did not release the key");
+        assert!(matches!(refused.reason, kor_data::Error::Conflict));
+        assert_eq!(
+            Article::records()
+                .under(&permit)
+                .order_by(|a| a.id)
+                .select(|a| a.title)
+                .all()
+                .await?,
+            ["Published", "Second"]
+        );
         Test::Ok(())
     }))??;
     Ok(())
@@ -318,7 +334,11 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
         };
         let mut saved = block_on(app.scope(article.save()))??;
         let before = inspect()?;
-        assert_eq!(before.get_document("left")?.get_i64("revision")?, 1);
+        assert!(before.get_document("left")?.is_empty());
+        assert_eq!(
+            before.get_document("right")?.get_str("title")?,
+            "First title"
+        );
         saved.title = "Second title".into();
         block_on(app.scope(saved.save()))??;
         before.get_object_id("_id")?
@@ -333,9 +353,7 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
     assert_eq!(draft.note.as_deref(), Some(""));
     let after = inspect()?;
     assert_eq!(after.get_object_id("_id")?, original_id);
-    let left = after.get_document("left")?;
-    assert!(!left.contains_key("tenant"));
-    assert_eq!(left.get_i64("revision")?, 2);
+    assert!(after.get_document("left")?.is_empty());
     let right = after.get_document("right")?;
     assert_eq!(right.get_i64("id")?, 7);
     assert_eq!(right.get_str("title")?, "Second title");
@@ -344,10 +362,7 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
     assert_eq!(stored.get_str("note")?, "");
 
     // Seed native BSON representations independently of the managed encoder.
-    let update = |mut change: Document| {
-        change.insert("$inc", doc! { "left.revision": 1_i64 });
-        native.update_one(doc! { "_id": original_id }, change).run()
-    };
+    let update = |change: Document| native.update_one(doc! { "_id": original_id }, change).run();
     let invalid = update(doc! { "$set": { "right.draft": {} } }).unwrap_err();
     assert!(matches!(
         invalid.kind.as_ref(),

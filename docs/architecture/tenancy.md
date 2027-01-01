@@ -2,7 +2,7 @@
 
 [Law nine](../../VISION.md#open-decisions-in-practice) · [Contributor decisions](open-decisions.md#let-a-session-establish-scope) · [Capability graph](capability-graph.md#from-availability-to-an-operation)
 
-**Design target, awaiting an end-to-end test.** A solution owner can offer an existing application to several customers without asking its author to change anything. The optional Tenancy contributor integrates the solution's control plane with the environment in which the application runs.
+**Design target with a focused placement proof.** A solution owner can offer an existing application to several customers without asking its author to change anything. The optional Tenancy contributor integrates the solution's control plane with the environment in which the application runs.
 
 ```rust
 todo.save().await?;
@@ -101,5 +101,7 @@ The same session can select a shared object store with a restricted path, a priv
 Freeze the baseline application, including its manifest, settings and tests. Change only solution composition and control-plane data. Run it standalone, serve concurrent customers with different allocations, then run it standalone again on fresh storage. The application diff must be empty. Inspect the resulting stores and operations to prove isolation and the absence of any tenancy work when omitted. Removing a contributor never makes previously scoped records public. Existing data requires an explicit handoff before changing its ownership.
 
 [Prelude settings](../../core/kor/README.md#resolve-a-setting) already work without TOML. Supplying those same settings from sign-in is a design requirement. The keys above illustrate the contract.
+
+The [allocation crate](../../poc/0/allocation/README.md) exercises part of this contract on [SQLite](../../poc/0/databases/tests/resources.rs) and [MongoDB](../../poc/0/document/tests/resources.rs). It starts after membership verification. The solution resolves a store and layout independently, checks the effective assignment and supplies a scoped destination and optional prefix. The host owns the connection details. The same models and saves run without the module. Provisioning a real control plane, changing live credentials and freezing a whole application remain outside that proof.
 
 [SQL placement](../../poc/0/databases/tests/containers.rs) and [document partitions](../../poc/0/document/tests/partitions.rs) exercise explicit choices. The [branch example](../../poc/0/branches/src/lib.rs) still wires requirements per model. [Data](../../pillars/kor-data/src/record.rs) and [Vector](../../families/kor-data-vector/src/lib.rs) retain legacy tenant assumptions that need removal. The [delivery plan](../plans/delivery.md#milestone-5--add-identity-storage-and-optional-integrations) calls for a separate demonstration of control-plane integration and a fully unchanged application.

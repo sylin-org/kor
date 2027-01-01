@@ -112,6 +112,20 @@ impl kor_data::provider::Database for Database {
         Ok(table)
     }
 
+    fn identifier<T: kor_data::Entity>(
+        binding: &Self::Binding<T>,
+        partition: &kor_data::provider::Partition,
+    ) -> Result<Option<String>, kor_data::Error> {
+        partition.relation(binding.name(), binding.fixed).map(Some)
+    }
+
+    fn identifier_key(&self, name: Arc<str>) -> Arc<str> {
+        if self.dialect == Dialect::SqliteHeadless && name.bytes().any(|c| c.is_ascii_uppercase()) {
+            return name.to_ascii_lowercase().into();
+        }
+        name
+    }
+
     fn catalog<T: kor_data::Entity>(
         binding: Self::Binding<T>,
     ) -> Result<Box<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {

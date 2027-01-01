@@ -2,7 +2,7 @@
 //! member's identity. Keep these inputs out of the scope used for live reads.
 use super::{Databases, Instance, Model};
 use crate::provider::{Catalog, Partition};
-use crate::route::{Sources, decide};
+use crate::route::{Sources, decide, requested};
 use crate::{Entity, Error, Store, container, rules};
 use kor::Scope;
 use linqr::policy::Policy;
@@ -66,10 +66,12 @@ impl DatabaseLocation<'_> {
         instance: &Instance,
         model: &Model<T>,
     ) -> Result<(Box<dyn Catalog<T>>, Partition), Error> {
-        let host = model.databases.get().ok_or(Error::NoSource)?;
+        let configured = Scope::get::<super::Configured>().map_err(Error::Scope)?;
+        let host = &configured.0;
         if !Arc::ptr_eq(&host.inventory, &self.db.inventory) {
             return Err(Error::Incompatible);
         }
+        let request = requested(host.allocation.as_ref(), Some(self.store.clone()))?;
         let shape = if self.keys.is_empty() && model.place.is_none() {
             let mut shape = Partition::declared::<T>()?.ok_or(Error::IncompleteCoverage)?;
             if let Some((axis, value)) = &instance.owner {
@@ -80,7 +82,7 @@ impl DatabaseLocation<'_> {
             let mut keys = self.keys.clone();
             keys.sort_unstable_by_key(|(name, _)| *name);
             let mut partition = container::explicit::<T>(keys)?;
-            decide(model.place.as_deref(), &partition, Some(self.store.clone()))?;
+            decide(model.place.as_deref(), &partition, request)?;
             if let Some((axis, value)) = &instance.owner {
                 partition.dedicate(axis, value)?;
             }

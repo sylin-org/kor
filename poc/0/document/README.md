@@ -2,7 +2,7 @@
 
 The [application cases](../records/src/lib.rs) target [SQLite and PostgreSQL](../relational/README.md) and [MongoDB](tests/records.rs). The fixtures select the store, prepare the schema and supply an executor. The cases use the resulting applications.
 
-**Unverified during the API change.** Discovery still calls a removed method on the model. Embedded and partition tests still expect metadata that the adapter no longer writes. The following list describes what to check when the fixtures are updated.
+The [record contract](../../../docs/plans/delivery.md#m0-contracts) chooses a destination when the operation runs. A complete read returns an ordinary entity. Saving it in another partition writes there. Use `insert` to require an unused key and recover the proposal if the key is occupied.
 
 ## Run the checks
 
@@ -14,7 +14,10 @@ python -B scripts/check_mongodb.py cargo +1.89.0 test --locked --manifest-path p
 python -B scripts/check_mongodb.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p1-document
 ```
 
+## What the tests cover
+
 - [Discovery](tests/discovery.rs) uses a direct MongoDB dependency and connection settings to save, edit and read a memo.
+- [Resource selection](tests/resources.rs) supplies `source` and `prefix` from one scoped allocation. In `partition("cold_storage")`, a shared database uses `companya#data.schedule.todo#cold_storage`. A dedicated database and a host without the integration both use `data.schedule.todo#cold_storage` in different databases. The test checks preparation, verification, repeated reads, stored BSON and unique indexes. Missing facts, conflicting choices and a retired destination must fail even when the default contains a matching key.
 - [Partitions](tests/partitions.rs) reuse one ID in nested collections, inspect native documents and indexes, and exercise shared and separate collections in one host. A branch key remains active in both.
 - [Owner inspection](tests/partitions.rs) checks fresh, scoped and archive collections without a member's identity. Missing storage stays absent. The layout can still pass after a writer contract disappears, while checks that require the contract fail.
 - [Records](tests/records.rs) cover independent hosts, permitted lookups and competing claims for one unique address. A save can replace a live value. An insert must refuse an occupied key. The document family currently refuses permanent deletion.

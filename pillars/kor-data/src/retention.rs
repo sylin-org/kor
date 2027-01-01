@@ -4,9 +4,8 @@ use crate::{
     Error, Record, Records,
     provider::{Intent, Rows},
 };
-use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
+use kor::{AppBuilder, Contribution, ScopeError, assemble};
 use std::marker::PhantomData;
-use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetentionAction {
@@ -36,32 +35,23 @@ impl<T: Record> Retention<T> {
     }
 }
 
-struct Bound<T>(Arc<OnceLock<Option<Check>>>, PhantomData<fn() -> T>);
+struct Bound<T>(Option<Check>, PhantomData<fn() -> T>);
 
 pub(super) fn install<T: 'static>(builder: AppBuilder) -> AppBuilder {
-    let slot = Arc::new(OnceLock::new());
     builder
-        .context(Bound::<T>(slot.clone(), PhantomData))
-        .with(assemble(
-            move |parts: &[Contribution<'_, Retention<T>>]| {
-                let check = match parts {
-                    [] => None,
-                    [part] => Some(part.value.0),
-                    _ => return Err(Error::DuplicateRetention(std::any::type_name::<T>())),
-                };
-                assert!(slot.set(check).is_ok(), "assembled twice");
-                Ok(Bound::<T>(slot.clone(), PhantomData))
-            },
-        ))
+        .with(assemble(|parts: &[Contribution<'_, Retention<T>>]| {
+            let check = match parts {
+                [] => None,
+                [part] => Some(part.value.0),
+                _ => return Err(Error::DuplicateRetention(std::any::type_name::<T>())),
+            };
+            Ok(Bound::<T>(check, PhantomData))
+        }))
+        .context_from::<Bound<T>>()
 }
 
 fn check<T: 'static>() -> Result<Option<Check>, Error> {
-    Scope::get::<Bound<T>>()
-        .map_err(Error::Scope)?
-        .0
-        .get()
-        .copied()
-        .ok_or(Error::Incompatible)
+    Ok(crate::assembled::<T, Bound<T>>(Error::Incompatible)?.0)
 }
 
 /// Whether this store must preserve removed records. Provisioning needs

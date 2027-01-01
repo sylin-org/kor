@@ -135,6 +135,15 @@ impl<P: Provider> kor_data::provider::Database for Database<P> {
         Ok(binding)
     }
 
+    fn identifier<T: Entity>(
+        binding: &Self::Binding<T>,
+        partition: &Partition,
+    ) -> Result<Option<String>, kor_data::Error> {
+        partition
+            .identifier(binding.name(), binding.fixed, '#')
+            .map(Some)
+    }
+
     fn catalog<T: Entity>(
         binding: Self::Binding<T>,
     ) -> Result<Box<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
@@ -172,7 +181,14 @@ impl<P: Provider> Database<P> {
         // LinqR also honors a relational table declaration as the collection fallback.
         let fixed = schema.note(linqr_store::doc::OWNER, "collection").is_some()
             || schema.note("relational", "table").is_some();
-        self.map(linqr_store::doc::collection_name(schema), fixed)
+        let mut name = linqr_store::doc::collection_name(schema);
+        if !fixed
+            && let Some(logical) =
+                kor_data::provider::resource_name::<T>().map_err(|_| Error::Schema)?
+        {
+            name = logical.to_owned();
+        }
+        self.map(name, fixed)
     }
     pub fn named_collection<T: Entity>(
         &self,
@@ -233,8 +249,8 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
                 return Err(kor_data::Error::Incompatible);
             }
         }
-        let name = partition.relation(self.name(), self.fixed)?;
-        if !partition.has_name() && partition.keys.is_empty() {
+        let name = partition.identifier(self.name(), self.fixed, '#')?;
+        if name == self.name() && partition.keys.is_empty() {
             return Ok(self.layout.clone());
         }
         Ok(Arc::new(self.layout.scoped::<T>(name, &partition.keys)?))
@@ -386,7 +402,10 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
         Box::pin(async move {
             let (layout, query, params) = prepared?;
             let rows = blocking::unblock(move || backend.query(&layout, &query, &params)).await?;
-            Ok(rows.into_iter().map(|values| Observation { values }).collect())
+            Ok(rows
+                .into_iter()
+                .map(|values| Observation { values })
+                .collect())
         })
     }
 }
@@ -418,7 +437,10 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
                 )
                 .collect();
             layout.validate(&values)?;
-            blocking::unblock(move || backend.write(&layout, &required, &coordinates, intent, &values)).await?;
+            blocking::unblock(move || {
+                backend.write(&layout, &required, &coordinates, intent, &values)
+            })
+            .await?;
             Ok(())
         })
     }

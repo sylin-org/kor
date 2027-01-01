@@ -4,9 +4,11 @@
 
 ## Working goal
 
-**Current direction** · [KOR-ADR-019](../architecture/contribution.md) governs the [contributor epic](contributors.md). Prove reusable composition in Data and Media. Resolve the handoff from a selected assembly to an operation before adding a Core mechanism. Review every proposed addition against the smaller public-API alternative.
+**Current direction** · [KOR-ADR-019](../architecture/contribution.md) governs the [contributor epic](contributors.md). Media takes a bound renderer. Data uses the selected assembly as a root fact for receiver-only operations.
 
-**Implementation is paused.** KoR is a general-purpose Rust meta-framework. Each milestone asks what an independent author can build, offer to another author and remove again. A ticketing system exercises several capabilities together. A standalone calculation, a document converter and an embedded module can each use a much smaller part of KoR.
+**Next implementation** · [KOR-ADR-020](../architecture/operations.md) and the [scoped operation mandates](operations.md) apply those mechanisms to layered decisions, independent read and write environments, bounded streaming and asset isolation. Review every proposed addition against the smaller public-API alternative.
+
+KoR is a general-purpose Rust meta-framework. Each milestone asks what an independent author can build, offer to another author and remove again. A ticketing system exercises several capabilities together. A standalone calculation, a document converter and an embedded module can each use a much smaller part of KoR.
 
 The [operation contracts](#m0-contracts) describe the intended behavior. The evidence sections record earlier experiments. The current checkout contains unfinished changes and has not been verified against those contracts. For a fresh assessment, start with the independent review linked above. Record your own predictions before examining the [remaining discrepancies](#review-before-m04). The milestones identify questions and earlier work. Implementation and release decisions remain with the maintainer.
 
@@ -109,7 +111,7 @@ The initial LinqR 0.4.1 experiment exposed a difference between concrete and gen
 
 In the [business example](../../poc/0/relational/tests/branches.rs), East and West are values of `Ticket.branch`. The signed-in user filters on that field. A supervisor transfers one ticket by changing the field and saving the same entity. Omitting the filter widens the question within the caller's authority.
 
-In a separate [partition experiment](../../poc/0/partitions/tests/branches.rs), the owner explicitly chose isolation by account and branch. Equal IDs in East and West then identify different records. A value read in East and saved while West is selected writes West. Returning to East leaves the stored East record unchanged. The [Branches contributor](../../poc/0/branches/src/lib.rs) supplies Data with the facts it needs. [Attachment lookup](../../poc/0/partitions/tests/files.rs) uses those facts independently. The country catalog can remain shared.
+An earlier [partition experiment](../../poc/0/partitions/tests/branches.rs) gave the [Branches contributor](../../poc/0/branches/src/lib.rs) responsibility for account and branch isolation. [Attachment lookup](../../poc/0/partitions/tests/files.rs) used those facts independently. That design is superseded for this application. Keep branch as a business filter. The [allocation example](../../poc/0/allocation/README.md) gives tenancy the placement decisions and leaves the save independent of them.
 
 In an earlier reduced run, 13 dependency trees and 23 commands exposed 25 deliberate faults. Two further changes weakened a uniqueness requirement and opened a source before a refused copy. Repeating the branch exercise without Storage helped isolate the Data dependency.
 

@@ -4,7 +4,7 @@ A record is the Rust value `T`. `save()` writes its current fields under its key
 
 An application or contributor [chooses any additional conditions](../../docs/architecture/ownership.md#who-asked-for-this-behavior) on a write. Data composes the declared requirements. The adapter executes the requested native operation.
 
-**Prelude status.** The provider changes described here still need verification. The prototype retains private bookkeeping and some fixed layout conventions.
+**Prelude status.** The [contributor epic](../../docs/plans/contributors.md) records the SQLite and MongoDB checks for resource selection. Earlier provider experiments have separate limits.
 
 ## Use the database I added
 
@@ -32,6 +32,46 @@ A provider describes how to use a location. Adding it alone opens no connection.
 [Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. Required placement takes precedence. A conflicting scope fails. Otherwise an explicit scope wins over a contextual preference, `manage::<Todo>().prefer(home)`, then `.default_store(home)` on the host. For an open choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Automatic selection skips dedicated locations belonging to another scope. Repeating a model preference or a placement rule fails at startup.
 
 An owner can inspect `app.run(Databases::providers)?` and `app.run(Databases::stores)?`, then [add a location, set a default or retire a name](../../poc/0/databases/tests/choice.rs). Use `Store::new(name)` for names read at runtime. An operation holds its selected binding through completion. A retired name stays unavailable in that host, even if it was the default. A later save uses the destination selected for that save. The owner supplies any required placement.
+
+## Contribute a destination or a name
+
+The [independent allocation crate](../../poc/0/allocation/README.md) checks a company's assignment at sign-in. Its only Data integration is an ordinary module.
+
+```rust
+use kor::Module;
+use kor_data::{Store, prefix, source};
+
+struct Allocation {
+    store: Store,
+    slug: Option<String>,
+}
+
+impl Allocation {
+    fn source(&self) -> &Store { &self.store }
+    fn prefix(&self) -> Option<&str> { self.slug.as_deref() }
+}
+
+let tenancy = Module::new()
+    .with(source(Allocation::source))
+    .with(prefix(999, Allocation::prefix));
+```
+
+Install the module once. A request enters with `app.scope(work).with(allocation)`. The store names a configured provider and connection, or a named binding. No credentials belong in a name particle. A required allocation must agree with explicit store requests, mandatory placement and the target of an administrative operation. A missing assignment, unavailable store or disagreement fails. Fixed bindings do their own routing. A prefix still applies to every managed model of the host. Keep an independent control plane outside the customer host.
+
+On a model, `#[linqr(note("kor.data", "name", "data.schedule.todo"))]` supplies a portable name made of lowercase words, digits and internal underscores separated into segments by dots. A relational family uses the final segment. A document family keeps the namespace. Existing native table and collection overrides stay fixed and refuse additional name parts. Models without a new name or effective contribution keep the existing partition encoding.
+
+In the [SQLite](../../poc/0/databases/tests/resources.rs) and [MongoDB](../../poc/0/document/tests/resources.rs) examples the same save under `partition("cold_storage")` addresses the following resources.
+
+| Allocation | Table | Collection |
+|---|---|---|
+| Shared with prefix `companya` | `companya_todo_cold_storage` | `companya#data.schedule.todo#cold_storage` |
+| Dedicated, no prefix | `todo_cold_storage` | `data.schedule.todo#cold_storage` |
+
+Prefix and suffix contributions are ordered independently by descending priority. Duplicate priorities on a side are ambiguous even when a reader might return `None`. A single partition follows the model. A contributed suffix uses a doubled separator to distinguish it from that path. Nested paths, noncanonical values and ambiguous boundaries use the tagged encoding. The relational family checks its shared 63-byte limit after rendering. The owner supplies unique stable slugs. Never lowercase arbitrary identities and assume they remain distinct.
+
+Use `kor_data::resource::<Todo>()?` inside the operation for a configured model. This resolves the binding without opening a connection or creating storage. Inspect its store, provider, optional physical name and partition. For each `partition.name_parts()` entry, `app.capabilities()[part.id]` identifies the actual declaration. Keep scope values and customer identifiers private when displaying an explanation. A later call can reuse the same physical binding and explain a different current contributor. The [independent checks](../../poc/0/databases/tests/particles.rs) exercise both.
+
+Name collision checks compare mappings previously bound on the same configured instance, including administration. They do not establish exclusive ownership across separately configured aliases, processes or deployments. Removing the module leaves existing rows in place and can make them unreachable. Restore the authorized configuration to use its assets again. Transfer them only if the owner wants them in another environment. [Isolation after removal](../../docs/plans/operations.md#5-prove-isolation-and-explicit-removal) remains to be demonstrated across deployments.
 
 ## Make storage available
 

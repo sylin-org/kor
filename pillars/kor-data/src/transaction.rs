@@ -62,7 +62,6 @@ impl Attempt {
     pub(crate) fn current() -> Option<Self> {
         Scope::get::<Self>().ok().map(|v| (*v).clone())
     }
-
 }
 
 /// True inside a transaction body, including a stale captured environment.

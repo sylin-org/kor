@@ -250,7 +250,12 @@ fn inputs<T: HasKey>(
         .then_some(tenant)
         .into_iter()
         .chain(&model);
-    for (field, alias) in layout.columns.iter().filter(|c| c.name != REVISION).zip(aliases) {
+    for (field, alias) in layout
+        .columns
+        .iter()
+        .filter(|c| c.name != REVISION)
+        .zip(aliases)
+    {
         let source = if field.name == TENANT || needed.contains(alias) {
             quote(&field.name)
         } else if nested {
@@ -293,7 +298,7 @@ fn observe(
         .zip(outputs)
         .map(|(value, ty)| scalar(value, *ty, dialect))
         .collect::<Result<_, _>>()?;
-    Ok(Observation {values})
+    Ok(Observation { values })
 }
 
 pub(crate) fn scalar(
@@ -378,8 +383,16 @@ mod tests {
     fn a_row_needs_only_the_requested_values() {
         let outputs = [ValueType::BOOL];
         let decode = |row| observe(row, &outputs, Dialect::SqliteHeadless);
-        assert_eq!(decode(vec![Value::I64(0)]).unwrap().values, [Scalar::Bool(false)]);
-        for row in [vec![],vec![Value::Null],vec![Value::I64(2)],vec![Value::I64(1),Value::I64(3)]] {
+        assert_eq!(
+            decode(vec![Value::I64(0)]).unwrap().values,
+            [Scalar::Bool(false)]
+        );
+        for row in [
+            vec![],
+            vec![Value::Null],
+            vec![Value::I64(2)],
+            vec![Value::I64(1), Value::I64(3)],
+        ] {
             assert!(matches!(decode(row), Err(kor_data::Error::Decode)));
         }
     }

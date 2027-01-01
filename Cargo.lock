@@ -973,6 +973,7 @@ dependencies = [
  "image",
  "kor",
  "kor-data",
+ "linqr",
 ]
 
 [[package]]

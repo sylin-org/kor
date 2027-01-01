@@ -200,9 +200,7 @@ mod tests {
         let sql = compiled
             .render_sql_with_tables(dialect.capabilities().placeholder_style, &["countries"])
             .unwrap();
-        assert!(sql.starts_with(
-            r#"SELECT _q0."right_code", _q0."right_name" FROM "#
-        ));
+        assert!(sql.starts_with(r#"SELECT _q0."right_code", _q0."right_name" FROM "#));
         assert!(sql.contains(r#"_q0."right_code" COLLATE "C") = $2"#));
         assert_eq!(
             bind_relational_params(&compiled.binds, &params, dialect).unwrap(),
@@ -259,8 +257,8 @@ mod tests {
         struct Alias {
             #[linqr(key)]
             id: i64,
-            #[linqr(note("relational", "column", "LEFT_REVISION"))]
-            version: i64,
+            #[linqr(note("relational", "column", "LEFT_TENANT"))]
+            owner: i64,
         }
         assert_eq!(fields::<Address>(), Err(Error::Schema));
         assert_eq!(fields::<Alias>(), Err(Error::Schema));

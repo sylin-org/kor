@@ -134,6 +134,7 @@ pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
 }
 
 pub use crate::container::{Partition, ownership};
+pub use crate::resource::resource_name;
 
 /// Membership within one partition. A retained record keeps its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

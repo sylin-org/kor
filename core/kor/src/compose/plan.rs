@@ -57,6 +57,21 @@ impl Module {
 }
 
 impl AppBuilder {
+    /// Share the selected [assembly](crate::assemble) of `T` as a root fact.
+    /// Build requires one fixed, visible assembly and no explicit root
+    /// [context](Self::context) of this type. Repeated requests share it.
+    ///
+    /// [`Scope::get`](crate::Scope::get) sees the result from installation
+    /// onward. Scopes captured before build keep their original facts.
+    /// Nested facts can shadow it without changing a bound `&T`.
+    #[track_caller]
+    pub fn context_from<T: Any + Send + Sync>(self) -> Self {
+        Self {
+            root: self.root.request::<T>(Need::Context, Mode::Required),
+            ..self
+        }
+    }
+
     /// Check one source of `T` and all its inputs at build time.
     #[track_caller]
     pub fn require<T: Any + Send + Sync>(self) -> Self {
@@ -125,7 +140,7 @@ impl AppBuilder {
 
     fn checked(mut self) -> Result<App, CompositionError> {
         let catalog = Catalog::check(&self)?;
-        catalog.assemble(&self)?;
+        catalog.assemble(&mut self)?;
         self.built = true;
         Ok(App {
             #[cfg(feature = "watch")]
@@ -340,6 +355,9 @@ pub struct Capability {
     pub selected_at: Option<String>,
     /// At least one fixed consumer requires this input without allowing absence.
     pub required: bool,
+    /// This selected assembly is shared as a root fact via `context_from`.
+    /// A nested operation may still supply its own value of that type.
+    pub context: bool,
     /// An explicit startup obligation. This says nothing about readiness.
     pub startup: bool,
     /// A provider result currently held by the host, including prerequisites.

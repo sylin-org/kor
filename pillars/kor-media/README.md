@@ -45,6 +45,44 @@ cargo test --locked -p kor-media --no-default-features
 cargo tree --locked -p kor-media --no-default-features --edges normal,build
 ```
 
+## Share a preview renderer
+
+Enable `previews` when several contributors choose encoders or size limits. A caller can ask for a smaller copy or a particular format.
+
+```rust
+# #[cfg(all(feature = "previews", feature = "png"))]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use kor::App;
+use kor_media::{Image, png, previews::{self, Preview, Previews, limit}};
+
+struct Display(u32);
+let app = App::builder()
+    .with(previews::module())
+    .with(png::ENCODER)
+    .with(limit(|screen: &Display| screen.0))
+    .context(Display(640))
+    .build()?;
+
+let image = Image::new_rgba8(1280, 10);
+let sent = app.run(|p: &Previews| {
+    p.render(&image, Preview::default().max_side(512).require("image/png"))
+})??;
+assert_eq!(sent.dimensions, (512, 4));
+assert_eq!(sent.decision.max_side, 512);
+# Ok(())
+# }
+# #[cfg(not(all(feature = "previews", feature = "png")))]
+# fn main() {}
+```
+
+Offer another `Encoder { format, encode }` with a function like `png::encode`. Media checks visible declarations at build and rejects duplicate format names. It compares names exactly. By default it chooses PNG if available, then a sole remaining offer. Otherwise the caller must choose. Conflicting requirements, an absent encoder and an encoding failure each return a distinct error.
+
+The default size is 1024 pixels. Explicit `max_side` calls replace that default and the smallest wins. Each installed `limit` also caps the result and requires its fact at use. Removing the declaration removes that read. With no limits, rendering reads no display facts. The standalone `thumbnail` always uses the bound its caller supplies.
+
+Inspect `p.encoders()` with LinqR or call `p.resolve(request)` to check a particular request without processing pixels. Each render reports the decision it used, including the requested ceilings and each contributed limit. Match the installation IDs against the same app's capabilities. The report contains no display object or image bytes.
+
+The [independent example](../../poc/0/previews/tests/composition.rs) adds WebP, an export menu and a PNG-only Messaging call. The `previews` feature adds Core and LinqR. It works without Data or the default PNG codec.
+
 ## Save the picture or the work that owns it
 
 Enable `library` to keep a PNG with its title and dimensions. The [picture](src/library.rs) is an ordinary embedded value. Saving a handbill with a picture creates a handbill. Save the picture itself when you want a work you can find again independently.

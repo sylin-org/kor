@@ -4,6 +4,9 @@
 #[cfg(feature = "library")]
 pub mod library;
 
+#[cfg(feature = "previews")]
+pub mod previews;
+
 use image::error::{ParameterError, ParameterErrorKind};
 use image::imageops::FilterType;
 pub use image::{DynamicImage as Image, GenericImageView, ImageError, RgbaImage};
@@ -43,6 +46,13 @@ pub mod png {
     use super::{Image, ImageError};
     use image::ImageFormat;
     use image::codecs::png::PngEncoder;
+
+    /// Offer PNG to a composed preview service.
+    #[cfg(feature = "previews")]
+    pub const ENCODER: super::previews::Encoder = super::previews::Encoder {
+        format: "image/png",
+        encode,
+    };
 
     /// Decode one PNG from caller-owned bytes.
     pub fn decode(bytes: &[u8]) -> Result<Image, ImageError> {

@@ -62,9 +62,18 @@ pub(super) fn submit(
         }
         let record = doc! {"left":left,"right":right};
         if intent == Intent::Create {
-            records.insert_one(record).session(&mut session).run().map_err(driver)?;
+            records
+                .insert_one(record)
+                .session(&mut session)
+                .run()
+                .map_err(driver)?;
         } else {
-            records.replace_one(filter,record).upsert(true).session(&mut session).run().map_err(driver)?;
+            records
+                .replace_one(filter, record)
+                .upsert(true)
+                .session(&mut session)
+                .run()
+                .map_err(driver)?;
         }
         Ok(())
     })();

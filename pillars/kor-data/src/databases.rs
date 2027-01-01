@@ -4,9 +4,9 @@ pub use catalog::DatabaseLocation;
 
 use crate::provider::{Catalog, Partition, Read, Write};
 use crate::record::Source;
-use crate::route::{Choose, Sources, decide};
+use crate::route::{Choose, Sources, decide, requested};
 use crate::{Error, Manage, Placement, Store};
-use kor::{AppBuilder, Contribution, Entity, Module, assemble};
+use kor::{AppBuilder, Contribution, Entity, Module, Scope, assemble};
 use linqr::HasKey;
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
@@ -16,6 +16,19 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 pub trait DatabaseProvider: Send + Sync + 'static {
     type Binding<T: Entity>: Read<T> + Write<T>;
     fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, Error>;
+    /// The physical resource addressed by this binding. Families without a named
+    /// resource can leave this absent. Never include connection information.
+    fn identifier<T: Entity>(
+        _binding: &Self::Binding<T>,
+        _partition: &Partition,
+    ) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
+    /// Compare names according to the provider's identifier rules. The reported
+    /// name retains the original spelling.
+    fn identifier_key(&self, name: Arc<str>) -> Arc<str> {
+        name
+    }
     /// Supply an administrative view without acquiring a writer or provisioning.
     fn catalog<T: Entity>(_binding: Self::Binding<T>) -> Result<Box<dyn Catalog<T>>, Error> {
         Err(Error::IncompleteCoverage)
@@ -94,17 +107,44 @@ enum Input {
     Provider(Arc<Provider>),
     Location(Location),
     Default(Store),
+    Source(Allocation),
     Model {
-        slot: Arc<OnceLock<Databases>>,
         preference: Option<Store>,
         repeated: bool,
         adapters: Vec<&'static str>,
     },
 }
 
-/// One configured instance. Name it when using several instances of a kind.
+/// A database declaration. Name each instance when configuring several of a kind.
 #[must_use]
 pub struct Database(Input);
+
+pub(super) type Allocation = Arc<dyn Fn() -> Result<Store, Error> + Send + Sync>;
+
+/// Require a scoped destination for configured databases and named [`crate::Stores`].
+/// Explicit requests, mandatory placement and administration must agree with it.
+/// Fixed bindings such as [`Manage::store`] operate independently.
+pub fn source<T: Send + Sync + 'static>(read: fn(&T) -> &Store) -> Database {
+    Database(Input::Source(Arc::new(move || {
+        Ok(read(Scope::get::<T>().map_err(Error::Scope)?.as_ref()).clone())
+    })))
+}
+
+pub(super) fn allocation(
+    parts: &[Contribution<'_, Database>],
+) -> Result<Option<Allocation>, Error> {
+    let mut readers = parts.iter().filter_map(|part| match &part.value.0 {
+        Input::Source(read) => Some((read, part.origin)),
+        _ => None,
+    });
+    let Some((read, first)) = readers.next() else {
+        return Ok(None);
+    };
+    if let Some((_, second)) = readers.next() {
+        return Err(Error::ResourceConflict(first, second));
+    }
+    Ok(Some(read.clone()))
+}
 
 impl Database {
     pub fn new(provider: impl Into<String>, address: impl Into<String>) -> Self {
@@ -169,10 +209,15 @@ pub(super) fn host_default(parts: &[Contribution<'_, Database>]) -> Result<Optio
     Ok(first)
 }
 
+// Only this private type reaches record operations. Supplying a public
+// Databases handle in a nested scope must never switch the host inventory.
+struct Configured(Databases);
+
 /// The conventional Data contributor. All models share this installation.
 pub fn module() -> Module {
-    Module::new().package(kor::package!()).with(assemble(
-        |parts: &[Contribution<'_, Database>]| {
+    Module::new()
+        .package(kor::package!())
+        .with(assemble(|parts: &[Contribution<'_, Database>]| {
             let mut providers = BTreeMap::new();
             for part in parts {
                 if let Input::Provider(p) = &part.value.0
@@ -182,7 +227,8 @@ pub fn module() -> Module {
                 }
             }
             let db = Databases {
-                providers,
+                providers: Arc::new(providers),
+                allocation: allocation(parts)?,
                 inventory: Arc::default(),
             };
             for part in parts {
@@ -192,7 +238,6 @@ pub fn module() -> Module {
             }
             for part in parts {
                 if let Input::Model {
-                    slot,
                     preference,
                     repeated,
                     adapters,
@@ -207,7 +252,6 @@ pub fn module() -> Module {
                     if let Some(name) = preference {
                         db.inventory.read().unwrap().get(name)?;
                     }
-                    slot.set(db.clone()).map_err(|_| Error::AmbiguousStore)?;
                 }
             }
             if !db.providers.is_empty()
@@ -215,13 +259,42 @@ pub fn module() -> Module {
             {
                 db.set_default(name)?;
             }
-            Ok(db)
-        },
-    ))
+            Ok(Configured(db))
+        }))
+        .with(kor::provide(|db: &Configured| db.0.clone()))
+}
+
+/// Effective mapping of a configured source. The partition contains layout
+/// coordinates only. No credentials, row grants or live provider handles.
+pub struct Resource {
+    pub store: Arc<Store>,
+    pub provider: &'static str,
+    pub name: Option<Arc<str>>,
+    pub partition: Partition,
+}
+
+pub(super) struct Destination {
+    pub store: Arc<Store>,
+    provider: &'static str,
+    name: Option<Arc<str>>,
+}
+
+/// Inspect the same binding as a record operation without provisioning it.
+/// Only the destination can be reused. Different contributors can supply the
+/// same physical name, so report evidence from this operation.
+pub fn resource<T: HasKey>() -> Result<Resource, Error> {
+    let selected = crate::record::current::<T>()?;
+    let destination = selected.source.database.as_ref().ok_or(Error::NoSource)?;
+    Ok(Resource {
+        store: destination.store.clone(),
+        provider: destination.provider,
+        name: destination.name.clone(),
+        partition: selected.partition.shape(),
+    })
 }
 
 struct Instance {
-    identity: Arc<()>,
+    identity: Arc<Store>,
     provider: &'static str,
     priority: i32,
     handle: Box<Handle>,
@@ -229,6 +302,36 @@ struct Instance {
     owner: Option<(&'static str, String)>,
     // Keep one live binding per resource and model for reads and edits.
     sources: Mutex<HashMap<(TypeId, String), Arc<Handle>>>,
+    // A short identifier can lose a namespace. Two model layouts must never
+    // silently acquire the same name on one configured instance.
+    names: Mutex<HashMap<Arc<str>, (TypeId, String)>>,
+}
+
+impl Instance {
+    fn binding<T: Entity, D: DatabaseProvider>(
+        &self,
+        partition: &Partition,
+    ) -> Result<(D::Binding<T>, Destination), Error> {
+        let driver = self.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
+        let binding = driver.bind::<T>(partition)?;
+        let name = D::identifier::<T>(&binding, partition)?.map(Arc::<str>::from);
+        if let Some(name) = &name {
+            let key = (TypeId::of::<T>(), partition.suffix().to_owned());
+            let identifier = driver.identifier_key(name.clone());
+            let mut names = self.names.lock().unwrap();
+            if names.entry(identifier).or_insert_with(|| key.clone()) != &key {
+                return Err(Error::NameCollision);
+            }
+        }
+        Ok((
+            binding,
+            Destination {
+                store: self.identity.clone(),
+                provider: self.provider,
+                name,
+            },
+        ))
+    }
 }
 
 #[derive(Default)]
@@ -263,7 +366,10 @@ impl Inventory {
             .clone()
             .min_by_key(|(_, p)| (std::cmp::Reverse(p.priority), p.provider))
             .ok_or(Error::NoSource)?;
-        if eligible.into_iter().any(|(other, db)| other != name && db.provider == winner.provider) {
+        if eligible
+            .into_iter()
+            .any(|(other, db)| other != name && db.provider == winner.provider)
+        {
             return Err(Error::AmbiguousStore);
         }
         Ok(name.clone())
@@ -273,7 +379,8 @@ impl Inventory {
 /// Owner operations. Ask for `&Databases` through `app.run`.
 #[derive(Clone)]
 pub struct Databases {
-    providers: BTreeMap<&'static str, Arc<Provider>>,
+    providers: Arc<BTreeMap<&'static str, Arc<Provider>>>,
+    allocation: Option<Allocation>,
     inventory: Arc<RwLock<Inventory>>,
 }
 
@@ -310,7 +417,8 @@ impl Databases {
             crate::provider::ownership(axis, value)?;
         }
         let instance = Instance {
-            identity: Arc::new(()),
+            identity: Arc::new(location.name.clone()),
+            names: Mutex::default(),
             provider: provider.id,
             priority: provider.priority,
             handle: (provider.configure)(&location.settings)?,
@@ -372,10 +480,7 @@ impl<T: Entity, D: DatabaseProvider> Offer<T> for Adapter<D> {
             self.id,
             Factory {
                 open: bind::<T, D>,
-                catalog: |db, partition| {
-                    let driver = db.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
-                    D::catalog::<T>(driver.bind::<T>(partition)?)
-                },
+                catalog: |db, partition| D::catalog::<T>(db.binding::<T, D>(partition)?.0),
             },
         );
     }
@@ -391,10 +496,10 @@ fn bind<T: Entity, D: DatabaseProvider>(
     db: &Instance,
     partition: &Partition,
 ) -> Result<Arc<Source<T>>, Error> {
-    let driver = db.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
-    let binding = Arc::new(driver.bind::<T>(partition)?);
+    let (binding, destination) = db.binding::<T, D>(partition)?;
+    let binding = Arc::new(binding);
     let mut source = Source {
-        database: Some(db.identity.clone()),
+        database: Some(destination),
         read: binding.clone(),
         write: Some(binding.clone()),
         create: None,
@@ -445,7 +550,6 @@ impl Provision {
 /// Choose the conventional databases for a model.
 #[must_use]
 pub struct Model<T: HasKey> {
-    databases: Arc<OnceLock<Databases>>,
     bind: BTreeMap<&'static str, Factory<T>>,
     preferred: Option<Store>,
     place: Option<Box<Choose>>,
@@ -454,7 +558,6 @@ pub struct Model<T: HasKey> {
 
 pub fn manage<T: Entity>() -> Model<T> {
     Model {
-        databases: Arc::default(),
         bind: BTreeMap::new(),
         preferred: None,
         place: None,
@@ -480,12 +583,11 @@ impl<T: Entity> Model<T> {
     pub fn install(self, app: AppBuilder) -> AppBuilder {
         app.manage::<T>()
             .with(Database(Input::Model {
-                slot: self.databases.clone(),
                 preference: self.preferred.clone(),
                 repeated: self.repeated,
                 adapters: self.bind.keys().copied().collect(),
             }))
-            .require::<Databases>()
+            .context_from::<Configured>()
             .context(Sources::Configured(self))
     }
 }
@@ -496,7 +598,9 @@ impl<T: HasKey> Model<T> {
         partition: &mut Partition,
         request: Option<Store>,
     ) -> Result<Arc<Source<T>>, Error> {
-        let db = self.databases.get().ok_or(Error::NoSource)?;
+        let configured = Scope::get::<Configured>().map_err(Error::Scope)?;
+        let db = &configured.0;
+        let request = requested(db.allocation.as_ref(), request)?;
         let chosen = decide(self.place.as_deref(), partition, request)?;
         let instance = {
             let inventory = db.inventory.read().unwrap();

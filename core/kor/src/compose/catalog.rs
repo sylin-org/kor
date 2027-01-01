@@ -38,6 +38,7 @@ pub(super) struct Slot {
     pub selection: Selection,
     pub selected_at: Option<Site>,
     pub required: bool,
+    pub context: bool,
     pub startup: bool,
     pub stopped: bool,
     pub all: bool,
@@ -117,6 +118,7 @@ impl Catalog {
                 selection: Selection::Unselected,
                 selected_at: None,
                 required: false,
+                context: false,
                 startup: false,
                 stopped: false,
                 order: 0,
@@ -298,6 +300,11 @@ impl Catalog {
         for &id in &startup {
             self.slots[id].startup = true;
         }
+        for req in &commitments {
+            if req.input.need == Need::Context {
+                self.slots[req.answer.providers[0]].context = true;
+            }
+        }
         self.startup = startup;
         self.commitments = commitments;
         Ok(())
@@ -320,6 +327,9 @@ impl Catalog {
         } else {
             graph.resolve(scope, req.input).and_then(|answer| {
                 for &id in &answer.providers {
+                    if req.input.need == Need::Context {
+                        self.check_context(graph.app, id, req.input)?;
+                    }
                     graph.use_slot(graph.request, req.input, id, answer.selection)?;
                 }
                 Ok(Some(answer))

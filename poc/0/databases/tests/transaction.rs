@@ -53,7 +53,11 @@ async fn contract(db: Database) -> Test {
         original.title = "Closed".into();
 
         let cancel: Outcome<()> = transaction(async {
-            with(partition("cold"), async {original.save().await?;Ok(())}).await?;
+            with(partition("cold"), async {
+                original.save().await?;
+                Ok(())
+            })
+            .await?;
             assert_eq!(
                 Letter::require(1).await?.title,
                 "Open",
@@ -69,10 +73,18 @@ async fn contract(db: Database) -> Test {
         assert!(matches!(cancel, Outcome::RolledBack(_)));
         assert_eq!(Letter::require(1).await?.title, "Open");
 
-        with(partition("cold"), async {original.save().await?;Ok(())}).await?;
+        with(partition("cold"), async {
+            original.save().await?;
+            Ok(())
+        })
+        .await?;
         assert_eq!(Letter::require(1).await?.title, "Open");
         original.title = "Re-opened".into();
-        with(partition("cold"), async {original.save().await?; Ok(())}).await?;
+        with(partition("cold"), async {
+            original.save().await?;
+            Ok(())
+        })
+        .await?;
         assert_eq!(Letter::require(1).await?.title, "Open");
         original.save().await?;
         assert_eq!(Letter::require(1).await?.title, "Re-opened");
@@ -82,7 +94,11 @@ async fn contract(db: Database) -> Test {
         );
 
         transaction(async {
-            with(partition("archive"), async {original.save().await?;Ok(())}).await?;
+            with(partition("archive"), async {
+                original.save().await?;
+                Ok(())
+            })
+            .await?;
             original.delete().await?;
             Ok(())
         })
@@ -253,10 +269,20 @@ fn saves_follow_the_current_partition_without_an_implicit_edit_condition() -> Te
         first.title = "First".into();
         first.save().await?;
         second.title = "Second".into();
-        second.save().await.expect("ordinary save demanded an old revision");
+        second
+            .save()
+            .await
+            .expect("ordinary save demanded an old revision");
         assert_eq!(Letter::require(42).await?.title, "Second");
-        with(partition("archive"), async { original.save().await?; Ok(()) }).await?;
-        assert_eq!(with(partition("archive"), Letter::require(42)).await?.title, "Open");
+        with(partition("archive"), async {
+            original.save().await?;
+            Ok(())
+        })
+        .await?;
+        assert_eq!(
+            with(partition("archive"), Letter::require(42)).await?.title,
+            "Open"
+        );
         assert_eq!(Letter::require(42).await?.title, "Second");
         Test::Ok(())
     }))??;

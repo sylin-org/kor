@@ -24,6 +24,46 @@ fn now<F: Future>(future: F) -> F::Output {
 struct Tenant(&'static str);
 struct Region(&'static str);
 
+#[test]
+fn assembled_facts_follow_the_host_snapshot_and_restore_after_cancellation() {
+    struct CheckDrop;
+    impl Drop for CheckDrop {
+        fn drop(&mut self) {
+            assert_eq!(Scope::get::<Region>().unwrap().0, "nested");
+        }
+    }
+
+    let host = App::builder()
+        .with(kor::assemble(|_: &[kor::Contribution<'_, Tenant>]| {
+            Ok::<_, std::convert::Infallible>(Region("east"))
+        }))
+        .context_from::<Region>();
+    let before = host.scope(async { Scope::get::<Region>() });
+    let east = host.build().unwrap();
+    assert!(matches!(
+        now(before).unwrap(),
+        Err(ScopeError::Missing { .. })
+    ));
+    let west = App::builder().context(Region("west")).build().unwrap();
+    let bound = east.bind(|region: &Region| region.0).unwrap();
+    now(east.scope(async {
+        let work = east
+            .scope(async {
+                let _guard = CheckDrop;
+                assert_eq!(bound.run(), "east");
+                assert_eq!(west.run(Scope::get::<Region>).unwrap().unwrap().0, "west");
+                pending::<()>().await;
+            })
+            .with(Region("nested"));
+        let mut task = Box::pin(work);
+        assert!(poll(task.as_mut(), Waker::noop()).is_pending());
+        drop(task);
+        assert_eq!(Scope::get::<Region>().unwrap().0, "east");
+    }))
+    .unwrap();
+    assert!(matches!(Scope::current(), Err(ScopeError::Outside)));
+}
+
 fn location() -> (&'static str, &'static str) {
     (
         Scope::get::<Region>().unwrap().0,

@@ -11,10 +11,12 @@ publish.workspace = true
 [features]
 default = ["png"]
 png = ["image/png"]
-library = ["png", "dep:kor", "dep:kor-data"]
+library = ["png", "dep:kor", "kor/entity", "dep:kor-data"]
+previews = ["dep:kor", "dep:linqr"]
 
 [dependencies]
-kor = { path = "../../core/kor", default-features = false, features = ["entity"], optional = true }
+kor = { path = "../../core/kor", default-features = false, optional = true }
+linqr = { workspace = true, optional = true }
 kor-data = { path = "../kor-data", features = ["blob"], optional = true }
 image = { version = "=0.25.10", default-features = false }
 

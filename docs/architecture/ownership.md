@@ -47,6 +47,6 @@ The rule applies recursively. A contributor that uses Storage inherits Storageâ€
 
 ## What counts as evidence?
 
-Try the ordinary application, one changed decision, an independent consumer and the same application with the optional contribution omitted. Check the resulting behavior, including real provider failures where relevant. Existing data may need an explicit migration when layout changes. Fresh applications should carry no trace of the omitted concern.
+Try the ordinary application, one changed decision, an independent consumer and the same application with the optional contribution omitted. Check the resulting behavior, including real provider failures where relevant. [Existing assets](operations.md#keep-assets-with-their-governing-configuration) remain with their governing configuration. Transfer them only on an authorized request. Fresh applications should carry no trace of the omitted concern.
 
 Keep [proposed work](../plans/delivery.md), observed behavior and [historical decisions](decisions.md) distinct. If they disagree, describe the discrepancy before implementing a fix.

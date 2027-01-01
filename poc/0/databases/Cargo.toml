@@ -16,6 +16,7 @@ kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite" }
 kor-data-postgres = { path = "../../../adapters/kor-data-postgres", optional = true }
 
 [dev-dependencies]
+p1-allocation = { path = "../allocation" }
 kor-data-relational = { path = "../../../families/kor-data-relational" }
 p1-branches = { path = "../branches" }
 p1-archive = { path = "../archive" }

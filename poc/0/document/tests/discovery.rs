@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::prelude::*;
-use kor_data::{Database, Databases, Record, Route, Store, manage};
+use kor_data::{Database, Databases, Record, Store, manage};
 
 #[entity]
 struct Memo {
@@ -21,6 +21,7 @@ fn a_direct_document_provider_serves_the_same_record_api() -> Result<(), Box<dyn
         )
         .build()?;
     assert_eq!(app.run(Databases::providers)?, ["mongodb"]);
+    assert_eq!(app.run(Databases::stores)?, [Store::named("mongodb")]);
     block_on(async {
         let mut entry = app
             .scope(
@@ -30,7 +31,11 @@ fn a_direct_document_provider_serves_the_same_record_api() -> Result<(), Box<dyn
                 .save(),
             )
             .await??;
-        assert_eq!(entry.route(), Route::Only(Store::named("mongodb")));
+        let draft = app
+            .scope(Memo::require(entry.id))
+            .with(Store::named("mongodb"))
+            .await??;
+        assert_eq!(draft.text, "draft");
         entry.text = "published".into();
         app.scope(entry.save()).await??;
         assert_eq!(app.scope(Memo::require(entry.id)).await??.text, "published");

@@ -51,9 +51,10 @@ fn validator(layout: &Layout) -> Result<Document, Error> {
         required.push(name.as_str());
         properties.insert(name, doc! { "bsonType": bson });
     }
-    let mut scope = doc! {"bsonType":"object", "additionalProperties":false, "properties":properties};
+    let mut scope =
+        doc! {"bsonType":"object", "additionalProperties":false, "properties":properties};
     if !required.is_empty() {
-        scope.insert("required",required);
+        scope.insert("required", required);
     }
     Ok(doc! {"$jsonSchema":{
         "bsonType":"object","additionalProperties":false,

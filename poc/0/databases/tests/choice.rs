@@ -2,9 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{linqr::guard::Permit, prelude::*};
-use kor_data::{
-    Conflict, Database, Databases, Error, Manage, Placement, Record, Store, manage,
-};
+use kor_data::{Conflict, Database, Databases, Error, Manage, Placement, Record, Store, manage};
 use std::path::Path;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -238,7 +236,13 @@ fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
         );
         let grant = Permit::from(Todo::rule(|t| t.title != "Private"));
         let compare = || original.compare(&grant, |t| t.title);
-        assert_eq!(app.scope(compare()).await??, Conflict::Compared { proposed: "Revised".into(), current: "Revised".into() });
+        assert_eq!(
+            app.scope(compare()).await??,
+            Conflict::Compared {
+                proposed: "Revised".into(),
+                current: "Revised".into()
+            }
+        );
         assert_eq!(
             app.scope(compare()).with(HOME).await??,
             Conflict::Compared {

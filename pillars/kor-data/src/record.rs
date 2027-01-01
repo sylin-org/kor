@@ -37,7 +37,7 @@ impl Tenant {
 pub(crate) struct Source<T: HasKey> {
     // A configured database can bind more than one partition. Its
     // identity changes when a host replaces it under the same name.
-    pub database: Option<Arc<()>>,
+    pub database: Option<crate::databases::Destination>,
     pub create: Option<crate::databases::Provision>,
     pub read: Arc<dyn Read<T>>,
     pub write: Option<Arc<dyn Write<T>>>,
@@ -71,10 +71,7 @@ pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
     if crate::provider::in_transaction() && !source.read.supports_transactions() {
         return Err(Error::SplitTransaction);
     }
-    Ok(Selected {
-        source,
-        partition,
-    })
+    Ok(Selected { source, partition })
 }
 
 /// Operations available on a managed model.
@@ -93,9 +90,7 @@ pub trait Record: HasKey + Send + Sync {
     ) -> kor::watch::Watch<Self, Self::Key> {
         crate::WatchQuery::watch(Self::query(f))
     }
-    fn find(
-        key: impl KeyArg<Self::Key>,
-    ) -> impl Future<Output = Result<Option<Self>, Error>> {
+    fn find(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Option<Self>, Error>> {
         Self::records().find(key)
     }
 
@@ -131,7 +126,6 @@ pub trait Record: HasKey + Send + Sync {
         crate::CountLimit::new(rows, owner, capacity)
     }
 
-
     /// Save under this key in the current scope, creating or replacing a live value.
     fn save(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
         persist(self.duplicate(), Intent::Replace)
@@ -145,22 +139,38 @@ pub trait Record: HasKey + Send + Sync {
     }
     /// Remove the stored value, applying any contributed retention choice.
     fn delete(self) -> impl Future<Output = Result<(), Box<Refused<Self>>>> + Send {
-        async move { persist(self, Intent::Delete).await.map(drop).map_err(Box::new) }
+        async move {
+            persist(self, Intent::Delete)
+                .await
+                .map(drop)
+                .map_err(Box::new)
+        }
     }
     /// Copy these values and remove the source in one operation.
-    fn move_to(self, destination: crate::PartitionScope) -> impl Future<Output=Result<Self, Box<Refused<Self>>>> + Send {
+    fn move_to(
+        self,
+        destination: crate::PartitionScope,
+    ) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send {
         async move {
             match transfer(&self, destination).await {
                 Ok(()) => Ok(self),
-                Err(reason) => Err(Box::new(Refused { proposal: self, reason })),
+                Err(reason) => Err(Box::new(Refused {
+                    proposal: self,
+                    reason,
+                })),
             }
         }
     }
     /// Compare this proposal with the permitted fields at the current destination.
-    #[cfg(feature="guard")]
-    fn compare<P>(&self, permit: &linqr::guard::Permit<'_, Self>, select: impl Fn(&Self::Proxy) -> P)
-        -> impl Future<Output=Result<Conflict<P::Out>, Error>>
-    where P: linqr::query::IntoSelect<Self>, P::Out: kor::Projection
+    #[cfg(feature = "guard")]
+    fn compare<P>(
+        &self,
+        permit: &linqr::guard::Permit<'_, Self>,
+        select: impl Fn(&Self::Proxy) -> P,
+    ) -> impl Future<Output = Result<Conflict<P::Out>, Error>>
+    where
+        P: linqr::query::IntoSelect<Self>,
+        P::Out: kor::Projection,
     {
         comparison::compare(self, permit, select)
     }
@@ -206,10 +216,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
     decode: fn(Row<T>) -> Result<R, Error>,
 ) -> BoxFuture<'static, Result<Vec<R>, Error>> {
     // LinqR's Dispatch enters here on first poll, in the caller's scope.
-    let Selected {
-        source,
-        partition,
-    } = match rules::<T>()
+    let Selected { source, partition } = match rules::<T>()
         .map_err(Error::Access)
         .and_then(|_| current::<T>())
     {
@@ -260,9 +267,14 @@ pub enum Error {
     UnknownStore(Store),
     UnknownProvider(String),
     AmbiguousStore,
+    NameCollision,
     IncompleteCoverage,
     AtStore(Store, Box<Error>),
     AmbiguousContainer(&'static str, &'static str),
+    ResourceConflict(
+        &'static std::panic::Location<'static>,
+        &'static std::panic::Location<'static>,
+    ),
     StoreDenied,
     SplitTransaction,
     TransactionAborted,
@@ -294,6 +306,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Access(e) => e.fmt(f),
+            Self::NameCollision => f.write_str("Two model or partition mappings address the same resource. Choose distinct physical names."),
+            Self::ResourceConflict(first, second) => write!(f, "Conflicting Data resource declarations at {first} and {second}. Offer one source and distinct priorities at each name position."),
             Self::Scope(e) => e.fmt(f),
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
             Self::UnknownProvider(provider) => write!(f,"No direct database adapter supplies {provider:?}."),
@@ -409,10 +423,17 @@ impl<T> From<Box<Refused<T>>> for Error {
     }
 }
 
-
 fn identity<T: Record>(value: &T) -> Result<Vec<Scalar>, Error> {
     let fields = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
-    T::KEY_FIELDS.iter().map(|id| fields.get(usize::from(id.0)).cloned().ok_or(Error::InvalidValue)).collect()
+    T::KEY_FIELDS
+        .iter()
+        .map(|id| {
+            fields
+                .get(usize::from(id.0))
+                .cloned()
+                .ok_or(Error::InvalidValue)
+        })
+        .collect()
 }
 
 fn prepare<'a, T: Record>(
@@ -433,20 +454,38 @@ fn prepare<'a, T: Record>(
         }
         Rejected::Evaluation { .. } => Error::InvalidValue,
     })?;
-    Ok((source, Proposal { retained, record: value, partition, values, intent, policy }))
+    Ok((
+        source,
+        Proposal {
+            retained,
+            record: value,
+            partition,
+            values,
+            intent,
+            policy,
+        },
+    ))
 }
 
 async fn persist<T: Record>(value: T, intent: Intent) -> Result<T, Refused<T>> {
     let result = async {
         let policy = rules::<T>().map_err(Error::Access)?;
         let (source, proposal) = prepare(&value, intent, &policy)?;
-        let write = source.write.as_deref().ok_or(Error::ReadOnly)?.write(proposal);
+        let write = source
+            .write
+            .as_deref()
+            .ok_or(Error::ReadOnly)?
+            .write(proposal);
         source.prepare().await?;
         write.await
-    }.await;
+    }
+    .await;
     match result {
         Ok(()) => Ok(value),
-        Err(reason) => Err(Refused {proposal: value, reason}),
+        Err(reason) => Err(Refused {
+            proposal: value,
+            reason,
+        }),
     }
 }
 
@@ -461,20 +500,31 @@ impl<T: Record> Retention<T> {
 
 async fn transfer<T: Record>(value: &T, destination: crate::PartitionScope) -> Result<(), Error> {
     let policy = rules::<T>().map_err(Error::Access)?;
-    let original = T::records().find(lookup::Encoded(&identity(value)?)).await?.ok_or(Error::Conflict)?;
+    let original = T::records()
+        .find(lookup::Encoded(&identity(value)?))
+        .await?
+        .ok_or(Error::Conflict)?;
     let (source, remove) = prepare(&original, Intent::Delete, &policy)?;
     let (target, create) = crate::with(destination, async {
         prepare(value, Intent::Create, &policy)
-    }).await?;
+    })
+    .await?;
     if remove.partition == create.partition && Arc::ptr_eq(&source, &target) {
         return Ok(());
     }
     if !remove.partition.different_path_only(&create.partition)
-        || !source.database.as_ref().zip(target.database.as_ref()).is_some_and(|(a,b)| Arc::ptr_eq(a,b)) {
+        || !source
+            .database
+            .as_ref()
+            .zip(target.database.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(&a.store, &b.store))
+    {
         return Err(Error::SplitTransaction);
     }
     let work = target.write.as_deref().ok_or(Error::ReadOnly)?.move_from(
-        source.write.as_deref().ok_or(Error::ReadOnly)?, remove, create
+        source.write.as_deref().ok_or(Error::ReadOnly)?,
+        remove,
+        create,
     )?;
     target.prepare().await?;
     work.await

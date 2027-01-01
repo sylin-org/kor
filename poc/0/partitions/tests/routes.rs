@@ -116,12 +116,15 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
     // the placement callback or exposing the current membership.
     let facts = app.explain();
     let providers = facts.providers();
-    assert!(
-        providers
-            .iter()
-            .any(|row| row.provider.rust_type.contains("Bindings<")
-                && row.provider.origin.contains("routes.rs"))
-    );
+    assert!(facts.edges().iter().any(|edge| {
+        edge.input == std::any::type_name::<kor_data::Database>()
+            && edge.resolved
+            && edge.output.is_some_and(|id| {
+                let route = &providers[id].provider;
+                route.origin.contains("routes.rs")
+                    && route.rust_type.contains(std::any::type_name::<Ticket>())
+            })
+    }));
     assert!(providers.iter().any(|row| {
         row.provider.rust_type.contains("Container<")
             && row

@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use kor::{
-    App, CompositionError, Contribution, Lifecycle, Scope, ScopeError, Setting, acquire, assemble,
-    managed,
+    App, CompositionError, Contribution, Lifecycle, Module, Scope, ScopeError, Setting, acquire,
+    assemble, managed, provide,
 };
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -54,6 +54,10 @@ fn only_literal_declarations_participate_and_the_built_result_is_shared() -> Tes
     })??;
     let total = |budget: &Budget| budget.0;
     assert_eq!(app.run(total)?, 5);
+    assert!(matches!(
+        app.run(Scope::get::<Budget>)?,
+        Err(ScopeError::Missing { .. })
+    ));
     app.start()?;
     assert_eq!(app.bind(total)?.run(), 5);
     let inputs = app.of::<Budget>().requirements();
@@ -73,6 +77,89 @@ fn only_literal_declarations_participate_and_the_built_result_is_shared() -> Tes
             .any(|row| row.name.as_deref() == Some("budget"))
     );
     assert_eq!(calls.load(SeqCst), 1);
+    Ok(())
+}
+
+fn budget(amount: u32) -> kor::Provider {
+    assemble(move |_: &[Contribution<'_, Weight>]| Ok::<_, Infallible>(Budget(amount)))
+}
+
+#[test]
+fn installation_and_independent_calls_share_the_selected_assembly() -> Test {
+    struct Observe(std::sync::mpsc::Sender<Arc<Budget>>);
+    impl Lifecycle for Observe {
+        fn installed(&self, _: Scope) {
+            self.0.send(Scope::get::<Budget>().unwrap()).unwrap();
+        }
+    }
+
+    for reverse in [false, true] {
+        let (send, receive) = std::sync::mpsc::channel();
+        let mut host = App::builder()
+            .with(managed(Observe(send)))
+            .context_from::<Budget>()
+            .with(provide(|| -> Budget { panic!("dormant") }));
+        let mut offers = [("east", budget(10)), ("west", budget(20))];
+        if reverse {
+            offers.reverse();
+        }
+        for (name, offer) in offers {
+            host = host.with_named(name, offer)?;
+        }
+        let app = host
+            .select::<Budget>("west")
+            .context_from::<Budget>()
+            .build()?;
+        let installed = receive.try_recv()?;
+        assert_eq!(installed.0, 20);
+        use kor::LinqSource;
+        let offers = app.of::<Budget>().providers();
+        assert_eq!(offers.query(|c| c.context).count()?, 1);
+        assert_eq!(
+            offers
+                .query(|c| c.context)
+                .first()?
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("west")
+        );
+        let bound = app.bind(|value: &Budget| std::ptr::eq(value, installed.as_ref()))?;
+        assert!(bound.run());
+        assert!(Arc::ptr_eq(&installed, &app.run(Scope::get::<Budget>)??));
+        assert!(!app.if_removed("west")?.viable());
+        assert!(app.if_removed("east")?.viable());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_root_fact_requires_a_fixed_visible_assembly_without_a_competing_fact() -> Test {
+    use CompositionError::*;
+    let reject = |host: kor::AppBuilder| {
+        let Err(Requirement { cause, origin, .. }) = host.context_from::<Budget>().build() else {
+            panic!("expected a failed root requirement");
+        };
+        assert_eq!(origin.file(), file!());
+        *cause
+    };
+    assert!(matches!(reject(App::builder()), MissingDependency { .. }));
+    let hidden = App::builder().with(Module::new().local(budget(1)));
+    assert!(matches!(reject(hidden), MissingDependency { .. }));
+    let many = App::builder().with(budget(1)).with(budget(2));
+    assert!(matches!(reject(many), AmbiguousDependency { .. }));
+    let late = App::builder()
+        .with_named("late", provide(|| -> Budget { panic!("deferred") }))?
+        .defer::<Budget>();
+    assert!(matches!(reject(late), Unresolved { .. }));
+    assert!(matches!(
+        reject(App::builder().with(Budget(1))),
+        NotAssembly { .. }
+    ));
+    let runtime = App::builder().with(provide(|| -> Budget { panic!("never called") }));
+    assert!(matches!(reject(runtime), NotAssembly { .. }));
+    let conflict = App::builder().with(budget(1)).context(Budget(2));
+    assert!(matches!(reject(conflict), ConflictingContext { .. }));
     Ok(())
 }
 

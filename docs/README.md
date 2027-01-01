@@ -2,11 +2,11 @@
 
 Start with the [application story](../README.md) or the [ten founding laws](../VISION.md#ten-founding-laws). The deliverable is the framework an independent author can reuse.
 
-**Starting a fresh architecture review?** Follow the [two-pass brief](study/2027-01-01-architecture-review/README.md) before opening earlier assessments. Implementation is paused. Some Data experiments and their tests disagree.
+**Starting a fresh architecture review?** Follow the [two-pass brief](study/2027-01-01-architecture-review/README.md) before opening earlier assessments. The brief describes the checkout before the contributor epic.
 
 ## Design
 
-**Architectural north star** · [KOR-ADR-019 · Compose decisions from ordinary Rust](architecture/contribution.md). Start here when designing a contributor, a pillar or a new Core mechanism. The [contributor epic](plans/contributors.md) tracks the proofs and open questions.
+**Architectural north star** · [KOR-ADR-019 · Compose decisions from ordinary Rust](architecture/contribution.md) and [KOR-ADR-020 · Compose operations before execution](architecture/operations.md). Start here when designing a contributor, a pillar or a new Core mechanism.
 
 - [Who decides?](architecture/ownership.md) traces a request from the author to a native operation. [Developer sovereignty](architecture/developer-sovereignty.md) separates a default from an explicit choice.
 - [Capability graph](architecture/capability-graph.md) follows a module from definition through installation, demand and release. [Capability families](architecture/capability-families.md) explain what adapters inherit.
@@ -15,6 +15,8 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 - [Support walkthrough](guides/support.md) and [application experience](guides/application-experience.md) follow one application as it grows.
 
 ## Plans and verification
+
+The [contributor epic](plans/contributors.md) records the first implementation and its limits. The [next mandates](plans/operations.md) cover scoped operations, layered decisions, asset isolation, streaming and independent authors in Data and Media.
 
 [Foundation](plans/foundation.md) starts with [one host](plans/f0-root-scope.md). The [prototype](plans/prototype.md) asks how far independent frameworks can compose. The [delivery plan](plans/delivery.md) lists the remaining questions and the [recurring review](plans/delivery.md#recurring-architectural-review). A milestone records an experiment. A past result alone cannot establish the current build status.
 

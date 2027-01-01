@@ -2,11 +2,8 @@
 //! identity. A default never chooses the location of an edit or an open.
 
 use super::{Content, Placement, library_key, lookup};
-use crate::{
-    Database, Error, Table, Value,
-
-};
-use kor_data::{Destination, Error as Refusal, blob, Tenant};
+use crate::{Database, Error, Table, Value};
+use kor_data::{Destination, Error as Refusal, Tenant, blob};
 use kor_storage::Library;
 use linqr::{HasKey, ir::FieldId};
 
@@ -127,23 +124,33 @@ impl Placement {
         let (_, library) = self.matching(&rows)?;
         Ok(self.bound_to(library))
     }
-
 }
 
 impl Content {
-    pub(super) async fn choose(&mut self, db: &Database, tenant: Tenant) -> Result<(),Refusal> {
+    pub(super) async fn choose(&mut self, db: &Database, tenant: Tenant) -> Result<(), Refusal> {
         for field in &mut self.fields {
             let place = &field.place;
-            if !place.accepts_names() { continue; }
+            if !place.accepts_names() {
+                continue;
+            }
             let request = field.value.destination().or(self.requested);
             if field.value.pending().is_some() {
                 field.place = place.bound_to(&place.select(request)?.1);
             } else {
                 // The blob identity resolves its own bytes even after a default changes.
-                let key = place.key(db.dialect(), db.legacy_tenants.then_some(tenant), field.value.version());
+                let key = place.key(
+                    db.dialect(),
+                    db.legacy_tenants.then_some(tenant),
+                    field.value.version(),
+                );
                 let recorded = place.clone().recorded(db, &self.layout.name, &key).await?;
                 if let Some(name) = field.value.destination().or(self.explicit)
-                    && place.select(Some(name))?.1.identity() != recorded.library.as_ref().ok_or(Refusal::Unavailable)?.identity()
+                    && place.select(Some(name))?.1.identity()
+                        != recorded
+                            .library
+                            .as_ref()
+                            .ok_or(Refusal::Unavailable)?
+                            .identity()
                 {
                     return Err(Refusal::RouteChanged);
                 }

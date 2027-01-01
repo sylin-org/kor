@@ -75,6 +75,7 @@ impl Catalog {
             selection: slot.selection,
             selected_at: slot.selected_at.map(|site| site.to_string()),
             required: slot.required,
+            context: slot.context,
             startup: slot.startup,
             retained: app
                 .startup
@@ -122,6 +123,7 @@ impl Catalog {
             pinned_at: None,
             selected_at: None,
             required: false,
+            context: false,
             startup: false,
             retained: false,
             all: false,

@@ -15,7 +15,7 @@ use p1_records::Customer;
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
-fn reopened_records_keep_their_scope_and_revision() -> Test {
+fn reopened_records_keep_their_scope_and_refuse_duplicate_inserts() -> Test {
     block_on(async {
         let uri = std::env::var("KOR_TEST_MONGODB")?;
         let todos = || {
@@ -66,7 +66,10 @@ fn reopened_records_keep_their_scope_and_revision() -> Test {
             first.title = "Edited".into();
             first.save().await?;
             assert_eq!(stale.title, "Another");
-            assert!(matches!(stale.save().await, Err(Error::Conflict)));
+            // A read is an ordinary value. Only insert asks for an unused key.
+            let refused = stale.insert().await.err().expect("key is occupied");
+            assert!(matches!(refused.reason, Error::Conflict));
+            assert_eq!(refused.proposal.title, "Another");
             let mut deletion = Todo::require(id).await?;
             deletion.title = "Must not replace".into();
             let refused = deletion.delete().await.unwrap_err();

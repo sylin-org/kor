@@ -1,6 +1,6 @@
 # How does a save reach an assembled capability?
 
-**Investigation, 2027-01-01.** [KOR-ADR-019](../../architecture/contribution.md) is accepted. The API below is an experiment for [the contributor epic](../../plans/contributors.md). Production Rust is unchanged.
+**Historical investigation, 2027-01-01.** [KOR-ADR-019](../../architecture/contribution.md) is accepted. The experiment below left production Rust unchanged. Its source references describe that checkpoint. The [contributor epic](../../plans/contributors.md) records the subsequent implementation, verification and limits.
 
 ## Finding
 

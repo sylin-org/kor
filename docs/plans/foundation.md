@@ -4,7 +4,7 @@
 
 What can an independent contributor offer to a host? Start with an ordinary Rust value or function. Let a host install the same definition twice, use it inside a larger module and remove it again. The interesting decisions are who chooses the inputs, what starts work and who can finish it.
 
-**These are historical experiments.** The F numbers locate observations, limits and outside consumers. They describe the tested source at each checkpoint. The [working goal](delivery.md#working-goal) is paused and the current checkout has not been reverified. The earlier experiments used LinqR 0.4.1 from F0.8. See the [0.4.2 migration](delivery.md#m03d-evidence) for the change to rule binding.
+**These are historical experiments.** The F numbers locate observations, limits and outside consumers. They describe the tested source at each checkpoint. See the [working goal](delivery.md#working-goal) and [contributor checks](contributors.md) for current work. The earlier experiments used LinqR 0.4.1 from F0.8. See the [0.4.2 migration](delivery.md#m03d-evidence) for the change to rule binding.
 
 ## Capability waves
 

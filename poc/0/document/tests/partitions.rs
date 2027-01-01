@@ -62,18 +62,22 @@ fn a_declared_name_is_fixed_even_when_it_matches_the_convention() -> Test {
     assert_eq!(db.collection::<Article>()?.name(), "published");
     assert_eq!(db.collection::<Roster>()?.name(), "rosters");
     let app = kor::app!(using = [manage::<Article>(), manage::<Roster>()])?
-        .with(Database::new("mongodb", uri).database("declarations"))
+        .with(
+            Database::new("mongodb", uri)
+                .database("declarations")
+                .create_if_missing(),
+        )
         .build()?;
     block_on(app.scope(async {
-        // A route must reject a forbidden suffix before caching the binding.
+        // Reject a forbidden suffix without poisoning the ordinary binding.
         partition("archive")
             .scope(async {
-                incompatible(Article::route());
-                incompatible(Roster::route());
+                incompatible(Article::find(1).await);
+                incompatible(Roster::find(1).await);
             })
             .await?;
-        Article::route()?;
-        Roster::route()?;
+        assert!(Article::find(1).await?.is_none());
+        assert!(Roster::find(1).await?.is_none());
         Test::Ok(())
     }))??;
     Ok(())
@@ -100,7 +104,7 @@ fn a_partition_changes_only_the_collection_name() -> Test {
     block_on(app.scope(async {
         let mut original = page("Current").save().await?;
         original.title = "Snapshot".into();
-        kor_data::with(partition("copy"), original.save()).await?;
+        partition("copy").scope(original.save()).await??;
         assert_eq!(
             kor_data::with(partition("copy"), Page::require(1))
                 .await?
@@ -117,7 +121,9 @@ fn a_partition_changes_only_the_collection_name() -> Test {
         partition("archive")
             .scope(async {
                 page("Old").save().await?;
-                assert!(matches!(original.save().await, Err(Error::Conflict)));
+                let refused = original.insert().await.err().expect("key is occupied");
+                assert!(matches!(refused.reason, Error::Conflict));
+                assert_eq!(refused.proposal.title, "Snapshot");
                 partition("2026").scope(page("Older").save()).await??;
                 assert_eq!(
                     partition("2026").scope(Page::require(1)).await??.title,
@@ -169,8 +175,8 @@ fn a_partition_changes_only_the_collection_name() -> Test {
             .get_document("$jsonSchema")?
             .get_document("properties")?
             .get_document("left")?;
-        assert_eq!(left.get_document("properties")?.len(), 1);
-        assert!(left.get_document("properties")?.contains_key("revision"));
+        assert!(left.get_document("properties")?.is_empty());
+        assert!(!left.get_bool("additionalProperties")?);
         let collection = db.collection::<Document>(&info.name);
         let mut keys = Vec::new();
         for index in collection.list_indexes().run()? {
@@ -185,7 +191,7 @@ fn a_partition_changes_only_the_collection_name() -> Test {
             .find_one(doc! {"right.id": 1_i64})
             .run()?
             .unwrap();
-        assert_eq!(record.get_document("left")?, &doc! {"revision": 1_i64});
+        assert!(record.get_document("left")?.is_empty());
         let title = record.get_document("right")?.get_str("title")?;
         assert_eq!(info.name == "pages", title == "Current");
         titles.push(title.to_owned());

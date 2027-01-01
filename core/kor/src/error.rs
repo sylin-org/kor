@@ -27,6 +27,10 @@ impl crate::AppBuilder {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum CompositionError {
+    /// A root context request selected a source other than an assembly.
+    NotAssembly { input: &'static str },
+    /// The application already supplies an explicit root fact of this type.
+    ConflictingContext { input: &'static str },
     /// A contributor rejected its visible declarations during build.
     Assembly {
         output: &'static str,
@@ -122,6 +126,15 @@ pub enum CompositionError {
 impl fmt::Display for CompositionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotAssembly { input } => {
+                write!(f, "Choose an assembly of {input} for context_from.")
+            }
+            Self::ConflictingContext { input } => {
+                write!(
+                    f,
+                    "Choose either context or context_from for root fact {input}."
+                )
+            }
             Self::Assembly {
                 output,
                 address,

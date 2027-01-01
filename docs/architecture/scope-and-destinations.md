@@ -4,6 +4,8 @@
 
 **Adopted direction.** Scope carries the environment for the executing operation. Each capability resolves its own defaults and applicable contributions there. The examples describe work in progress. Check the implementation and its tests before relying on a provider.
 
+The [next operation experiments](../plans/operations.md) apply [KOR-ADR-020](operations.md) to individual reads and writes. The block examples below establish the behavior an operation-local choice should preserve.
+
 ## A branch is part of the business
 
 An agent asks for tickets in their area. East and West are values of a business property. In the [branch example](../../poc/0/relational/tests/branches.rs), a ticket has a `branch` field.
@@ -22,7 +24,7 @@ A solution can add [Tenancy](tenancy.md) to either application. At sign-in it ca
 
 Core carries [ordinary facts](../../core/kor/README.md#run-work-in-context) and owns their lifetime. A nested operation inherits its environment and can change a choice for its duration. There is no per-model key registry in Core. A field called `branch` implies no storage layout, identity or grant.
 
-The [Branches experiment](../../poc/0/branches/src/lib.rs) explicitly requests separation by confirmed account and membership. The same two functions supply [Data discriminators](../../pillars/kor-data/src/container.rs) and select a [directory of attachment names](../../poc/0/partitions/tests/files.rs). Those are choices of this contributor. Its current per-model wiring is one place to test how much a second consumer can inherit. [Existing tables](../../poc/0/partitions/tests/branches.rs) still need a compatible mapping if the contributor is removed.
+The earlier [Branches experiment](../../poc/0/branches/src/lib.rs) requested separation by confirmed account and membership. The same two functions supplied [Data discriminators](../../pillars/kor-data/src/container.rs) and selected a [directory of attachment names](../../poc/0/partitions/tests/files.rs). When that contributor is omitted, [existing tables](../../poc/0/partitions/tests/branches.rs) must stay isolated. Restoring an authorized mapping can make them accessible again.
 
 ## Put this ticket in the archive
 

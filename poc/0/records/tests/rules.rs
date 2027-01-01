@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
 use kor::{App, CompositionError, Module, Scope, ScopeError, new};
-use kor_data::{Manage, rules};
+use kor_data::{AccessError, Error, Manage, Record, Rules, rules};
 use linqr::policy::{Policy, RuleError};
 use p1_domain::{Country, Todo};
+use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
 fn untitled() -> Todo {
     new!(Todo {
@@ -14,10 +16,7 @@ fn untitled() -> Todo {
 
 #[test]
 fn a_managed_model_can_have_no_rules_but_a_missing_model_is_an_error() {
-    use kor_data::AccessError;
-
     let builder = App::builder().manage::<Todo>();
-    use std::task::{Context, Poll, Waker};
     let mut pending = Box::pin(builder.scope(async { rules::<Todo>() }));
     assert!(matches!(
         pending
@@ -37,10 +36,91 @@ fn a_managed_model_can_have_no_rules_but_a_missing_model_is_an_error() {
             Scope::current().unwrap()
         })
         .unwrap();
+    scope.enter(|| {
+        assert!(matches!(
+            rules::<Todo>(),
+            Err(AccessError::Scope(ScopeError::Closed))
+        ));
+        assert!(matches!(
+            kor_data::uses_containers::<Todo>(),
+            Err(Error::Scope(ScopeError::Closed))
+        ));
+        assert!(matches!(
+            kor_data::retains::<Todo>(),
+            Err(Error::Scope(ScopeError::Closed))
+        ));
+    });
+}
+
+#[test]
+fn an_operation_captured_before_build_keeps_its_registration_snapshot() {
+    let builder = App::builder().manage::<Todo>();
+    let captured = builder.scope(async {
+        assert!(matches!(rules::<Todo>(), Err(AccessError::Unbuilt)));
+        assert!(matches!(rules::<Country>(), Err(AccessError::Unmanaged(_))));
+        assert!(matches!(
+            kor_data::uses_containers::<Todo>(),
+            Err(Error::NoSource)
+        ));
+        assert!(matches!(
+            kor_data::retains::<Todo>(),
+            Err(Error::Incompatible)
+        ));
+    });
+    let host = builder.build().unwrap();
     assert!(matches!(
-        scope.enter(rules::<Todo>),
-        Err(AccessError::Scope(ScopeError::Closed))
+        std::pin::pin!(captured).poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(()))
     ));
+    host.run(|bound: &Rules<Todo>| {
+        assert!(std::ptr::eq(bound, &*Scope::get::<Rules<Todo>>().unwrap()));
+        assert!(rules::<Todo>().unwrap().is_empty());
+        assert!(!kor_data::uses_containers::<Todo>().unwrap());
+        assert!(!kor_data::retains::<Todo>().unwrap());
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_rejected_build_closes_operations_captured_during_registration() {
+    let builder = App::builder().manage::<Todo>();
+    let captured = builder.scope(async { rules::<Todo>() });
+    let rejected =
+        builder.build_if(|_| Err::<(), _>(Box::<dyn std::error::Error>::from("declined")));
+    assert!(rejected.is_err());
+    assert!(matches!(
+        std::pin::pin!(captured).poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Err(ScopeError::Closed))
+    ));
+}
+
+#[test]
+fn an_empty_policy_from_another_host_cannot_override_a_required_rule_on_save() {
+    let foreign = {
+        let loose = App::builder().manage::<Todo>().build().unwrap();
+        loose.run(Scope::get::<Rules<Todo>>).unwrap().unwrap()
+    };
+    let foreign = Arc::into_inner(foreign).unwrap();
+    assert!(foreign.is_empty());
+    let strict = App::builder()
+        .manage::<Todo>()
+        .with(
+            Policy::<Todo>::new()
+                .must("title", "Needs a title", |todo| !todo.title.is_empty())
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let save = strict.scope(untitled().save()).with(foreign);
+    assert!(matches!(
+        std::pin::pin!(save).poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(Err(refused))) if matches!(refused.reason, Error::Access(AccessError::ForeignRules(_)))
+    ));
+    strict
+        .run(|| {
+            assert!(rules::<Todo>().unwrap().validate(untitled()).is_err());
+        })
+        .unwrap();
 }
 
 #[test]
@@ -116,7 +196,6 @@ fn a_collision_rejects_the_host_at_composition() {
 mod contribution {
     use super::*;
     use kor::prelude::*;
-    use std::sync::Arc;
 
     fn accepts<T: HasKey>(value: &T) -> bool {
         rules::<T>().unwrap().validate(value).is_ok()

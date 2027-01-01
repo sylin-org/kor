@@ -42,3 +42,19 @@ The [process test](tests/publication.rs) exits during creation, replacement and 
 cargo test --frozen --manifest-path poc/0/Cargo.toml -p p6-previews
 python -B scripts/check_postgres.py cargo test --frozen --manifest-path poc/0/Cargo.toml -p p6-previews --all-features
 ```
+
+## Compose a preview without saving it
+
+The [independent composition test](tests/composition.rs) uses [Media's optional renderer](../../../pillars/kor-media/README.md#share-a-preview-renderer). The existing screenshot worker above keeps its own 320-pixel rule. WebP and the composed renderer are test dependencies here.
+
+Messaging adds `.max_side(512).require("image/png")` to the caller's request. With a 640-pixel display and a 1280 × 10 source, the attachment decodes to 512 × 4 and a smaller request to 256 × 2. The same renderer supplies a 640 × 5 lossless WebP for export. A menu queries the visible encoder descriptions with LinqR without reading the display. A local WebP offer in a sibling module stays out of the menu.
+
+The test connects the selected PNG encoder and display ceiling to their named installations by ID. It changes the display inside one scope and changes only the language in another. Each resolution reads the installed display once. Removing that declaration leaves zero display reads. The default bound is then 1024. Neither the request nor any display information is persisted.
+
+```sh
+cargo test --frozen --manifest-path poc/0/Cargo.toml -p p6-previews --test composition
+cargo test --frozen --release --manifest-path poc/0/Cargo.toml -p p6-previews --test composition repeated_resolution -- --ignored --nocapture
+cargo tree --frozen -p kor-media --no-default-features --features previews --edges normal,build
+```
+
+One local release run took 11.1 ms for 100,000 default resolutions over two encoders, including 100,000 counted display reads. The timed loop excludes binding, resizing and encoding. Media retains the checked declarations for the host and recomputes the decision for each call.

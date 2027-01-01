@@ -267,7 +267,7 @@ The table preserves the API names in the interview packet. Refer to the [current
 | [`scope_keys`](#per-model-scope-keys) | re-export | `kor::scope_keys` |
 | [`unpartitioned`](../../../pillars/kor-data/src/container.rs#L27) | function | See declaration |
 | [`uses_containers`](../../../pillars/kor-data/src/container.rs#L423) | function | See declaration |
-| [`uses_named_stores`](../../../pillars/kor-data/src/route.rs#L232) | function | See declaration |
+| [`uses_named_stores`](../../../pillars/kor-data/src/route.rs) | function | See declaration |
 | [`while_matching`](../../../pillars/kor-data/src/reaction.rs#L41) | function | See declaration |
 | [`writes`](#writer-declarations) | function | See declaration |
 

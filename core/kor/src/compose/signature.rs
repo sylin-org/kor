@@ -24,6 +24,7 @@ impl Input {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Need {
     One,
+    Context,
     Optional,
     All,
     Declarations,

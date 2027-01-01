@@ -84,32 +84,28 @@ impl<T: HasKey> Write<T> for Table<T> {
             let mut write = prepared?;
             let changes = changes?;
             #[cfg(feature = "blob")]
-            let content =
-                crate::content::prepare(content?, tenant, &db).await?;
-            db
-                .managed(Operation::Write, move |session, parents| {
-                    write.verify(session, dialect, parents)?;
-                    let prior = changes
-                        .map(|work| {
-                            work.before(session, &write.layout, dialect, &write.params, intent)
-                        })
-                        .transpose()?;
-                    let stamp = write.execute(session, dialect)?;
-                    #[cfg(feature = "blob")]
-                    if let Some(content) = &content {
-                        content.commit(session, dialect, tenant)?;
-                    }
-                    if let Some(prior) = prior {
-                        prior.reconcile(session, stamp)?;
-                    }
-                    // Keep private storage access on this worker until COMMIT,
-                    // including when the caller has already dropped its future.
-                    #[cfg(feature = "blob")]
-                    return Ok(content);
-                    #[cfg(not(feature = "blob"))]
-                    Ok(())
-                })
-                .await?;
+            let content = crate::content::prepare(content?, tenant, &db).await?;
+            db.managed(Operation::Write, move |session, parents| {
+                write.verify(session, dialect, parents)?;
+                let prior = changes
+                    .map(|work| work.before(session, &write.layout, dialect, &write.params, intent))
+                    .transpose()?;
+                let stamp = write.execute(session, dialect)?;
+                #[cfg(feature = "blob")]
+                if let Some(content) = &content {
+                    content.commit(session, dialect, tenant)?;
+                }
+                if let Some(prior) = prior {
+                    prior.reconcile(session, stamp)?;
+                }
+                // Keep private storage access on this worker until COMMIT,
+                // including when the caller has already dropped its future.
+                #[cfg(feature = "blob")]
+                return Ok(content);
+                #[cfg(not(feature = "blob"))]
+                Ok(())
+            })
+            .await?;
             Ok(())
         })
     }
@@ -243,9 +239,15 @@ impl Prepared {
         if rows.is_empty() && !matches!(self.intent, Intent::Create | Intent::Replace) {
             let mut args = Vec::new();
             let key = self.layout.key_filter(dialect, &self.params, &mut args);
-            let sql = format!("SELECT CAST(1 AS BIGINT) FROM {} WHERE {key}", quote(&self.layout.name));
-            return if session.query(&sql, &args)?.is_empty() { Err(Error::Conflict) }
-                else { Err(Error::UnsavedChanges) };
+            let sql = format!(
+                "SELECT CAST(1 AS BIGINT) FROM {} WHERE {key}",
+                quote(&self.layout.name)
+            );
+            return if session.query(&sql, &args)?.is_empty() {
+                Err(Error::Conflict)
+            } else {
+                Err(Error::UnsavedChanges)
+            };
         }
         if rows.is_empty() && self.intent == Intent::Replace && self.layout.retained() {
             return Err(Error::Conflict);
@@ -449,6 +451,9 @@ mod tests {
             note: None,
         };
         entry.number = i64::MAX as u64 + 1;
-        assert_eq!(bind::<Entry>(None,entry.try_leaf_scalars().unwrap(),Dialect::Postgres), Err(Error::InvalidValue));
+        assert_eq!(
+            bind::<Entry>(None, entry.try_leaf_scalars().unwrap(), Dialect::Postgres),
+            Err(Error::InvalidValue)
+        );
     }
 }

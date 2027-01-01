@@ -3,6 +3,30 @@
 use kor::AppBuilder;
 use std::cell::RefCell;
 
+#[test]
+fn discovered_and_embedded_banners_supply_the_same_scope_input()
+-> Result<(), Box<dyn std::error::Error>> {
+    use kor::{App, Contribution, Scope, assemble, report::Banner};
+
+    struct Count(usize);
+    let explicit = App::builder();
+    #[cfg(feature = "custom")]
+    let explicit = explicit.with(kor::Module::from(studio_kor_console::module()));
+    for host in [kor::app!()?, explicit] {
+        let app = host
+            .with(assemble(|items: &[Contribution<'_, Banner>]| {
+                Ok::<_, std::convert::Infallible>(Count(items.len()))
+            }))
+            .context_from::<Count>()
+            .build()?;
+        assert_eq!(
+            app.run(Scope::get::<Count>)??.0,
+            usize::from(cfg!(feature = "custom"))
+        );
+    }
+    Ok(())
+}
+
 struct Section<'a> {
     name: &'static str,
     log: &'a RefCell<Vec<(&'static str, &'static str)>>,

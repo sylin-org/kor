@@ -213,6 +213,14 @@ pub fn lower<T: HasKey>(
 mod tests {
     use super::*;
 
+    fn model_types<T: Queryable>() -> Vec<linqr::ir::ValueType> {
+        T::schema()
+            .columns
+            .iter()
+            .map(|column| column.value_type())
+            .collect()
+    }
+
     #[derive(Queryable)]
     struct Country {
         #[linqr(key)]
@@ -264,7 +272,7 @@ mod tests {
             .collect();
         assert_eq!(boundaries, [None, Some(2), Some(3), Some(3), None]);
         let (plan, _) = lower(1, None, None, &Route::plan().find(8), Fetch::First, true).unwrap();
-        assert_eq!(plan.output_types().len(), Route::LEAVES + 1);
+        assert_eq!(plan.output_types(), model_types::<Route>());
     }
 
     #[cfg(feature = "blob")]
@@ -281,10 +289,13 @@ mod tests {
 
         let full = Document::plan().all();
         let (plan, _) = lower(3, None, None, &full, Fetch::All, true).unwrap();
-        assert_eq!(plan.output_types().len(), Document::LEAVES + 1);
+        assert_eq!(plan.output_types(), model_types::<Document>());
         let titles = Document::plan().select(|d| d.title).all();
         let (plan, _) = lower(3, None, None, &titles, Fetch::All, false).unwrap();
-        assert_eq!(plan.output_types().len(), 1);
+        assert_eq!(
+            plan.output_types(),
+            [Document::schema().col(Document::F_TITLE).value_type()]
+        );
 
         let by_index = Document::plan()
             .select_fields(&[Document::F_CONTENT])
