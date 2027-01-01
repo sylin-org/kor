@@ -3,7 +3,10 @@
 
 use futures_executor::block_on;
 use kor::prelude::*;
-use kor_data::{Database, Error, Manage, Record, Store, WriteQuery, manage, records};
+use kor_data::{
+    Database, Error, Manage, Record, Store, WriteQuery, WriteStatus, WriteUnit, Writes, manage,
+    records,
+};
 use kor_data_relational::Value;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -53,9 +56,25 @@ fn a_postgres_transaction_is_one_acknowledgement() -> Test {
         .with(SERVER)
         .await?;
         let selection = || Letter::query(|r| r.id > 0).order_by(|r| r.id);
-        let conflict = selection().insert().with(SERVER).await.unwrap_err();
+        let writes = Writes::default();
+        let (send, reports) = std::sync::mpsc::channel();
+        let _listener = writes
+            .watch(|_| true)
+            .subscribe(move |e| send.send(*e).unwrap())?;
+        let conflict = app
+            .scope(selection().insert().with(SERVER))
+            .with(writes)
+            .await?
+            .unwrap_err();
         assert!(matches!(conflict.reason, Error::Conflict));
         assert_eq!((conflict.confirmed, conflict.uncertain), (32, 0));
+        // The underlying group transactions are private to the provider.
+        let report = reports.try_recv()?;
+        assert_eq!(report.unit, WriteUnit::Batch);
+        assert_eq!(report.status, WriteStatus::Failed);
+        assert_eq!(report.confirmed, 32);
+        assert_eq!(report.uncertain, 0);
+        assert!(reports.try_recv().is_err());
         // Read native state through a different connection. Key 33 was
         // successful inside its group but never independently confirmed.
         let keys = native

@@ -14,7 +14,7 @@ pub use reaction::Reaction;
 pub(crate) use reaction::within;
 mod events;
 mod hub;
-pub use events::{EventWatch, Events};
+pub use events::{Diagnostics, EventWatch, Events};
 mod source;
 pub use source::{Observation, Signal, Source, Watch};
 mod host;
@@ -236,6 +236,8 @@ impl Control {
 #[must_use = "hold the subscription for as long as the listener is wanted"]
 pub struct Subscription {
     control: Arc<Control>,
+    // A scope can own an optional diagnostic without adopting its failures.
+    independent: bool,
     // A manual listener may be the only owner of a temporary source. Keep
     // the producer on the external handle, outside the hub and its sinks.
     _producer: Option<Box<dyn Send + Sync>>,
@@ -245,6 +247,9 @@ impl Subscription {
     // Manual handles report their own failures. An adopted handle also
     // interrupts its owner, including when the next poll is otherwise idle.
     fn supervise(&self) {
+        if self.independent {
+            return;
+        }
         let mut state = self.control.state.lock().unwrap();
         state.supervised = true;
         let failed = state.error.clone();
@@ -267,6 +272,7 @@ impl Subscription {
         }
         Self {
             control,
+            independent: false,
             _producer: None,
         }
     }

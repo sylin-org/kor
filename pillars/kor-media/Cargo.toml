@@ -13,6 +13,7 @@ default = ["png"]
 png = ["image/png"]
 library = ["png", "dep:kor", "kor/entity", "dep:kor-data"]
 previews = ["dep:kor", "dep:linqr"]
+watch = ["previews", "kor/watch"]
 
 [dependencies]
 kor = { path = "../../core/kor", default-features = false, optional = true }

@@ -16,6 +16,8 @@ kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite" }
 kor-data-postgres = { path = "../../../adapters/kor-data-postgres", optional = true }
 
 [dev-dependencies]
+kor-data = { workspace = true, features = ["watch"] }
+kor = { workspace = true, features = ["report"] }
 same-file = "1"
 futures-lite = "2"
 p1-allocation = { path = "../allocation" }

@@ -26,6 +26,8 @@ The [second interview](../study/2026-12-31-blind-api/second-pass.md#scope-and-de
 
 ## A transaction adds one promise
 
+[ADR-023](observation.md) keeps ordinary sequencing in Rust. `kor_data::atomic` and `kor_data::transaction` both explicitly request the following guarantee. [An independent listener](../../pillars/kor-data/README.md#hear-about-write-outcomes) can receive the terminal decision without changing the business function.
+
 ```rust
 transaction(async {
     inventory.reserve(items)?;

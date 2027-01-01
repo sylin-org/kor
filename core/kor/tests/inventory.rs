@@ -16,6 +16,46 @@ impl Lifecycle for Reporter {
 }
 struct Receipt;
 
+#[cfg(feature = "report")]
+#[test]
+fn report_uses_the_visible_assembly_without_activating_anything()
+-> Result<(), Box<dyn std::error::Error>> {
+    use kor::{Contribution, assemble, report::BootSection};
+    struct Interest(&'static str);
+    fn section(
+        items: &[Contribution<'_, Interest>],
+    ) -> Result<BootSection, std::convert::Infallible> {
+        Ok(BootSection {
+            title: "Configured",
+            text: items
+                .iter()
+                .map(|i| format!("{} #{}", i.value.0, i.id))
+                .collect::<Vec<_>>()
+                .join(", "),
+        })
+    }
+    let app = App::builder()
+        .with(Interest("Recovery"))
+        .with(
+            Module::new()
+                .local(Interest("private"))
+                .local(assemble(section)),
+        )
+        .with(assemble(section))
+        .with(provide(|| -> BootSection { panic!("idle") }))
+        .with(BootSection {
+            title: "Other",
+            text: "static".into(),
+        })
+        .build()?;
+    let report = app.report();
+    assert_eq!(report.sections.len(), 2);
+    assert_eq!(report.sections[0].text, "Recovery #0");
+    assert_eq!(report.sections[1].text, "static");
+    assert!(!app.banner()?.contains("private"));
+    Ok(())
+}
+
 const PAYMENTS: ModuleDescriptor = ModuleDescriptor {
     name: Some("Payments"),
     ..ModuleDescriptor::EMPTY

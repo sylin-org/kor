@@ -21,6 +21,93 @@ fn reading(value: i32) -> Reading {
 }
 
 #[test]
+fn an_expired_diagnostic_grant_cannot_abort_startup_or_the_observed_operation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let events = kor::watch::Diagnostics::<Reading>::default();
+    let grant = Access::new();
+    let interest = events.watch(|_| true).allowed_by(&grant);
+    let mut app = App::builder()
+        .react(|| interest.when(|_| panic!("expired")))
+        .build()?;
+    grant.revoke();
+    app.start()?;
+    assert_eq!(
+        app.run(|| {
+            interest.when(|_| panic!("expired"));
+            events.publish(reading(1));
+            77
+        })?,
+        77
+    );
+    assert!(matches!(
+        interest.subscribe(|_| {}),
+        Err(WatchError::Revoked)
+    ));
+    assert_eq!(events.missed(), 0);
+    Ok(())
+}
+
+#[test]
+fn diagnostics_decline_reentry_and_pressure_without_blocking_other_publishers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use kor::watch::Diagnostics;
+    let events = Arc::new(Diagnostics::<Reading>::default());
+    let nested = Arc::downgrade(&events);
+    let (seen, received) = channel();
+    let pause = Arc::new(Barrier::new(2));
+    let worker = pause.clone();
+    let _slow = events.watch(|r| r.value == 1).subscribe(move |_| {
+        nested.upgrade().unwrap().publish(reading(2));
+        worker.wait();
+        worker.wait();
+    })?;
+    let _all = events
+        .watch(|_| true)
+        .subscribe(move |r| seen.send(r.value).unwrap())?;
+    thread::scope(|scope| {
+        scope.spawn(|| events.publish(reading(1)));
+        pause.wait();
+        events.publish(reading(3));
+        pause.wait();
+    });
+    events.publish(reading(4));
+    assert_eq!(events.missed(), 2);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [1, 4]);
+    Ok(())
+}
+
+#[test]
+fn diagnostics_are_owned_but_do_not_interrupt_their_scope() -> Result<(), Box<dyn std::error::Error>>
+{
+    use kor::watch::Diagnostics;
+    let events = Diagnostics::<Reading>::default();
+    let (seen, received) = channel();
+    let grant = Access::new();
+    let app = App::builder().build()?;
+    assert_eq!(
+        app.run(|| {
+            let readings = events.watch(|_| true);
+            let seen = seen.clone();
+            readings
+                .watch(|r| r.value > 0)
+                .when(|_| panic!("broken sink"));
+            readings
+                .allowed_by(&grant)
+                .when(move |r| seen.send(r.value).unwrap());
+            events.publish(reading(1));
+            events.publish(reading(1));
+            grant.revoke();
+            events.publish(reading(2));
+            77
+        })?,
+        77
+    );
+    assert_eq!(events.missed(), 1);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [1, 1]);
+    Ok(())
+}
+
+#[test]
 fn two_identical_occurrences_survive_in_each_matching_branch() -> Result<(), WatchError> {
     let sensor = Events::<Reading>::new();
     let local = sensor.matching(Reading::rule(|r| r.site == 1));

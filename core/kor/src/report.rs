@@ -24,14 +24,20 @@ pub struct BootReport {
 }
 
 impl App {
-    /// Capture static sections visible to the host and all participating modules.
+    /// Capture visible literal and assembled sections in declaration order.
+    /// This runs no providers or listeners and makes no readiness claim.
     pub fn report(&self) -> BootReport {
         BootReport {
             application: self.app().root.descriptor(),
             modules: self.modules(),
             sections: self
                 .app()
-                .values::<BootSection>()
+                .root
+                .walk(false, |item, _| {
+                    item.value
+                        .downcast_ref::<BootSection>()
+                        .or_else(|| item.value.downcast_ref::<crate::Provider>()?.assembled())
+                })
                 .filter(|s| !s.text.trim().is_empty())
                 .cloned()
                 .collect(),

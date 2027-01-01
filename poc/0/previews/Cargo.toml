@@ -20,7 +20,7 @@ futures-executor = "0.3"
 image = { version = "=0.25.10", default-features = false, features = ["webp"] }
 kor = { workspace = true, features = ["entity"] }
 kor-data-relational = { path = "../../../families/kor-data-relational", features = ["blob"] }
-kor-media = { path = "../../../pillars/kor-media", features = ["previews"] }
+kor-media = { path = "../../../pillars/kor-media", features = ["watch"] }
 kor-storage = { path = "../../../pillars/kor-storage" }
 kor-storage-file = { path = "../../../adapters/kor-storage-file", default-features = false }
 linqr.workspace = true

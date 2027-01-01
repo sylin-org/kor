@@ -327,7 +327,7 @@ For `CompositionError::Setting` and `RunError::Observation`, match `{ path, sour
 
 Enable `report` to read or render a startup report on your own. The `launcher` feature includes it. A contributor that supplies only a section or a renderer can depend on `report` alone, with no executor or Cargo discovery.
 
-`app.report()` adds the application's heading and visible `BootSection` values. `app.banner()?` renders it. Supply a plain `Banner` value to replace the default. Reading these facts skips status hooks, constructors and provider calls. A loaded module can still be idle or fail to start.
+`app.report()` adds the application's heading and visible `BootSection` values, including sections already built by `assemble`. `app.banner()?` renders it. Supply a plain `Banner` value to replace the default. Reading these facts skips status hooks, constructors and provider calls. A loaded module can still be idle or fail to start. The [session example](../../poc/0/databases/tests/interests.rs) uses the same installation IDs to report configured interests at boot and actual listeners at sign-in.
 
 ```rust
 # #[cfg(feature = "report")]
@@ -1094,6 +1094,7 @@ assert_eq!(display.current()?, ["Link"]);
 
 Choose the source according to what the consumer needs.
 
+- **Optional diagnostics.** Keep a `kor::watch::Diagnostics<T>` private to the publisher and give each contributor an authorized `EventWatch<T>` from `.watch(...)`. Scope owns a diagnostic `.when` without adopting its failures. Use `.subscribe(...)` when you need the registration result or a handle to inspect. [Diagnostic delivery](../../docs/study/observation/README.md) counts busy or interrupted publications in `missed()`. It reserves no waiting slots. Required effects need their own participation contract.
 - **Every occurrence.** In a running scope, `events.watch(predicate).when(handler);` receives every match, including repeated equal events. There is no `otherwise` for a single occurrence. Use `.subscribe(handler)?` to keep the handle yourself. `Events::publish` reports matches at admission. A full queue refuses the event with `WatchError::Full` so the caller can retry. `Events::bounded(n)` sets the waiting capacity, which defaults to 64.
 - **Every committed answer.** `Source::ordered` accepts complete final rows at consecutive revisions. A gap interrupts existing listeners. A new listener can start at the latest complete answer. `.limit(n)` bounds the matching rows. Each listener can queue 64 pending answers. Overflow stops that listener with `Full`.
 - **The latest answer.** `Source::new(key, read)` reads on demand and on `refresh()`. For a live upstream feed, `Source::connect(key, open)` gives `open` a `Signal` before the first read. Return a reader that owns the connection. Call `signal.refresh()` whenever the answer may have changed. Several signals during a read share a follow-up read. Intermediate states may go unseen. Return `WatchError::Incomplete` for a partial read so missing rows never imply exits.

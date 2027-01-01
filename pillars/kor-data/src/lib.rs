@@ -9,8 +9,12 @@ mod container;
 mod databases;
 mod limit;
 mod operation;
+#[cfg(feature = "watch")]
+mod outcomes;
 #[cfg(feature = "store")]
 pub use batch::{InputRows, Interrupted, ReadMany, WriteMany, WriteQuery, records, stream};
+#[cfg(feature = "watch")]
+pub use outcomes::{WriteOutcome, WriteStatus, WriteUnit, Writes};
 pub mod provider;
 mod query;
 mod reaction;
@@ -23,7 +27,7 @@ mod rows;
 #[cfg(feature = "store")]
 pub use rows::ReadRows;
 mod transaction;
-pub use transaction::{Outcome, Transaction, rollback, transaction};
+pub use transaction::{Outcome, Transaction, rollback, transaction, transaction as atomic};
 #[cfg(feature = "watch")]
 mod watch;
 

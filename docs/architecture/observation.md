@@ -6,7 +6,7 @@
 
 The ordinary call remains `place_order(&order, &inventory).await?`. Rust supplies sequencing and propagation. Scope supplies context and owns resources. Successive effects can complete independently. An arbitrary future may depend on the visibility of the preceding write. Grouping work or observing it gives no permission to delay visibility, repeat the body or compensate for it.
 
-Use `atomic(place_order(&order, &inventory)).await?` when the caller requires participating Data effects to commit together. Today `use kor_data::transaction as atomic` expresses that intent. Preserve [transaction outcomes](work-and-outcomes.md) including deliberate rollback, refusal to split a transaction and uncertainty after a lost reply. An unrelated external effect never becomes atomic through proximity. No general work wrapper or application call to `observe` is required.
+Use `atomic(place_order(&order, &inventory)).await?` when the caller requires participating Data effects to commit together. The [first implementation](../study/observation/README.md) exports `kor_data::atomic` as the existing transaction function. Preserve [transaction outcomes](work-and-outcomes.md) including deliberate rollback, refusal to split a transaction and uncertainty after a lost reply. An unrelated external effect never becomes atomic through proximity. No general work wrapper or application call to `observe` is required.
 
 ## Who has the facts?
 

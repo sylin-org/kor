@@ -16,7 +16,7 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 
 ## Plans and verification
 
-[Observation mandates](plans/observation.md) follow an interest from installation through login to a confirmed or uncertain effect.
+The [observation study](study/observation/README.md) follows the [mandates](plans/observation.md) from installation through login to a confirmed or uncertain effect.
 
 [Three proposed experiments](plans/understanding.md) test whether another author can explain an operation, add semantic search and change an established business rule.
 

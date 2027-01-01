@@ -189,6 +189,8 @@ where
             if in_transaction() {
                 return Err(Error::NestedTransaction);
             }
+            #[cfg(feature = "watch")]
+            let mut report = crate::outcomes::Report::start(crate::WriteUnit::Transaction);
             let tx = Attempt(Arc::new(Mutex::new(State::Working(None))));
             let _finish = Finish {
                 attempt: tx.clone(),
@@ -205,6 +207,8 @@ where
                 unreachable!()
             };
             let committing = result.is_ok();
+            #[cfg(feature = "watch")]
+            report.pending(1);
             let failure = match result {
                 Ok(value) => {
                     let commit = match &owner {
@@ -214,6 +218,8 @@ where
                     match commit {
                         Ok(()) => {
                             *tx.0.lock().unwrap() = State::Committed;
+                            #[cfg(feature = "watch")]
+                            report.finish(crate::WriteStatus::Succeeded, 1, 0);
                             if let Some(handle) = self.committed {
                                 handle();
                             }
@@ -231,18 +237,24 @@ where
             }
             if committing && matches!(failure, Error::UnknownCommit) {
                 *tx.0.lock().unwrap() = State::Unknown;
+                #[cfg(feature = "watch")]
+                report.finish(crate::WriteStatus::Unknown, 0, 1);
                 return Err(failure);
             }
             if let Some(db) = owner
                 && let Err(rollback) = db.rollback().await
             {
                 *tx.0.lock().unwrap() = State::Unknown;
+                #[cfg(feature = "watch")]
+                report.finish(crate::WriteStatus::Unknown, 0, 1);
                 return Err(Error::RollbackFailed {
                     cause: Box::new(failure),
                     rollback: Box::new(rollback),
                 });
             }
             *tx.0.lock().unwrap() = State::Aborted;
+            #[cfg(feature = "watch")]
+            report.finish(crate::WriteStatus::RolledBack, 0, 0);
             if let Some(handle) = self.rolled_back {
                 handle();
             }

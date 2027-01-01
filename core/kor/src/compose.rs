@@ -63,6 +63,15 @@ where
 }
 
 impl Provider {
+    // Startup reporting can use an already assembled section, never a factory.
+    #[cfg(feature = "report")]
+    pub(crate) fn assembled<T: Any>(&self) -> Option<&T> {
+        match &self.make {
+            Factory::Assemble(a) => a.value.get()?.downcast_ref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn project_from(&mut self, owner: TypeId) {
         // The argument comes from the paired private owner. It is never a
         // request for an independently registered Arc<T>.

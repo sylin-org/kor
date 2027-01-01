@@ -158,7 +158,18 @@ pub trait Record: HasKey + Send + Sync {
         destination: crate::PartitionScope,
     ) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send {
         async move {
-            match transfer(&self, destination).await {
+            #[cfg(feature = "watch")]
+            let mut report = crate::outcomes::Report::start(crate::WriteUnit::Record);
+            let result = transfer(
+                &self,
+                destination,
+                #[cfg(feature = "watch")]
+                &mut report,
+            )
+            .await;
+            #[cfg(feature = "watch")]
+            report.record(&result);
+            match result {
                 Ok(()) => Ok(self),
                 Err(reason) => Err(Box::new(Refused {
                     proposal: self,
@@ -487,6 +498,7 @@ pub(crate) async fn write_checked<T: Record>(
     value: &T,
     intent: Intent,
     pinned: Option<&Selected<T>>,
+    #[cfg(feature = "watch")] report: &mut crate::outcomes::Report,
 ) -> Result<(), Error> {
     let policy = rules::<T>().map_err(Error::Access)?;
     let (source, proposal) = prepare(value, intent, &policy, pinned)?;
@@ -496,6 +508,8 @@ pub(crate) async fn write_checked<T: Record>(
         .ok_or(Error::ReadOnly)?
         .write(proposal);
     source.prepare().await?;
+    #[cfg(feature = "watch")]
+    report.pending(1);
     write.await
 }
 
@@ -505,12 +519,22 @@ pub(crate) async fn persist_with<T: Record>(
     choices: Choices,
 ) -> Result<T, Refused<T>> {
     // Keep the proposal even if the scope refuses to poll the write.
-    let work = write_checked(&value, intent, None);
+    #[cfg(feature = "watch")]
+    let mut report = crate::outcomes::Report::start(crate::WriteUnit::Record);
+    let work = write_checked(
+        &value,
+        intent,
+        None,
+        #[cfg(feature = "watch")]
+        &mut report,
+    );
     let result = if choices.is_empty() {
         work.await
     } else {
         choices.run(work).await.flatten()
     };
+    #[cfg(feature = "watch")]
+    report.record(&result);
     match result {
         Ok(()) => Ok(value),
         Err(reason) => Err(Refused {
@@ -529,7 +553,11 @@ impl<T: Record> Retention<T> {
     }
 }
 
-async fn transfer<T: Record>(value: &T, destination: crate::PartitionScope) -> Result<(), Error> {
+async fn transfer<T: Record>(
+    value: &T,
+    destination: crate::PartitionScope,
+    #[cfg(feature = "watch")] report: &mut crate::outcomes::Report,
+) -> Result<(), Error> {
     let policy = rules::<T>().map_err(Error::Access)?;
     let original = T::records()
         .find(lookup::Encoded(&identity(value)?))
@@ -558,5 +586,7 @@ async fn transfer<T: Record>(value: &T, destination: crate::PartitionScope) -> R
         create,
     )?;
     target.prepare().await?;
+    #[cfg(feature = "watch")]
+    report.pending(1);
     work.await
 }

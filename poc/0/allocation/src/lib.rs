@@ -14,6 +14,37 @@ pub fn tenancy() -> Module {
 pub struct Allocation {
     store: Store,
     slug: Option<String>,
+    origins: Origins,
+}
+
+/// The first layer that supplied a setting at sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Tenant,
+    Tier,
+    Solution,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Origins {
+    pub store: Origin,
+    pub layout: Origin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Store,
+    Layout,
+}
+
+/// Evidence for a reader allowed to compare both assignments. No setting values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub setting: Setting,
+    pub from: Origin,
+    pub to: Origin,
+    /// False when only the winning layer changed.
+    pub value_changed: bool,
 }
 
 impl Allocation {
@@ -23,6 +54,31 @@ impl Allocation {
 
     pub fn prefix(&self) -> Option<&str> {
         self.slug.as_deref()
+    }
+
+    pub fn origins(&self) -> Origins {
+        self.origins
+    }
+
+    /// Compare two successful sign-ins. Layout means shared or dedicated.
+    /// The company code used to render a shared prefix is a separate input.
+    pub fn changes_since(&self, previous: &Self) -> impl Iterator<Item = Change> + use<> {
+        [
+            Change {
+                setting: Setting::Store,
+                from: previous.origins.store,
+                to: self.origins.store,
+                value_changed: previous.store != self.store,
+            },
+            Change {
+                setting: Setting::Layout,
+                from: previous.origins.layout,
+                to: self.origins.layout,
+                value_changed: previous.slug.is_some() != self.slug.is_some(),
+            },
+        ]
+        .into_iter()
+        .filter(|change| change.value_changed || change.from != change.to)
     }
 }
 
@@ -42,6 +98,13 @@ pub const INHERIT: Settings = Settings {
     layout: None,
 };
 
+fn resolve<T>(tenant: Option<T>, tier: Option<T>, solution: Option<T>) -> Option<(T, Origin)> {
+    tenant
+        .map(|value| (value, Origin::Tenant))
+        .or_else(|| tier.map(|value| (value, Origin::Tier)))
+        .or_else(|| solution.map(|value| (value, Origin::Solution)))
+}
+
 /// Resolve the settings once and check the resulting assignment with the owner.
 pub fn sign_in(
     company: &str,
@@ -50,16 +113,10 @@ pub fn sign_in(
     defaults: Settings,
     authorized: impl FnOnce(&str, &Store, Layout) -> bool,
 ) -> Result<Allocation, &'static str> {
-    let store = tenant
-        .store
-        .or(tier.store)
-        .or(defaults.store)
-        .ok_or("missing store")?;
-    let layout = tenant
-        .layout
-        .or(tier.layout)
-        .or(defaults.layout)
-        .ok_or("missing layout")?;
+    let (store, store_origin) =
+        resolve(tenant.store, tier.store, defaults.store).ok_or("missing store")?;
+    let (layout, layout_origin) =
+        resolve(tenant.layout, tier.layout, defaults.layout).ok_or("missing layout")?;
     if !authorized(company, &store, layout) {
         return Err("unauthorized assignment");
     }
@@ -72,7 +129,14 @@ pub fn sign_in(
             Some(company.to_ascii_lowercase())
         }
     };
-    Ok(Allocation { store, slug })
+    Ok(Allocation {
+        store,
+        slug,
+        origins: Origins {
+            store: store_origin,
+            layout: layout_origin,
+        },
+    })
 }
 
 /// Authorized settings used by both example hosts.

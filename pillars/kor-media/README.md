@@ -95,6 +95,42 @@ Use `p.prepare(request)` when several images should share a decision. Preparatio
 
 The [independent example](../../poc/0/previews/tests/composition.rs) adds WebP, an export menu and a PNG-only Messaging call. The `previews` feature adds Core and LinqR. It works without Data or the default PNG codec.
 
+### Watch preview sizes
+
+Enable `watch` to let an export monitor check its byte budget. The host chooses the audience by supplying `Encodings` in the rendering scope. Give the monitor a question it can narrow.
+
+```rust
+# #[cfg(all(feature = "watch", feature = "png"))]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use kor::{App, watch::EventWatch};
+use kor_media::{Image, png, previews::{self, Encoded, Encodings, Preview, Previews}};
+
+fn monitor(outputs: EventWatch<Encoded>) {
+    outputs.watch(|e| e.bytes > 65536).when(|e| {
+        eprintln!("{} × {} preview used {} bytes", e.width, e.height, e.bytes);
+    });
+}
+
+let exports = Encodings::default();
+let outputs = exports.watch(|e| e.width > 0);
+let app = App::builder()
+    .with(previews::module())
+    .with(png::ENCODER)
+    .context(exports)
+    .react(|| monitor(outputs))
+    .build()?;
+let image = Image::new_rgba8(1280, 10);
+app.run(|p: &Previews| p.render(&image, Preview::default()))??;
+# Ok(())
+# }
+# #[cfg(not(all(feature = "watch", feature = "png")))]
+# fn main() {}
+```
+
+Use one source per audience. An inherited source covers every render in its scope, including nested work unless the host replaces it. Code with access to the scope can read that fact. Give listeners outside the trusted scope a narrower question and use `allowed_by` for revocable access. Here the app owns the listener. Calling `when` inside a running operation limits its lifetime to that operation.
+
+Both render paths report the dimensions sent to the encoder and the byte count it returned on success. Preparation reports nothing and retains no listeners. Reusing a plan after leaving the app still works. This evidence says nothing about storage, the original pixels or which display limit applied. Delivery is synchronous. A busy source or an unwinding callback can lose a report. Check `Encodings::missed()` for refused or interrupted reports.
+
 ## Save the picture or the work that owns it
 
 Enable `library` to keep a PNG with its title and dimensions. The [picture](src/library.rs) is an ordinary embedded value. Saving a handbill with a picture creates a handbill. Save the picture itself when you want a work you can find again independently.

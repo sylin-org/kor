@@ -2,12 +2,58 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use linqr::prelude::{Queryable, Router, Rule, SubId};
 use linqr::query::IntoFilter;
 
 use super::{Access, Control, Subscription, WatchError};
+
+/// Optional, synchronous evidence for one audience. Pass only a filtered
+/// [EventWatch] to listeners. Use a fresh source for each separate audience.
+/// A handler runs on the publishing thread, so keep it short. A concurrent
+/// or recursive publication never queues behind an active delivery.
+pub struct Diagnostics<T: Queryable> {
+    events: Events<T>,
+    missed: AtomicUsize,
+}
+
+impl<T: Queryable> Default for Diagnostics<T> {
+    fn default() -> Self {
+        Self {
+            events: Events::bounded(0),
+            missed: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl<T: Queryable> Diagnostics<T> {
+    /// The scope owns a reaction's lifetime. A failed diagnostic handler
+    /// detaches without interrupting that scope.
+    pub fn watch<R: IntoFilter<T>>(&self, predicate: impl Fn(&T::Proxy) -> R) -> EventWatch<T> {
+        let mut watch = self.events.watch(predicate);
+        watch.independent = true;
+        watch
+    }
+
+    /// Offer once. A busy source, routing error or unwinding handler cannot
+    /// reverse the effect being reported. No replay or durability is implied.
+    pub fn publish(&self, event: T) {
+        if !matches!(
+            catch_unwind(AssertUnwindSafe(|| self.events.publish(event))),
+            Ok(Ok(_))
+        ) {
+            self.missed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Publications refused or interrupted, including partial delivery.
+    /// Normal listener departure or revocation does not count as a gap.
+    pub fn missed(&self) -> usize {
+        self.missed.load(Ordering::Relaxed)
+    }
+}
 
 /// Publish occurrences to interested listeners. Each `Events::new()` creates
 /// an independent source. Cloning the source shares that one set of listeners.
@@ -101,6 +147,7 @@ impl<T: Queryable> Events<T> {
             source: self.clone(),
             rule,
             access: Vec::new(),
+            independent: false,
         }
     }
 
@@ -179,6 +226,7 @@ pub struct EventWatch<T: Queryable> {
     source: Events<T>,
     rule: Rule<T>,
     access: Vec<Access>,
+    independent: bool,
 }
 
 impl<T: Queryable> Clone for EventWatch<T> {
@@ -187,6 +235,7 @@ impl<T: Queryable> Clone for EventWatch<T> {
             source: self.source.clone(),
             rule: self.rule.clone(),
             access: self.access.clone(),
+            independent: self.independent,
         }
     }
 }
@@ -203,6 +252,7 @@ impl<T: Queryable> EventWatch<T> {
             source: self.source.clone(),
             rule: self.rule.and(predicate),
             access: self.access.clone(),
+            independent: self.independent,
         }
     }
 
@@ -249,7 +299,19 @@ impl<T: Queryable + Send + Sync> EventWatch<T> {
     pub fn when(&self, receive: impl Fn(&T) + Send + Sync + 'static) {
         let events = self.clone();
         let receive = Arc::new(receive);
-        super::reaction::declare(super::Listener::new(move || events.attach(receive.clone())));
+        super::reaction::declare(super::Listener::new(move || {
+            let mut subscription = Subscription::new();
+            subscription.independent = events.independent;
+            if let Err(error) = events.attach(&subscription.control, receive.clone()) {
+                if !events.independent {
+                    return Err(error);
+                }
+                // A grant may have ended before installation. The reaction
+                // stays closed without interrupting the operation it observes.
+                subscription.control.fail(error);
+            }
+            Ok(subscription)
+        }));
     }
 
     /// Subscribe immediately. Keep the returned handle for as long as
@@ -258,12 +320,16 @@ impl<T: Queryable + Send + Sync> EventWatch<T> {
         &self,
         receive: impl Fn(&T) + Send + Sync + 'static,
     ) -> Result<Subscription, WatchError> {
-        self.attach(Arc::new(receive))
+        let subscription = Subscription::new();
+        self.attach(&subscription.control, Arc::new(receive))?;
+        Ok(subscription)
     }
 
-    fn attach(&self, receive: Arc<dyn Fn(&T) + Send + Sync>) -> Result<Subscription, WatchError> {
-        let subscription = Subscription::new();
-        let control = &subscription.control;
+    fn attach(
+        &self,
+        control: &Arc<Control>,
+        receive: Arc<dyn Fn(&T) + Send + Sync>,
+    ) -> Result<(), WatchError> {
         control.check()?;
         for grant in &self.access {
             grant.attach(control)?;
@@ -290,7 +356,6 @@ impl<T: Queryable + Send + Sync> EventWatch<T> {
                 drop(listener);
             }
         });
-        control.check()?;
-        Ok(subscription)
+        control.check()
     }
 }

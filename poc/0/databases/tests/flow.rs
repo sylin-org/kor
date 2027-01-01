@@ -8,8 +8,8 @@ use kor::{
     prelude::*,
 };
 use kor_data::{
-    Database, Databases, Error, ReadRows, Record, Store, WriteQuery, manage, provider::GroupLimit,
-    records, stream, transaction,
+    Database, Databases, Error, ReadRows, Record, Store, WriteOutcome, WriteQuery, WriteStatus,
+    WriteUnit, Writes, manage, provider::GroupLimit, records, stream, transaction,
 };
 use kor_data_relational::{Adapter, Column, Error as SqlError, Session, Value};
 use kor_data_sqlite::sqlite;
@@ -51,10 +51,12 @@ enum Request {
     SingleInsert,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Stop {
     Slow,
+    #[default]
     Compare,
+    Prepare,
     Read(usize),
     Commit(usize),
     Rejected,
@@ -64,6 +66,7 @@ enum Stop {
 }
 
 // The gate controls the native worker. The caller can still cancel its future.
+#[derive(Default)]
 struct Probe {
     stop: Stop,
     first: OnceLock<(Instant, usize)>,
@@ -91,6 +94,21 @@ impl Probe {
     fn pause(&self) {
         self.paused.store(true, SeqCst);
         wait(|| self.resume.load(SeqCst));
+    }
+
+    fn cancel_when_paused<F>(&self, mut job: F, expected: usize)
+    where
+        F: Future + Unpin,
+        F::Output: std::fmt::Debug,
+    {
+        wait(|| {
+            if let Some(done) = block_on(poll_once(&mut job)) {
+                panic!("operation finished before pause: {done:?}");
+            }
+            self.paused.load(SeqCst)
+                && (!matches!(self.stop, Stop::Read(_)) || self.committed.load(SeqCst) == expected)
+        });
+        drop(job);
     }
 }
 
@@ -188,6 +206,9 @@ impl Session for Measured {
     }
 
     fn columns(&mut self, table: &str) -> Result<Vec<Column>, SqlError> {
+        if self.probe.stop == Stop::Prepare && table == "packets" {
+            self.probe.pause();
+        }
         self.session.columns(table)
     }
 
@@ -228,25 +249,21 @@ fn host(stop: Stop) -> Test<App> {
 }
 
 fn exercise(request: Request, stop: Stop, count: usize, expected: usize) -> Test {
+    copy(request, stop, count, expected, None)
+}
+
+fn copy(
+    request: Request,
+    stop: Stop,
+    count: usize,
+    expected: usize,
+    writes: Option<Writes>,
+) -> Test {
     let dir = p1_relational::scratch()?;
     let home = dir.path().join("source.sqlite");
     let cold = dir.path().join("target.sqlite");
     let app = host(stop)?;
     let db = app.run(|db: &Databases| db.clone())?;
-    let probe = Probe {
-        stop,
-        first: OnceLock::new(),
-        paused: false.into(),
-        resume: false.into(),
-        sessions: 0.into(),
-        opens: 0.into(),
-        writers: 0.into(),
-        inserts: 0.into(),
-        commits: 0.into(),
-        produced: 0.into(),
-        committed: 0.into(),
-        peak: 0.into(),
-    };
     let p = block_on(
         app.scope(async {
             for (name, file) in [(HOME, &home), (COLD, &cold)] {
@@ -259,7 +276,10 @@ fn exercise(request: Request, stop: Stop, count: usize, expected: usize) -> Test
             }
             Test::Ok(Scope::get::<Probe>()?)
         })
-        .with(probe),
+        .with(Probe {
+            stop,
+            ..Probe::default()
+        }),
     )??;
     let version = block_on(sqlite(&home).run(move |s| {
         s.execute(
@@ -291,7 +311,10 @@ fn exercise(request: Request, stop: Stop, count: usize, expected: usize) -> Test
             1,
         ),
     };
-    let mut job = Box::pin(job);
+    let job = Box::pin(match writes {
+        Some(writes) => job.with(writes),
+        None => job,
+    });
     p.opens.store(0, SeqCst);
     let started = Instant::now();
     match stop {
@@ -349,15 +372,9 @@ fn exercise(request: Request, stop: Stop, count: usize, expected: usize) -> Test
             assert!(before < count, "collected before the first commit");
             assert_eq!(p.produced.load(SeqCst), count);
         }
+        Stop::Prepare => unreachable!("both databases are already prepared"),
         Stop::Read(_) | Stop::Commit(_) => {
-            wait(|| {
-                if let Some(done) = block_on(poll_once(&mut job)) {
-                    panic!("operation finished before pause: {done:?}");
-                }
-                p.paused.load(SeqCst)
-                    && (!matches!(stop, Stop::Read(_)) || p.committed.load(SeqCst) == expected)
-            });
-            drop(job);
+            p.cancel_when_paused(job, expected);
             p.resume.store(true, SeqCst);
         }
     }
@@ -512,6 +529,108 @@ fn losing_a_commit_reply_reports_only_the_submitted_group_as_uncertain() -> Test
 #[test]
 fn a_lost_rollback_reply_keeps_both_failures_and_does_not_retry() -> Test {
     exercise(Request::Insert, Stop::LostRollback, 35, 32)
+}
+
+#[test]
+fn cancellation_during_schema_preparation_leaves_no_write_in_doubt() -> Test {
+    for unit in [WriteUnit::Record, WriteUnit::Batch] {
+        let dir = p1_relational::scratch()?;
+        let path = dir.path().join("cold.sqlite");
+        let app = host(Stop::Prepare)?;
+        let db = app.run(|db: &Databases| db.clone())?;
+        let probe = block_on(
+            app.scope(async {
+                db.add(Database::new("measured", path.to_string_lossy()).create_if_missing())?;
+                Test::Ok(Scope::get::<Probe>()?)
+            })
+            .with(Probe {
+                stop: Stop::Prepare,
+                ..Probe::default()
+            }),
+        )??;
+        let writes = Writes::default();
+        let (send, received) = std::sync::mpsc::channel();
+        let _listener = writes
+            .watch(|_| true)
+            .subscribe(move |e| send.send(*e).unwrap())?;
+        let job = Box::pin(
+            app.scope(async {
+                if unit == WriteUnit::Record {
+                    packet(1).insert().await?;
+                } else {
+                    records([packet(1)]).insert().await?;
+                }
+                Test::Ok(())
+            })
+            .with(writes),
+        );
+        probe.cancel_when_paused(job, 0);
+        let cancelled = received.try_recv();
+        probe.resume.store(true, SeqCst);
+        wait(|| probe.sessions.load(SeqCst) == 0);
+        assert_eq!(probe.inserts.load(SeqCst), 0);
+        // The worker may finish preparation after the caller leaves.
+        block_on(sqlite(&path).run(|s| {
+            if !s.columns("packets")?.is_empty() {
+                assert!(s.query("SELECT id FROM packets", &[])?.is_empty());
+            }
+            Ok(())
+        }))?;
+        assert_eq!(
+            cancelled?,
+            WriteOutcome {
+                unit,
+                status: WriteStatus::Cancelled,
+                confirmed: 0,
+                uncertain: 0
+            }
+        );
+        assert!(received.try_recv().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn one_outcome_reports_only_the_acknowledged_prefix_and_the_group_in_doubt() -> Test {
+    use Request::{AuditedInsert, Insert, Save, SingleInsert};
+    use Stop::*;
+    use WriteStatus::{Cancelled, Failed, Succeeded, Unknown};
+
+    // Only the test can see the file after the worker finishes. The listener
+    // must hear the caller's outcome, including when we drop the future.
+    for (request, stop, rows, on_disk, (status, confirmed, uncertain)) in [
+        (Insert, Slow, 65, 65, (Succeeded, 65, 0)),
+        (AuditedInsert, Slow, 65, 65, (Succeeded, 65, 0)),
+        (Save, Rejected, 80, 32, (Failed, 32, 0)),
+        (Insert, LostProducer(35), 80, 32, (Failed, 32, 0)),
+        (Insert, LostReply(2), 80, 64, (Unknown, 32, 32)),
+        (Save, LostReply(2), 35, 35, (Unknown, 32, 3)),
+        (SingleInsert, LostReply(2), 16, 2, (Unknown, 1, 1)),
+        (Insert, LostRollback, 35, 32, (Unknown, 32, 3)),
+        (Insert, Read(1), 80, 0, (Cancelled, 0, 0)),
+        (Insert, Read(36), 80, 32, (Cancelled, 32, 0)),
+        (Insert, Commit(2), 80, 64, (Cancelled, 32, 32)),
+        (Insert, Commit(2), 35, 35, (Cancelled, 32, 3)),
+        (SingleInsert, Commit(2), 16, 2, (Cancelled, 1, 1)),
+    ] {
+        let writes = Writes::default();
+        let (send, received) = std::sync::mpsc::channel();
+        let _listener = writes
+            .watch(|_| true)
+            .subscribe(move |e| send.send(*e).unwrap())?;
+        copy(request, stop, rows, on_disk, Some(writes))?;
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            [WriteOutcome {
+                unit: WriteUnit::Batch,
+                status,
+                confirmed,
+                uncertain,
+            }],
+            "{request:?} {stop:?} rows={rows}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

@@ -309,6 +309,8 @@ SQLite and PostgreSQL currently compare the supplied fields on removal and permi
 
 ## Save edits together
 
+An ordinary `reserve(first, second).await?` sequences the work. Use `atomic(reserve(first, second)).await?` for one commit across participating writes. `atomic` is the same function as `transaction`, including the returned `Outcome`. A deliberate rollback needs a separate branch even when the outer result succeeded. See [one reservation function under both contracts](../../poc/0/databases/tests/atomic_outcomes.rs).
+
 ```rust,ignore
 use kor_data::{transaction, rollback, Outcome};
 
@@ -550,6 +552,30 @@ let complete = on_exit("completed", Todo::pending());
 [Declare a reaction](src/reaction.rs) wherever the application decides what work is required. The name identifies one recipient on this model. Reuse a saved LinqR rule. A new pending Todo generates a reminder. Renaming it generates nothing. Finishing it generates a completion request. Reopening it generates a new reminder.
 
 The [relational family](../../families/kor-data-relational/README.md#commit-work-with-the-record) writes the request with the record. No worker needs to be running at commit. Use `while_matching("preview", Attachment::awaiting_preview())` to keep one pending request while that predicate holds. The [preview worker](../../poc/0/previews/README.md) chooses to check the source and permission again before publishing. Other workers decide what conditions their work requires.
+
+## Hear about write outcomes
+
+With the `watch` feature, a solution can supply a fresh `Writes::default()` per authorized audience. Give a contributor only the permitted question. The application keeps writing `todo.save().await?`.
+
+```rust
+# #[cfg(feature = "watch")]
+# {
+use kor::watch::EventWatch;
+use kor_data::WriteOutcome;
+
+fn recovery(writes: EventWatch<WriteOutcome>) {
+    writes.watch(|w| w.uncertain > 0).when(|w| {
+        eprintln!("{:?} needs reconciliation for up to {} units", w.unit, w.uncertain);
+    });
+}
+# }
+```
+
+Register the reaction in an installation or running scope. A [solution can assemble the interests](../../poc/0/databases/tests/interests.rs), authorize listeners at login and supply `Writes` to the work. The callback sees its registration context. A shared source can reach every matching subscriber. Use separate sources where audiences differ.
+
+The [terminal report](src/outcomes.rs) counts records for a batch and a single decision for a transaction, including a transaction with no writes. An ordinary save, insert, delete, retention change or move is one record operation. Success counts completed requests, even when a move stayed in place. No per-record outcome escapes a transaction. An interrupted batch can include earlier confirmations. Cancellation bounds the inputs still in doubt. It cannot recall submitted work.
+
+Delivery is synchronous and optional. Check `Writes::missed()` for interrupted or refused publications. Counts cannot identify keys for replay or deletion. See [failure outcomes and costs](../../docs/study/observation/costs.md).
 
 ## Watch a managed query
 

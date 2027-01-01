@@ -139,36 +139,43 @@ impl<T: Record> WriteMany<T> {
     }
     async fn write(self, progress: &mut Progress) -> Result<(), Error> {
         let outer = Scope::current().map_err(Error::Scope)?;
-        self.choices
-            .run(async move {
-                let target = selected::<T>()?;
-                if target.source.write.is_none() {
-                    return Err(Error::ReadOnly);
-                }
-                let destination = Scope::current().map_err(Error::Scope)?;
-                let mut sink = Sink {
-                    destination,
-                    target,
-                    intent: self.intent,
-                    progress,
-                };
-                // Enter the shared parent before applying the read's own choices.
-                outer
-                    .carry(async move {
-                        match self.input {
-                            Input::Read(read) => sink.copy(*read).await,
-                            Input::Rows(mut input) => {
-                                while let Some(row) = input.0.next().await {
-                                    sink.write(row?).await?;
-                                }
-                                Ok(())
+        let target = self.choices.scoped(async move {
+            let target = selected::<T>()?;
+            if target.source.write.is_none() {
+                return Err(Error::ReadOnly);
+            }
+            let destination = Scope::current().map_err(Error::Scope)?;
+            let mut sink = Sink {
+                destination,
+                target,
+                intent: self.intent,
+                progress,
+            };
+            // Enter the shared parent before applying the read's own choices.
+            outer
+                .carry(async move {
+                    match self.input {
+                        Input::Read(read) => sink.copy(*read).await,
+                        Input::Rows(mut input) => {
+                            while let Some(row) = input.0.next().await {
+                                sink.write(row?).await?;
                             }
+                            Ok(())
                         }
-                    })
-                    .await
-                    .map_err(Error::Scope)?
-            })
-            .await?
+                    }
+                })
+                .await
+                .map_err(Error::Scope)?
+        })?;
+        // Mark the destination once, including any private provider
+        // transactions. The producer still inherits the original parent.
+        #[cfg(feature = "watch")]
+        let target = if Scope::get::<crate::Writes>().is_ok() {
+            target.with(crate::outcomes::Submission)
+        } else {
+            target
+        };
+        target.await.map_err(Error::Scope)?
     }
 }
 
@@ -179,10 +186,11 @@ struct Sink<'a, T: Record> {
     progress: &'a mut Progress,
 }
 
-#[derive(Default)]
 struct Progress {
     confirmed: usize,
     uncertain: usize,
+    #[cfg(feature = "watch")]
+    report: crate::outcomes::Report,
 }
 
 impl Progress {
@@ -192,6 +200,8 @@ impl Progress {
             Err(Error::UnknownCommit | Error::RollbackFailed { .. }) => self.uncertain = count,
             Err(_) => {}
         }
+        #[cfg(feature = "watch")]
+        self.report.acknowledged(self.confirmed);
         result
     }
 }
@@ -276,6 +286,8 @@ impl<T: Record> Sink<'_, T> {
                 }
                 let writer = target.source.write.as_ref().ok_or(Error::ReadOnly)?;
                 target.source.prepare().await?;
+                #[cfg(feature = "watch")]
+                self.progress.report.pending(values.len());
                 if let Some(submit) = &group.submit {
                     return submit(proposals).await;
                 }
@@ -303,6 +315,8 @@ impl<T: Record> Sink<'_, T> {
                 &value,
                 self.intent,
                 Some(&self.target),
+                #[cfg(feature = "watch")]
+                &mut self.progress.report,
             ))
             .await
             .map_err(Error::Scope)?;
@@ -315,8 +329,26 @@ impl<T: Record> IntoFuture for WriteMany<T> {
     type IntoFuture = BoxFuture<'static, Self::Output>;
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let mut progress = Progress::default();
-            match self.write(&mut progress).await {
+            let mut progress = Progress {
+                confirmed: 0,
+                uncertain: 0,
+                #[cfg(feature = "watch")]
+                report: crate::outcomes::Report::start(crate::WriteUnit::Batch),
+            };
+            let result = self.write(&mut progress).await;
+            #[cfg(feature = "watch")]
+            {
+                use crate::WriteStatus;
+                let status = match &result {
+                    Ok(()) => WriteStatus::Succeeded,
+                    Err(_) if progress.uncertain != 0 => WriteStatus::Unknown,
+                    Err(_) => WriteStatus::Failed,
+                };
+                progress
+                    .report
+                    .finish(status, progress.confirmed, progress.uncertain);
+            }
+            match result {
                 Ok(()) => Ok(progress.confirmed),
                 Err(reason) => Err(Interrupted {
                     confirmed: progress.confirmed,

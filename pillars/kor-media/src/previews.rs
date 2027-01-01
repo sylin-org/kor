@@ -72,6 +72,37 @@ pub struct Rendered {
     pub bytes: Vec<u8>,
 }
 
+/// The dimensions passed to a successful encoder and the size of its result.
+#[cfg(feature = "watch")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, linqr::Queryable)]
+pub struct Encoded {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+}
+
+/// Supply a separate source in each rendering scope with a distinct audience.
+/// Give listeners only the question returned by [`Self::watch`].
+#[cfg(feature = "watch")]
+#[derive(Default)]
+pub struct Encodings(kor::watch::Diagnostics<Encoded>);
+
+#[cfg(feature = "watch")]
+impl Encodings {
+    /// Ask about successful encodings. Preparation and publication are separate.
+    pub fn watch<R: linqr::query::IntoFilter<Encoded>>(
+        &self,
+        predicate: impl Fn(&<Encoded as linqr::Queryable>::Proxy) -> R,
+    ) -> kor::watch::EventWatch<Encoded> {
+        self.0.watch(predicate)
+    }
+
+    /// Reports refused or interrupted, including partial deliveries.
+    pub fn missed(&self) -> usize {
+        self.0.missed()
+    }
+}
+
 /// A fixed choice of encoder and size. No pixels, host or scope are retained.
 pub struct Prepared {
     decision: Decision,
@@ -189,10 +220,20 @@ impl Encoder {
 
     fn render(&self, image: &Image, decision: Decision) -> Result<Rendered, Error> {
         let small = thumbnail(image, decision.max_side).map_err(Error::Image)?;
+        let dimensions = small.dimensions();
+        let bytes = (self.encode)(&small).map_err(Error::Image)?;
+        #[cfg(feature = "watch")]
+        if let Ok(encodings) = Scope::get::<Encodings>() {
+            encodings.0.publish(Encoded {
+                width: dimensions.0,
+                height: dimensions.1,
+                bytes: bytes.len(),
+            });
+        }
         Ok(Rendered {
             decision,
-            dimensions: small.dimensions(),
-            bytes: (self.encode)(&small).map_err(Error::Image)?,
+            dimensions,
+            bytes,
         })
     }
 }

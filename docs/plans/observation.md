@@ -2,6 +2,8 @@
 
 [ADR-023](../architecture/observation.md) · [Understandability](understanding.md) · [Milestone review](delivery.md#recurring-architectural-review)
 
+The [first implementation and assessment](../study/observation/README.md) link each result, counterexample and limitation.
+
 Can an independent author learn what happened, why and which work needs attention without changing the caller? Use the same Rust with and without the contribution. Begin with the smallest useful outcome and pursue more detail only for an identifiable consumer.
 
 | Explore | Test | Implement |

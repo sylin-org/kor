@@ -165,6 +165,104 @@ fn menu_and_preparation_leave_the_codec_idle() -> Test {
 }
 
 #[test]
+fn only_the_rendering_audience_learns_the_encoded_size() -> Test {
+    use kor_media::previews::{Encoded, Encodings};
+    use std::sync::mpsc::channel;
+
+    let source = Image::new_rgba8(128, 64);
+    let inbox = Encodings::default();
+    let (send, received) = channel();
+    let all = inbox.watch(|e| e.width > 0);
+    let _inbox_listener = all.subscribe(move |e| send.send(*e).unwrap())?;
+    let broken = Encoder {
+        format: "test/broken",
+        encode: |_| Err(ImageError::IoError(std::io::Error::other("encoder failed"))),
+    };
+    let app = App::builder()
+        .with(previews::module())
+        .with(png::ENCODER)
+        .with(WEBP)
+        .with(broken)
+        .context(inbox)
+        .build()?;
+    let plan = app.run(|p: &Previews| {
+        let fail = Preview::default().require(broken.format);
+        assert!(matches!(p.render(&source, fail), Err(Error::Image(_))));
+        p.prepare(Preview::default().max_side(32).require(WEBP.format))
+    })??;
+    assert!(received.try_recv().is_err());
+
+    let export = Encodings::default();
+    let (send, exported) = channel();
+    let small = export.watch(|e| e.width <= 32);
+    let _export_listener = small.subscribe(move |e| send.send(*e).unwrap())?;
+    let result = block_on(app.scope(async { plan.render(&source) }).with(export))??;
+    let pixels = image::load_from_memory_with_format(&result.bytes, ImageFormat::WebP)?;
+    assert_eq!(pixels, thumbnail(&source, 32)?);
+    assert_eq!(
+        exported.try_recv()?,
+        Encoded {
+            width: 32,
+            height: 16,
+            bytes: result.bytes.len(),
+        }
+    );
+    assert!(received.try_recv().is_err());
+
+    let message = app.run(|p: &Previews| p.render(&source, attachment(Preview::default())))??;
+    assert_eq!(png::decode(&message.bytes)?, source);
+    assert_eq!(
+        received.try_recv()?,
+        Encoded {
+            width: 128,
+            height: 64,
+            bytes: message.bytes.len(),
+        }
+    );
+    drop(app);
+    assert_eq!(plan.render(&source)?.bytes, result.bytes);
+    assert!(received.try_recv().is_err());
+    assert!(exported.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn a_failed_size_monitor_leaves_the_png_and_other_listeners_intact() -> Test {
+    use kor_media::previews::Encodings;
+    use std::sync::mpsc::channel;
+
+    let inbox = Encodings::default();
+    let reports = inbox.watch(|e| e.bytes > 0);
+    let app = App::builder()
+        .with(previews::module())
+        .with(png::ENCODER)
+        .context(inbox)
+        .build()?;
+    let source = Image::new_rgba8(16, 8);
+    let send = |p: &Previews| p.render(&source, attachment(Preview::default()));
+    let (sizes, received) = channel();
+    block_on(app.scope(async {
+        reports.when(|_| panic!("monitor failed"));
+        reports.when(move |e| sizes.send(e.bytes).unwrap());
+        let first = app.run(send)??;
+        assert_eq!(png::decode(&first.bytes)?, source);
+        assert_eq!(app.run(send)??.bytes, first.bytes);
+        assert_eq!(kor::Scope::get::<Encodings>()?.missed(), 1);
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            [first.bytes.len(); 2]
+        );
+        Test::Ok(())
+    }))??;
+    app.run(send)??;
+    assert!(matches!(
+        received.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    Ok(())
+}
+
+#[test]
 fn one_preparation_keeps_its_display_across_images_and_scopes() -> Test {
     let reads = Arc::new(AtomicUsize::new(0));
     let display = |size| Display {

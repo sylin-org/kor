@@ -43,6 +43,10 @@ impl Choices {
     }
 
     pub(crate) async fn run<F: Future>(self, work: F) -> Result<F::Output, Error> {
+        self.scoped(work)?.await.map_err(Error::Scope)
+    }
+
+    pub(crate) fn scoped<F: Future>(self, work: F) -> Result<kor::Scoped<F>, Error> {
         let scope = Scope::current().map_err(Error::Scope)?;
         let mut store = None;
         let mut path = None;
@@ -63,7 +67,7 @@ impl Choices {
         if let Some(path) = path {
             scoped = scoped.with(path);
         }
-        scoped.await.map_err(Error::Scope)
+        Ok(scoped)
     }
 }
 
