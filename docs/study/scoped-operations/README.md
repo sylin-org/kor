@@ -1,5 +1,7 @@
 # Scoped operations and layered decisions
 
+**Historical results.** [ADR-021](../../architecture/execution.md) revises the per-record assumption in this first implementation. See the [provider execution review](../provider-execution/README.md) for current commit counts, memory and recovery.
+
 [Mandates](../../plans/operations.md) · [KOR-ADR-019](../../architecture/contribution.md) · [KOR-ADR-020](../../architecture/operations.md) · [Data guide](../../../pillars/kor-data/README.md#compose-a-read-and-a-write)
 
 **Keep composition at the verb and reuse at the recipient.** Data can recognize an unchanged physical layout. Media can consume a request and retain the decisions the caller explicitly fixed. Neither needs Core to infer what a closure reads or how long its answer is valid. This is an implementation study over `35db27b`. No change to Core or LinqR was needed.

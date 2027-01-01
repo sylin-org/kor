@@ -6,7 +6,7 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 
 ## Design
 
-**Architectural north star** · [KOR-ADR-019 · Compose decisions from ordinary Rust](architecture/contribution.md) and [KOR-ADR-020 · Compose operations before execution](architecture/operations.md). Start here when designing a contributor, a pillar or a new Core mechanism.
+**Architectural north star** · [KOR-ADR-019 · Compose decisions from ordinary Rust](architecture/contribution.md), [KOR-ADR-020 · Compose operations before execution](architecture/operations.md) and [KOR-ADR-021 · Choose execution from the requested guarantees](architecture/execution.md). Start here when designing a contributor, a pillar or a new Core mechanism.
 
 - [Who decides?](architecture/ownership.md) traces a request from the author to a native operation. [Developer sovereignty](architecture/developer-sovereignty.md) separates a default from an explicit choice.
 - [Capability graph](architecture/capability-graph.md) follows a module from definition through installation, demand and release. [Capability families](architecture/capability-families.md) explain what adapters inherit.
@@ -15,6 +15,8 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 - [Support walkthrough](guides/support.md) and [application experience](guides/application-experience.md) follow one application as it grows.
 
 ## Plans and verification
+
+The [provider execution review](study/provider-execution/README.md) follows the [execution mandates](plans/execution.md) from a composed write to native statements, transaction boundaries and recovery after a lost acknowledgement.
 
 The [contributor epic](plans/contributors.md) records the first implementation and its limits. The [scoped operations study](study/scoped-operations/README.md) follows the [implementation mandates](plans/operations.md) through Data, Media and Storage, with provider results, failure cases and remaining costs.
 

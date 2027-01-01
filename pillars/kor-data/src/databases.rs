@@ -61,6 +61,8 @@ pub struct Adapter<D> {
     configure: fn(&Settings) -> Result<D, Error>,
     #[cfg(feature = "store")]
     location: Option<DescribeLocation>,
+    #[cfg(feature = "store")]
+    read_ahead: bool,
 }
 
 #[cfg(feature = "store")]
@@ -75,6 +77,7 @@ struct Physical {
     space: &'static str,
     coordinate: String,
     separate: fn(&str, &str) -> bool,
+    read_ahead: bool,
 }
 
 impl<D: DatabaseProvider> Adapter<D> {
@@ -89,7 +92,18 @@ impl<D: DatabaseProvider> Adapter<D> {
             configure,
             #[cfg(feature = "store")]
             location: None,
+            #[cfg(feature = "store")]
+            read_ahead: false,
         }
+    }
+
+    /// Allow bounded pulls before a destination confirms the previous row.
+    /// Offer this only when the cursor can make progress independently
+    /// of downstream writes. A wrapper must uphold the same guarantee.
+    #[cfg(feature = "store")]
+    pub fn read_ahead(mut self) -> Self {
+        self.read_ahead = true;
+        self
     }
 
     /// Distinguish two independently opened stores for simultaneous reads
@@ -118,6 +132,8 @@ struct Provider {
     configure: Box<Configure>,
     #[cfg(feature = "store")]
     location: Option<DescribeLocation>,
+    #[cfg(feature = "store")]
+    read_ahead: bool,
 }
 
 impl<D: DatabaseProvider> From<Adapter<D>> for Module {
@@ -129,6 +145,8 @@ impl<D: DatabaseProvider> From<Adapter<D>> for Module {
             configure: Box::new(move |settings| Ok(Box::new(configure(settings)?))),
             #[cfg(feature = "store")]
             location: adapter.location,
+            #[cfg(feature = "store")]
+            read_ahead: adapter.read_ahead,
         }))))
     }
 }
@@ -324,6 +342,10 @@ pub(super) struct Destination<T: HasKey> {
 
 #[cfg(feature = "store")]
 impl<T: HasKey> Destination<T> {
+    pub(super) fn read_ahead(&self) -> bool {
+        self.physical.as_ref().is_some_and(|p| p.read_ahead)
+    }
+
     pub(super) fn overlaps(&self, other: &Self) -> bool {
         let (Some(a), Some(b)) = (&self.physical, &other.physical) else {
             return true;
@@ -485,6 +507,7 @@ impl Databases {
             #[cfg(feature = "store")]
             physical: provider.location.and_then(|(space, identify, separate)| {
                 Some(Arc::new(Physical {
+                    read_ahead: provider.read_ahead,
                     space,
                     coordinate: identify(&location.settings)?,
                     separate,

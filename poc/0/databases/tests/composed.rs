@@ -215,3 +215,68 @@ fn an_author_can_complete_a_projection_before_writing() -> Test {
         Test::Ok(())
     }))?
 }
+#[test]
+fn a_producer_can_depend_on_the_previous_confirmation() -> Test {
+    let scratch = p1_relational::scratch()?;
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(db(&scratch.path().join("home.sqlite"), HOME))
+        .with(db(&scratch.path().join("cold.sqlite"), COLD))
+        .default_store(HOME)
+        .build()?;
+    block_on(app.scope(async {
+        let items = futures_lite::stream::try_unfold(1, |id| async move {
+            if id == 4 {
+                return Ok(None);
+            }
+            if id > 1 {
+                // A speculative second pull would fail here.
+                let previous = COLD
+                    .scope(Todo::require(id - 1))
+                    .await
+                    .map_err(Error::Scope)??;
+                assert_eq!(previous.title, "prior");
+            }
+            Ok(Some((row(id, "prior"), id + 1)))
+        });
+        assert_eq!(kor_data::stream(items).insert().with(COLD).await?, 3);
+        assert_eq!(Todo::all().with(COLD).await?.len(), 3);
+        Test::Ok(())
+    }))?
+}
+
+#[test]
+fn retention_keeps_individual_writes_and_protects_occupied_keys() -> Test {
+    use p1_archive::{Archive, InspectArchive, archive};
+    let scratch = p1_relational::scratch()?;
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(archive::<Todo>())
+        .with(db(&scratch.path().join("home.sqlite"), HOME))
+        .with(db(&scratch.path().join("cold.sqlite"), COLD))
+        .default_store(HOME)
+        .build()?;
+    block_on(app.scope(async {
+        records((1..=3).map(|id| row(id, "live"))).insert().await?;
+        COLD.scope(async {
+            row(2, "prior").insert().await?.delete().await?;
+            Test::Ok(())
+        })
+        .await??;
+        let failed = Todo::records()
+            .order_by(|t| t.id)
+            .save()
+            .with(COLD)
+            .await
+            .unwrap_err();
+        assert!(matches!(failed.reason, Error::Conflict));
+        assert_eq!((failed.confirmed, failed.uncertain), (1, 0));
+        assert_eq!(COLD.scope(Todo::require(1)).await??.title, "live");
+        assert!(COLD.scope(Todo::find(3)).await??.is_none());
+        let archived = kor::Scope::current()?
+            .carry(Todo::archived().find(2))
+            .with(COLD)
+            .with(InspectArchive)
+            .await??;
+        assert_eq!(archived.unwrap().title, "prior");
+        Test::Ok(())
+    }))?
+}

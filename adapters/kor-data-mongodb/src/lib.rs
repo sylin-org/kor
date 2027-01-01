@@ -30,6 +30,7 @@ pub fn module() -> Adapter<Database<Mongo>> {
             .map_err(|_| Error::InvalidValue)?;
         Ok(mongodb(settings.address(), name))
     })
+    .read_ahead()
     .locations(
         "mongodb",
         |s| s.database().map(String::from),

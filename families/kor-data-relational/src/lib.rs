@@ -50,6 +50,10 @@ pub enum Error {
     IncompleteCoverage,
     Schema,
     UnknownCommit,
+    RollbackFailed {
+        cause: Box<Error>,
+        rollback: Box<Error>,
+    },
     Conflict,
     UnsavedChanges,
     Incompatible,
@@ -257,6 +261,7 @@ impl std::fmt::Display for Error {
             Self::Unsupported => "This operation needs a capability the binding cannot supply.",
             Self::Schema => "The catalog does not match the requested mapping. Verify the table before writing.",
             Self::UnknownCommit => "The commit result is unknown. Check the original operation before retrying.",
+            Self::RollbackFailed { cause, rollback } => return write!(f, "{cause} Rollback also failed. {rollback}"),
             Self::Driver(message) => message,
         })
     }
@@ -266,6 +271,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Rules(error) => Some(error),
+            Self::RollbackFailed { cause, .. } => Some(cause),
             _ => None,
         }
     }
@@ -332,10 +338,13 @@ impl Database {
             session.execute(begin, &[])?;
             match work(session) {
                 Ok(value) => commit(session).map(|()| value),
-                Err(cause) => {
-                    session.execute("ROLLBACK", &[])?;
-                    Err(cause)
-                }
+                Err(cause) => match session.rollback() {
+                    Ok(()) => Err(cause),
+                    Err(rollback) => Err(Error::RollbackFailed {
+                        cause: Box::new(cause),
+                        rollback: Box::new(rollback),
+                    }),
+                },
             }
         })
         .await
@@ -361,6 +370,10 @@ impl From<Error> for kor_data::Error {
             Error::MissingParent => Self::Rejected(vec!["missing_parent".into()]),
             Error::OverLimit => Self::Rejected(vec!["over_limit".into()]),
             Error::UnknownCommit => Self::UnknownCommit,
+            Error::RollbackFailed { cause, rollback } => Self::RollbackFailed {
+                cause: Box::new((*cause).into()),
+                rollback: Box::new((*rollback).into()),
+            },
             other => Self::Provider(Box::new(other)),
         }
     }

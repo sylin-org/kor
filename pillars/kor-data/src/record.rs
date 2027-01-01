@@ -442,13 +442,19 @@ fn identity<T: Record>(value: &T) -> Result<Vec<Scalar>, Error> {
         .collect()
 }
 
-fn prepare<'a, T: Record>(
+pub(super) fn prepare<'a, T: Record>(
     value: &'a T,
     intent: Intent,
     policy: &'a linqr::policy::Policy<T>,
+    pinned: Option<&Selected<T>>,
 ) -> Result<(Arc<Source<T>>, Proposal<'a, T>), Error> {
     use linqr::policy::Rejected;
     let Selected { source, partition } = current::<T>()?;
+    if let Some(target) = pinned
+        && (!Arc::ptr_eq(&target.source, &source) || target.partition != partition)
+    {
+        return Err(Error::RouteChanged);
+    }
     let (intent, retained) = retention::write::<T>(intent)?;
     if source.write.is_none() {
         return Err(Error::ReadOnly);
@@ -483,12 +489,7 @@ pub(crate) async fn write_checked<T: Record>(
     pinned: Option<&Selected<T>>,
 ) -> Result<(), Error> {
     let policy = rules::<T>().map_err(Error::Access)?;
-    let (source, proposal) = prepare(value, intent, &policy)?;
-    if let Some(target) = pinned
-        && (!Arc::ptr_eq(&target.source, &source) || target.partition != proposal.partition)
-    {
-        return Err(Error::RouteChanged);
-    }
+    let (source, proposal) = prepare(value, intent, &policy, pinned)?;
     let write = source
         .write
         .as_deref()
@@ -534,9 +535,9 @@ async fn transfer<T: Record>(value: &T, destination: crate::PartitionScope) -> R
         .find(lookup::Encoded(&identity(value)?))
         .await?
         .ok_or(Error::Conflict)?;
-    let (source, remove) = prepare(&original, Intent::Delete, &policy)?;
+    let (source, remove) = prepare(&original, Intent::Delete, &policy, None)?;
     let (target, create) = crate::with(destination, async {
-        prepare(value, Intent::Create, &policy)
+        prepare(value, Intent::Create, &policy, None)
     })
     .await?;
     if remove.partition == create.partition && Arc::ptr_eq(&source, &target) {

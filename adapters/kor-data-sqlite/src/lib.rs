@@ -24,6 +24,7 @@ pub fn module() -> Adapter<Database> {
         }
         Ok(sqlite(path))
     })
+    .read_ahead()
     .locations(
         "sqlite",
         |s| {

@@ -152,9 +152,12 @@ fn deferred_copy_and_filtered_return_keep_their_own_stores_and_partitions() -> T
                 .await
                 .unwrap_err();
             assert!(matches!(stopped.reason, Error::Conflict));
-            assert_eq!(stopped.confirmed, 33);
+            // SQLite committed the first group. Key 66 preceded the
+            // conflict in the second group, which rolled back together.
+            assert_eq!(stopped.confirmed, 32);
+            assert_eq!(stopped.uncertain, 0);
             let sql = Connection::open(&path)?;
-            let mut partial: Vec<_> = (2..68).step_by(2).map(todo).collect();
+            let mut partial: Vec<_> = (2..66).step_by(2).map(todo).collect();
             partial.push(occupied);
             assert_eq!(sqlite_rows(&sql, "todo_done")?, partial);
 
@@ -213,6 +216,7 @@ fn a_late_sqlite_read_error_preserves_already_confirmed_mongo_writes() -> Test {
             .unwrap_err();
         assert!(matches!(stopped.reason, Error::InvalidValue));
         assert_eq!(stopped.confirmed, 37);
+        assert_eq!(stopped.uncertain, 0);
         Test::Ok(())
     }))??;
     let db = Client::with_uri_str(uri)?.database("interrupted");

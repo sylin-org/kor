@@ -1,6 +1,6 @@
 # Historical ADRs and their design context
 
-[KOR-ADR-019 · Compose decisions from ordinary Rust](contribution.md) and [KOR-ADR-020 · Compose operations before execution](operations.md) govern new work alongside the founding laws. The ledger below preserves the earlier decisions in their original context.
+[KOR-ADR-019 · Compose decisions from ordinary Rust](contribution.md), [KOR-ADR-020 · Compose operations before execution](operations.md) and [KOR-ADR-021 · Choose execution from the requested guarantees](execution.md) govern new work alongside the founding laws. The ledger below preserves the earlier decisions in their original context.
 
 > **Historical record.** The statuses, examples and amendments below describe decisions at the time they were written. For present design guidance use [Who decides?](ownership.md), [the ten founding laws](../../VISION.md#ten-founding-laws) and [the capability graph](capability-graph.md). An old acceptance case does not authorize a feature.
 

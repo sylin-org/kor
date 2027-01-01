@@ -6,7 +6,7 @@
 
 **Current direction** · [KOR-ADR-019](../architecture/contribution.md) governs the [contributor epic](contributors.md). Media takes a bound renderer. Data uses the selected assembly as a root fact for receiver-only operations.
 
-**Scoped operations** · [KOR-ADR-020](../architecture/operations.md) and the [implementation mandates](operations.md) led to [independent reads and writes, retained layouts and prepared previews](../study/scoped-operations/README.md). The next performance question is whether a writer can reuse a session while preserving each confirmed effect.
+**Scoped operations** · [KOR-ADR-020](../architecture/operations.md) and the [implementation mandates](operations.md) led to [independent reads and writes, retained layouts and prepared previews](../study/scoped-operations/README.md). [ADR-021](../architecture/execution.md) and the [provider execution review](../study/provider-execution/README.md) revisit which confirmations a caller actually requested.
 
 KoR is a general-purpose Rust meta-framework. Each milestone asks what an independent author can build, offer to another author and remove again. A ticketing system exercises several capabilities together. A standalone calculation, a document converter and an embedded module can each use a much smaller part of KoR.
 

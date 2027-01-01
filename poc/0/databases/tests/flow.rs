@@ -8,15 +8,16 @@ use kor::{
     prelude::*,
 };
 use kor_data::{
-    Database, Databases, Error, ReadRows, Record, Store, WriteQuery, manage, records, stream,
-    transaction,
+    Database, Databases, Error, ReadRows, Record, Store, WriteQuery, manage, provider::GroupLimit,
+    records, stream, transaction,
 };
 use kor_data_relational::{Adapter, Column, Error as SqlError, Session, Value};
 use kor_data_sqlite::sqlite;
 use std::{
+    num::NonZeroUsize,
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     time::{Duration, Instant},
@@ -26,6 +27,8 @@ type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const HOME: Store = Store::named("home");
 const COLD: Store = Store::named("cold");
 const WIDTH: usize = 4096;
+// Expected for this plain SQLite table. Other providers and models may differ.
+const GROUP: usize = 32;
 
 #[entity]
 struct Packet {
@@ -40,23 +43,37 @@ fn packet(id: i64) -> Packet {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Request {
+    Insert,
+    AuditedInsert,
+    Save,
+    SingleInsert,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Stop {
     Slow,
     Compare,
     Read(usize),
-    Write,
-    LostProducer,
-    LostReply,
+    Commit(usize),
+    Rejected,
+    LostProducer(usize),
+    LostReply(usize),
+    LostRollback,
 }
 
 // The gate controls the native worker. The caller can still cancel its future.
 struct Probe {
     stop: Stop,
+    first: OnceLock<(Instant, usize)>,
     paused: AtomicBool,
     resume: AtomicBool,
     sessions: AtomicUsize,
     opens: AtomicUsize,
+    writers: AtomicUsize,
+    inserts: AtomicUsize,
+    commits: AtomicUsize,
     produced: AtomicUsize,
     committed: AtomicUsize,
     peak: AtomicUsize,
@@ -80,6 +97,8 @@ impl Probe {
 struct Measured {
     session: Box<dyn Session>,
     probe: Arc<Probe>,
+    writer: bool,
+    pending: usize,
 }
 
 impl Drop for Measured {
@@ -107,7 +126,7 @@ impl Session for Measured {
             if p.stop == Stop::Read(n) {
                 p.pause();
             }
-            if n == 3 && p.stop == Stop::LostProducer {
+            if p.stop == Stop::LostProducer(n) {
                 // Simulate losing the worker without a terminal message.
                 std::panic::resume_unwind(Box::new("producer stopped"));
             }
@@ -117,24 +136,55 @@ impl Session for Measured {
 
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
         let p = &self.probe;
-        // Both files are provisioned before the scan starts.
-        if sql != "COMMIT" || p.produced.load(SeqCst) == 0 {
+        if sql != "COMMIT" || self.pending == 0 {
             return self.session.execute(sql, params);
         }
-        let write = p.committed.load(SeqCst) + 1;
-        if (p.stop == Stop::Slow && write == 1) || (p.stop == Stop::Write && write == 2) {
+        let commit = p.commits.load(SeqCst) + 1;
+        if p.stop == Stop::Slow && commit == 1 {
+            // Stall the worker directly so caller polling cannot skew timings.
+            let first = Instant::now();
+            std::thread::sleep(Duration::from_millis(20));
+            p.first.set((first, p.produced.load(SeqCst))).unwrap();
+        }
+        if p.stop == Stop::Commit(commit) {
             p.pause();
         }
         let result = self.session.execute(sql, params)?;
-        p.committed.fetch_add(1, SeqCst);
-        if write == 2 && p.stop == Stop::LostReply {
+        p.committed
+            .fetch_add(std::mem::take(&mut self.pending), SeqCst);
+        p.commits.fetch_add(1, SeqCst);
+        if p.stop == Stop::LostReply(commit) {
             return Err(SqlError::Unavailable);
         }
         Ok(result)
     }
 
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
-        self.session.query(sql, params)
+        // Count managed INSERT ... RETURNING separately from metadata, schema
+        // preparation and the source reader.
+        if !sql.starts_with("INSERT INTO \"packets\"") {
+            return self.session.query(sql, params);
+        }
+        if !self.writer {
+            self.probe.writers.fetch_add(1, SeqCst);
+            self.writer = true;
+        }
+        self.probe.inserts.fetch_add(1, SeqCst);
+        let rows = self.session.query(sql, params)?;
+        self.pending += rows.len();
+        if self.probe.stop == Stop::LostRollback && self.probe.commits.load(SeqCst) == 1 {
+            // SQLite has staged the second group. Fail before returning it.
+            return Err(SqlError::Conflict);
+        }
+        Ok(rows)
+    }
+
+    fn rollback(&mut self) -> Result<(), SqlError> {
+        self.session.rollback()?;
+        if std::mem::take(&mut self.pending) > 0 && self.probe.stop == Stop::LostRollback {
+            return Err(SqlError::Unavailable);
+        }
+        Ok(())
     }
 
     fn columns(&mut self, table: &str) -> Result<Vec<Column>, SqlError> {
@@ -146,7 +196,7 @@ impl Session for Measured {
     }
 }
 
-fn host() -> Test<App> {
+fn host(stop: Stop) -> Test<App> {
     let adapter = Adapter::new("measured", 1, |settings| {
         let probe = Scope::get::<Probe>().map_err(Error::Scope)?;
         Ok(sqlite(settings.address()).wrap_sessions(move |session| {
@@ -155,31 +205,44 @@ fn host() -> Test<App> {
             Measured {
                 session,
                 probe: probe.clone(),
+                writer: false,
+                pending: 0,
             }
         }))
     })
     // Each run owns two new files under a private directory.
+    .read_ahead()
     .locations("sqlite", |s| Some(s.address().to_owned()), |a, b| a != b);
     let mut model = manage::<Packet>();
     model.accept(&adapter);
     let builder = App::builder()
         .with(Module::from(adapter))
         .with(kor_data::module());
+    let builder = if stop == Stop::Rejected {
+        builder
+            .with(Policy::<Packet>::new().must("reserved", "Key 35 is reserved", |p| p.id != 35)?)
+    } else {
+        builder
+    };
     Ok(model.install(builder).build()?)
 }
 
-fn exercise(stop: Stop, count: usize, expected: usize) -> Test {
+fn exercise(request: Request, stop: Stop, count: usize, expected: usize) -> Test {
     let dir = p1_relational::scratch()?;
     let home = dir.path().join("source.sqlite");
     let cold = dir.path().join("target.sqlite");
-    let app = host()?;
+    let app = host(stop)?;
     let db = app.run(|db: &Databases| db.clone())?;
     let probe = Probe {
         stop,
+        first: OnceLock::new(),
         paused: false.into(),
         resume: false.into(),
         sessions: 0.into(),
         opens: 0.into(),
+        writers: 0.into(),
+        inserts: 0.into(),
+        commits: 0.into(),
         produced: 0.into(),
         committed: 0.into(),
         peak: 0.into(),
@@ -206,65 +269,118 @@ fn exercise(stop: Stop, count: usize, expected: usize) -> Test {
         )?;
         s.query("SELECT sqlite_version()", &[])
     }))?;
-    let copy = Packet::query(|p| p.id > 0)
-        .order_by(|p| p.id)
-        .with(HOME)
-        .insert()
-        .with(COLD);
-    let mut job = Box::pin(app.scope(copy));
+    if request == Request::AuditedInsert {
+        // A real trigger makes the family keep statement boundaries.
+        block_on(sqlite(&cold).run(|s| {
+            s.execute("CREATE TABLE audit (id INTEGER PRIMARY KEY)", &[])?;
+            s.execute(
+                "CREATE TRIGGER audit_insert AFTER INSERT ON packets BEGIN
+                INSERT INTO audit VALUES (NEW.id); END",
+                &[],
+            )?;
+            Ok(())
+        }))?;
+    }
+    let read = Packet::query(|p| p.id > 0).order_by(|p| p.id).with(HOME);
+    let (job, group) = match request {
+        Request::Insert | Request::AuditedInsert => (app.scope(read.insert().with(COLD)), GROUP),
+        Request::Save => (app.scope(read.save().with(COLD)), GROUP),
+        Request::SingleInsert => (
+            app.scope(read.insert().with(COLD))
+                .with(GroupLimit(NonZeroUsize::MIN)),
+            1,
+        ),
+    };
+    let mut job = Box::pin(job);
     p.opens.store(0, SeqCst);
     let started = Instant::now();
     match stop {
         Stop::Compare => {
             assert_eq!(block_on(job)??, count);
             eprintln!(
-                "rows={count} managed={:?} sessions={}",
+                "{request:?} rows={count} managed={:?} sessions={} writers={} inserts={} commits={}",
                 started.elapsed(),
-                p.opens.load(SeqCst)
+                p.opens.load(SeqCst),
+                p.writers.load(SeqCst),
+                p.inserts.load(SeqCst),
+                p.commits.load(SeqCst),
             );
-            compare_native(&home, &dir.path().join("export.sqlite"), count)?;
-        }
-        Stop::LostReply | Stop::LostProducer => {
-            let error = block_on(job)?.unwrap_err();
-            if stop == Stop::LostReply {
-                assert!(matches!(error.reason, Error::UnknownCommit));
-                assert_eq!(error.confirmed, 1);
-            } else {
-                assert!(matches!(error.reason, Error::Unavailable));
-                assert_eq!(error.confirmed, 2);
+            if request == Request::Insert {
+                compare_native(&home, &dir.path().join("export.sqlite"), count)?;
             }
         }
-        _ => {
+        Stop::LostRollback => {
+            let error = block_on(job)?.unwrap_err();
+            let Error::RollbackFailed { cause, rollback } = error.reason else {
+                panic!("missing rollback failure: {error:?}")
+            };
+            assert!(matches!(*cause, Error::Conflict));
+            assert!(matches!(*rollback, Error::Provider(source)
+                if source.downcast_ref::<SqlError>() == Some(&SqlError::Unavailable)));
+            assert_eq!(error.confirmed, expected);
+            assert_eq!(error.uncertain, count - expected);
+        }
+        Stop::LostReply(commit) => {
+            let error = block_on(job)?.unwrap_err();
+            assert!(matches!(error.reason, Error::UnknownCommit));
+            assert_eq!(error.confirmed, (commit - 1) * group);
+            assert_eq!(error.uncertain, expected - error.confirmed);
+        }
+        Stop::LostProducer(_) | Stop::Rejected => {
+            let error = block_on(job)?.unwrap_err();
+            if stop == Stop::Rejected {
+                assert!(matches!(error.reason, Error::Rejected(codes) if codes == ["reserved"]));
+            } else {
+                assert!(matches!(error.reason, Error::Unavailable));
+            }
+            assert_eq!(error.confirmed, expected);
+            assert_eq!(error.uncertain, 0);
+        }
+        Stop::Slow => {
+            assert_eq!(block_on(job)??, count);
+            let &(first, before) = p.first.get().expect("no managed commit");
+            let peak = p.peak.load(SeqCst);
+            eprintln!(
+                "{version:?} rows={count} first={:?} elapsed={:?} before={before} peak={peak} bytes={}",
+                first.duration_since(started),
+                started.elapsed(),
+                peak * (WIDTH + 8)
+            );
+            assert!(before < count, "collected before the first commit");
+            assert_eq!(p.produced.load(SeqCst), count);
+        }
+        Stop::Read(_) | Stop::Commit(_) => {
             wait(|| {
                 if let Some(done) = block_on(poll_once(&mut job)) {
                     panic!("operation finished before pause: {done:?}");
                 }
-                p.paused.load(SeqCst) && (stop != Stop::Read(2) || p.committed.load(SeqCst) == 1)
+                p.paused.load(SeqCst)
+                    && (!matches!(stop, Stop::Read(_)) || p.committed.load(SeqCst) == expected)
             });
-            if stop == Stop::Slow {
-                let first = started.elapsed();
-                // Give the producer time to get ahead. A stricter cursor
-                // that does no read-ahead at all is also acceptable.
-                std::thread::sleep(Duration::from_millis(20));
-                let before = p.produced.load(SeqCst);
-                p.resume.store(true, SeqCst);
-                assert!(before < count, "collected before the first write");
-                assert_eq!(block_on(job)??, count);
-                let peak = p.peak.load(SeqCst);
-                eprintln!(
-                    "{version:?} rows={count} first={first:?} elapsed={:?} before={before} peak={peak} bytes={}",
-                    started.elapsed(),
-                    peak * (WIDTH + 8)
-                );
-                assert!(peak <= 3, "producer ran {peak} rows ahead");
-                assert_eq!(p.produced.load(SeqCst), count);
-            } else {
-                drop(job);
-                p.resume.store(true, SeqCst);
-            }
+            drop(job);
+            p.resume.store(true, SeqCst);
         }
     }
     wait(|| p.sessions.load(SeqCst) == 0);
+    // One group, one row in the channel and one at the scan callback.
+    let peak = p.peak.load(SeqCst);
+    assert!(peak <= group + 2, "producer ran {peak} rows ahead");
+    let groups = expected.div_ceil(group);
+    let submitted = groups + usize::from(stop == Stop::LostRollback);
+    assert!(p.writers.load(SeqCst) <= submitted);
+    if request == Request::AuditedInsert {
+        assert_eq!(p.inserts.load(SeqCst), expected);
+        let audit =
+            block_on(sqlite(&cold).run(|s| s.query("SELECT id FROM audit ORDER BY id", &[])))?;
+        assert!(
+            audit
+                .into_iter()
+                .eq((1..=expected).map(|id| vec![Value::I64(id as i64)]))
+        );
+    } else {
+        assert_eq!(p.inserts.load(SeqCst), submitted);
+    }
+    assert_eq!(p.commits.load(SeqCst), groups);
     assert_eq!(p.committed.load(SeqCst), expected);
     verify(&home, 0, count)?;
     verify(&cold, 1, expected)?;
@@ -287,18 +403,23 @@ fn verify(file: &Path, first: i64, last: usize) -> Test {
 
 #[test]
 fn a_slow_writer_bounds_native_production() -> Test {
-    exercise(Stop::Slow, 16, 16)
+    exercise(Request::Insert, Stop::Slow, 65, 65)
 }
 
 #[test]
-fn a_slow_writer_bounds_native_production_at_32_times_the_size() -> Test {
-    exercise(Stop::Slow, 512, 512)
+fn a_trigger_keeps_individual_statements_inside_bounded_transactions() -> Test {
+    exercise(Request::AuditedInsert, Stop::Slow, 65, 65)
+}
+
+#[test]
+fn saving_many_records_also_bounds_native_production() -> Test {
+    exercise(Request::Save, Stop::Slow, 512, 512)
 }
 
 #[test]
 #[ignore = "larger local working set sample"]
 fn a_slow_writer_bounds_native_production_with_16_mib_of_text() -> Test {
-    exercise(Stop::Slow, 4096, 4096)
+    exercise(Request::Insert, Stop::Slow, 4096, 4096)
 }
 
 // A solution can authorize this particular export into a plain, private
@@ -356,22 +477,50 @@ fn compare_native(home: &Path, file: &Path, count: usize) -> Test {
 #[ignore = "local SQLite comparison without a slow writer"]
 fn compare_plain_export_and_managed_copy() -> Test {
     for n in [16, 512] {
-        exercise(Stop::Compare, n, n)?;
+        exercise(Request::Insert, Stop::Compare, n, n)?;
+        exercise(Request::AuditedInsert, Stop::Compare, n, n)?;
     }
     Ok(())
 }
 
 #[test]
 fn cancelling_releases_both_files_and_cannot_recall_a_submitted_write() -> Test {
-    exercise(Stop::Read(1), 16, 0)?;
-    exercise(Stop::Read(2), 16, 1)?;
-    exercise(Stop::Write, 16, 2)
+    exercise(Request::Insert, Stop::Read(1), 80, 0)?;
+    exercise(Request::Insert, Stop::Read(36), 80, 32)?;
+    exercise(Request::Insert, Stop::Commit(1), 80, 32)?;
+    exercise(Request::Insert, Stop::Commit(2), 80, 64)
 }
 
 #[test]
-fn a_lost_producer_or_reply_cannot_report_success() -> Test {
-    exercise(Stop::LostProducer, 16, 2)?;
-    exercise(Stop::LostReply, 16, 2)
+fn losing_the_producer_discards_unsubmitted_records() -> Test {
+    exercise(Request::Insert, Stop::LostProducer(3), 80, 0)?;
+    exercise(Request::Insert, Stop::LostProducer(35), 80, 32)
+}
+
+#[test]
+fn a_rejected_record_prevents_submission_of_its_group() -> Test {
+    exercise(Request::Save, Stop::Rejected, 80, 32)
+}
+
+#[test]
+fn losing_a_commit_reply_reports_only_the_submitted_group_as_uncertain() -> Test {
+    exercise(Request::Insert, Stop::LostReply(1), 80, 32)?;
+    exercise(Request::Insert, Stop::LostReply(2), 80, 64)?;
+    exercise(Request::Save, Stop::LostReply(2), 35, 35)
+}
+
+#[test]
+fn a_lost_rollback_reply_keeps_both_failures_and_does_not_retry() -> Test {
+    exercise(Request::Insert, Stop::LostRollback, 35, 32)
+}
+
+#[test]
+fn limiting_writes_to_one_keeps_progress_and_uncertainty_per_record() -> Test {
+    exercise(Request::SingleInsert, Stop::Slow, 16, 16)?;
+    exercise(Request::SingleInsert, Stop::Read(2), 16, 1)?;
+    exercise(Request::SingleInsert, Stop::Commit(2), 16, 2)?;
+    exercise(Request::SingleInsert, Stop::LostProducer(3), 16, 2)?;
+    exercise(Request::SingleInsert, Stop::LostReply(2), 16, 2)
 }
 
 fn ordinary(dir: &Path) -> Test<App> {
@@ -400,10 +549,12 @@ fn streams_honor_validation_and_stop_on_the_first_failed_item() -> Test {
             .await
             .unwrap_err();
         assert_eq!(error.confirmed, 1);
+        assert_eq!(error.uncertain, 0);
         assert!(matches!(error.reason, Error::Rejected(codes) if codes == ["positive"]));
         let input = iter([Ok(packet(2)), Err(Error::Decode), Ok(packet(3))]);
         let error = stream(input).insert().with(COLD).await.unwrap_err();
         assert_eq!(error.confirmed, 1);
+        assert_eq!(error.uncertain, 0);
         assert!(matches!(error.reason, Error::Decode));
         let rows: Vec<Packet> = Packet::all().with(COLD).await?;
         assert_eq!(rows.len(), 2);
@@ -428,23 +579,32 @@ fn mandatory_visibility_applies_before_a_conflict_stops_the_copy() -> Test {
     let dir = p1_relational::scratch()?;
     let app = ordinary(dir.path())?;
     block_on(app.scope(async {
-        records((1..=5).map(packet)).insert().with(HOME).await?;
-        packet(3).insert().with(COLD).await?;
-        let visible = Packet::records().seal(&Packet::rule(|p| p.id > 1));
-        let stopped = visible
-            .query(|p| p.id < 5)
-            .order_by(|p| p.id)
-            .with(HOME)
-            .insert()
-            .with(COLD)
-            .await
-            .unwrap_err();
+        records((1..=37).map(packet)).insert().with(HOME).await?;
+        packet(35).insert().with(COLD).await?;
+        let visible = || {
+            Packet::records()
+                .seal(&Packet::rule(|p| p.id > 1))
+                .query(|p| p.id < 37)
+                .order_by(|p| p.id)
+                .with(HOME)
+        };
+        let stopped = visible().insert().with(COLD).await.unwrap_err();
         assert!(matches!(stopped.reason, Error::Conflict));
-        assert_eq!(stopped.confirmed, 1);
+        assert_eq!(stopped.confirmed, 32);
+        assert_eq!(stopped.uncertain, 0);
+        // The first group copied 2..=33. The second group refused key 35,
+        // leaving neither 34 nor 36. Key 1 was outside mandatory visibility.
+        let rows = Packet::query(|p| p.id > 0)
+            .order_by(|p| p.id)
+            .with(COLD)
+            .await?;
+        assert!(rows.iter().map(|r| r.id).eq((2..=33).chain([35])));
+        let saved = visible().save().with(COLD).await?;
+        assert_eq!(saved, 35);
         Test::Ok(())
     }))??;
-    verify(&dir.path().join(HOME.name()), 1, 5)?;
-    verify(&dir.path().join(COLD.name()), 2, 3)
+    verify(&dir.path().join(HOME.name()), 1, 37)?;
+    verify(&dir.path().join(COLD.name()), 2, 36)
 }
 
 #[test]
@@ -462,6 +622,7 @@ fn a_changed_default_cannot_redirect_remaining_writes() -> Test {
     let error = block_on(app.scope(stream(rows).save()))?.unwrap_err();
     assert!(matches!(error.reason, Error::RouteChanged));
     assert_eq!(error.confirmed, 1);
+    assert_eq!(error.uncertain, 0);
     assert!(!dir.path().join(COLD.name()).exists());
     verify(&dir.path().join(HOME.name()), 1, 1)
 }

@@ -22,6 +22,9 @@ pub fn module() -> Adapter<Database> {
         }
         Ok(postgres(address))
     })
+    // A distinct engine can feed this destination. Two connection strings
+    // alone cannot establish separate PostgreSQL databases.
+    .locations("postgres", |_| Some(String::new()), |_, _| false)
 }
 
 /// Open a fresh, non-TLS connection on the family worker for each operation.

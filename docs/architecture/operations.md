@@ -4,6 +4,8 @@
 
 ## Start with the operator's request
 
+[ADR-021](execution.md) leaves session and commit granularity to eligible providers for an ordinary composed write. The [provider study](../study/provider-execution/README.md) records the consequences for progress and recovery.
+
 “Save all completed todos from the preparation partition in cold storage.”
 
 ```rust

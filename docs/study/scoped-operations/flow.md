@@ -1,5 +1,7 @@
 # How far can SQLite read ahead?
 
+These are the original single-write results. The [grouped comparison](../provider-execution/flow.md) measures the current provider defaults.
+
 The [outside consumer](../../../poc/0/databases/tests/flow.rs) observed **three uncommitted records at peak** on inputs of 16, 512 and 4,096 records. The destination had executed its first insert when only three rows had left SQLite. The cost of this implementation is one destination session and commit per record.
 
 ```rust

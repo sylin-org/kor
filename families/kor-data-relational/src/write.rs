@@ -1,10 +1,12 @@
 //! Bind the requested operation to its keys and selected partition.
 
+mod group;
+
 use crate::mapping::{ARCHIVED, Layout, REVISION, quote};
 use crate::transaction::Operation;
 use crate::{Dialect, Error, Session, Table, Value, contract};
 use kor_data::Tenant;
-use kor_data::provider::{Intent, Partition, Proposal, Write};
+use kor_data::provider::{Group, Intent, Partition, Proposal, Write};
 use linqr::ir::Scalar;
 use linqr::policy::Policy;
 use linqr::{BoxFuture, HasKey};
@@ -13,6 +15,15 @@ use std::any::Any;
 use std::sync::Arc;
 
 impl<T: HasKey> Write<T> for Table<T> {
+    fn group(
+        self: Arc<Self>,
+        partition: &Partition,
+        intent: Intent,
+        retained: bool,
+    ) -> Option<Group<T>> {
+        group::plan(self, partition, intent, retained)
+    }
+
     #[cfg(feature = "storage")]
     fn destination(
         &self,
@@ -138,6 +149,23 @@ impl<T: HasKey> Table<T> {
         }
         let layout = self.partition_layout(&partition, retained)?;
         let description = self.requirements(policy)?;
+        let params = self.parameters(&layout, &partition, values)?;
+        Ok(Prepared {
+            relation: self.limit.clone().map(|bound| (bound, partition)),
+            sql: statement(&layout, intent, self.db.dialect(), 1),
+            layout,
+            description,
+            intent,
+            params,
+        })
+    }
+
+    fn parameters(
+        &self,
+        layout: &Layout,
+        partition: &Partition,
+        values: Vec<Scalar>,
+    ) -> Result<Vec<Value>, Error> {
         let tenant = layout
             .has_tenant()
             .then_some(partition.tenant.unwrap_or_default());
@@ -148,14 +176,7 @@ impl<T: HasKey> Table<T> {
                 .iter()
                 .map(|(_, v)| Value::Bytes(v.as_bytes().to_vec())),
         );
-        Ok(Prepared {
-            relation: self.limit.clone().map(|bound| (bound, partition)),
-            sql: statement(&layout, intent, self.db.dialect()),
-            layout,
-            description,
-            intent,
-            params,
-        })
+        Ok(params)
     }
 }
 
@@ -252,7 +273,10 @@ impl Prepared {
         if rows.is_empty() && self.intent == Intent::Replace && self.layout.retained() {
             return Err(Error::Conflict);
         }
-        let stamp = revision(&rows)?;
+        let [row] = rows.as_slice() else {
+            return Err(Error::InvalidValue);
+        };
+        let stamp = revision(row)?;
         if self.intent == Intent::Delete {
             // Retire the sequence the database actually removed. The caller supplies no version.
             let (seed, required) = contract::locked(session, dialect, &self.layout.name, true)?;
@@ -289,7 +313,7 @@ fn bind<T: HasKey>(
     Ok(params)
 }
 
-fn statement(layout: &Layout, intent: Intent, dialect: Dialect) -> String {
+fn statement(layout: &Layout, intent: Intent, dialect: Dialect, count: usize) -> String {
     let slot = |i| crate::mapping::slot(dialect, i);
     let table = quote(&layout.name);
     let revision = quote(REVISION);
@@ -352,20 +376,19 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect) -> String {
                 .map(|c| quote(&c.name))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let slots = layout
-                .columns
-                .iter()
-                .enumerate()
-                .map(|(i, c)| {
-                    if c.name == ARCHIVED {
-                        "FALSE".to_owned()
-                    } else {
-                        slot(i)
+            let width = layout.columns.len() - usize::from(layout.retained());
+            let values = (0..count)
+                .map(|row| {
+                    let start = row * width;
+                    let mut fields = (start..start + width).map(slot).collect::<Vec<_>>();
+                    if layout.retained() {
+                        fields.push("FALSE".to_owned());
                     }
+                    format!("({})", fields.join(", "))
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            let mut insert = format!("INSERT INTO {table} AS _old ({names}) VALUES ({slots})");
+            let mut insert = format!("INSERT INTO {table} AS _old ({names}) VALUES {values}");
             if intent == Intent::Replace {
                 let keys = layout
                     .keys()
@@ -387,12 +410,9 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect) -> String {
     sql
 }
 
-fn revision(rows: &[Vec<Value>]) -> Result<i64, Error> {
-    match rows {
-        [row] => match row.as_slice() {
-            [Value::I64(n)] if *n > 0 => Ok(*n),
-            _ => Err(Error::InvalidValue),
-        },
+fn revision(row: &[Value]) -> Result<i64, Error> {
+    match row {
+        [Value::I64(n)] if *n > 0 => Ok(*n),
         _ => Err(Error::InvalidValue),
     }
 }

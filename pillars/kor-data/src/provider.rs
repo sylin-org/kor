@@ -3,6 +3,10 @@
 #[cfg(feature = "store")]
 mod cursor;
 #[cfg(feature = "store")]
+mod group;
+#[cfg(feature = "store")]
+pub use group::{Group, GroupLimit};
+#[cfg(feature = "store")]
 pub mod managed;
 #[cfg(feature = "store")]
 pub use cursor::{Cursor, cursor};
@@ -266,6 +270,18 @@ impl<'a, T: HasKey> Proposal<'a, T> {
 
 /// Check the store's required policy in the same transaction as the write.
 pub trait Write<T: HasKey>: std::any::Any + Send + Sync {
+    /// Offer bounded execution for a managed selection without opening
+    /// storage. Return None to keep ordinary individually acknowledged writes.
+    #[cfg(feature = "store")]
+    fn group(
+        self: std::sync::Arc<Self>,
+        _partition: &Partition,
+        _intent: Intent,
+        _retained: bool,
+    ) -> Option<Group<T>> {
+        None
+    }
+
     /// Move an edited value between bindings in one operation. Reject
     /// incompatible bindings before destination preparation. A failed move must leave both
     /// records alone even when the caller handles the failure locally.
