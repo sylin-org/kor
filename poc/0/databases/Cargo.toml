@@ -11,7 +11,7 @@ private-postgres = ["p1-relational/postgres"]
 
 [dependencies]
 kor = { workspace = true, features = ["entity", "discovery"] }
-kor-data.workspace = true
+kor-data = { workspace = true, features = ["guard"] }
 kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite" }
 kor-data-postgres = { path = "../../../adapters/kor-data-postgres", optional = true }
 

@@ -695,7 +695,7 @@ No pillar, driver, runtime or command vocabulary entered the portable library. T
 
 [A host with MongoDB](../../poc/0/document/tests/discovery.rs) uses a direct adapter dependency and configuration. [With several stores](../../poc/0/databases/tests/choice.rs), the owner can change the default while the host runs. A later operation sees the new choice. An existing observation keeps its original binding. Selecting another resource moves no data.
 
-[Partitioning](../../pillars/kor-data/README.md#choose-a-partition) belongs to Data. A fresh unscoped model needs no tenant field. The [numeric tenant fallback](../../pillars/kor-data/src/record.rs#L18-L34) applies only to the explicit compatibility layout. [Preparation](delivery.md#m03f-evidence) and [removal](delivery.md#m04a-evidence) inherit the same choices as a save. Core gained no database or tenant vocabulary.
+[Partitioning](../../pillars/kor-data/README.md#choose-a-partition) belongs to Data. A fresh unscoped model needs no tenant field. The [numeric tenant fallback](../../pillars/kor-data/src/record.rs#L23-L38) applies only to the explicit compatibility layout. [Preparation](delivery.md#m03f-evidence), [removal](delivery.md#m04a-evidence) and [comparison](delivery.md#m04b-evidence) inherit the same choices as a save. Core gained no database or tenant vocabulary.
 
 ## Watch acceptance cases
 

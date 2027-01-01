@@ -20,7 +20,7 @@ The [running application](tests/queue.rs) pauses the first SELECT, commits from 
 
 The application revokes one listener during a read. A different listener continues. A write interrupted just after recording work leaves no record, job or entry. A completed preview removes a row. The final listener detaches while a real read is in flight and a new save records work without starting another read. A deliberate read failure stops the observation. Attaching again establishes a fresh baseline that matches a newly authorized query.
 
-The [supervisor test](tests/restricted_watch.rs) reads an authorized `AttentionItem` projection on SQLite and PostgreSQL. A local `watch().select(...)` still needs the whole ticket. With no grant for its description the watch refuses registration. Projecting inside the store for a restricted watch remains [planned](../../../docs/plans/delivery.md#what-m04-inherits).
+The [supervisor test](tests/restricted_watch.rs) reads an authorized `AttentionItem` projection on SQLite and PostgreSQL and uses the same view to [compare an edit](../../../pillars/kor-data/README.md#compare-an-edit). The supervisor cannot compare private descriptions. A local `watch().select(...)` still needs the whole ticket. With no grant for its description the watch refuses registration. Projecting inside the store for a restricted watch remains [planned](../../../docs/plans/delivery.md#what-m04-inherits).
 
 The [recycle bin example](tests/archive.rs) follows two answers under the same staff permit and branch. A visible ticket leaves one list and enters the other. Restoring it reverses both changes. A private ticket stays out of both lists. Each list is compared with a fresh authorized query.
 

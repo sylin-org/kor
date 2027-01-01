@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use kor::prelude::*;
-use kor_data::{Database, Databases, Error, Manage, Placement, Record, Route, Store, manage};
+use kor::{linqr::guard::Permit, prelude::*};
+use kor_data::{
+    Conflict, Database, Databases, Error, Manage, Placement, Record, Route, Store, manage,
+};
 use std::path::Path;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -174,6 +176,16 @@ fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
             app.scope(Todo::require(id)).with(HOME).await??.title,
             "Original"
         );
+        let grant = Permit::from(Todo::rule(|t| t.title != "Private"));
+        let compare = || original.compare(&grant, |t| t.title);
+        assert_eq!(app.scope(compare()).await??, Conflict::Unavailable);
+        assert_eq!(
+            app.scope(compare()).with(HOME).await??,
+            Conflict::Compared {
+                proposed: "Revised".into(),
+                current: "Original".into()
+            }
+        );
         app.scope(original.save()).with(HOME).await??;
         // Retirement of the default must not silently move the next operation.
         app.run(|db: &Databases| db.retire(name.clone()))??;
@@ -186,6 +198,10 @@ fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
             app.run(|db: &Databases| db.add(sqlite(&home).named(name.clone())))?,
             Err(Error::AmbiguousStore)
         ));
+        assert_eq!(
+            app.scope(original.compare(&grant, |t| t.title)).await??,
+            Conflict::Unavailable
+        );
         app.run(|db: &Databases| db.set_default(HOME))??;
         assert_eq!(app.scope(Todo::require(id)).await??.title, "Revised");
         Ok(())
@@ -284,6 +300,15 @@ fn prepare_one_location_without_writing_a_record() -> Test {
         );
         let backup = dir.path().join("backup.sqlite");
         std::fs::rename(&path, &backup)?;
+        let reader = Permit::from(Todo::rule(|t| t.title != "Private"));
+        assert!(matches!(
+            permitted
+                .scope(saved.compare(&reader, |t| t.title))
+                .with(HOME)
+                .await?,
+            Err(Error::Provider(_))
+        ));
+        assert!(!path.exists(), "a comparison provisioned missing storage");
         let failed = permitted
             .scope(saved.delete())
             .with(HOME)

@@ -368,6 +368,25 @@ For column permissions enable the `guard` feature on `kor-data`. A host can use 
 
 The [outside example](../../poc/0/relational/tests/permit.rs) makes the boundary explicit. A permit applies to the selected read. An ordinary application read remains available, and the developer can supply a different presentation. A read permit says nothing about authorization for a later write.
 
+## Compare an edit
+
+A conflicting save leaves the proposal in your hands. With `kor-data/guard`, ask to see a field or reuse a view that this reader can already query.
+
+```rust,ignore
+let titles = ticket.compare(&reader, |t| t.subject).await?;
+let queue_items = ticket.compare(&supervisor, AttentionItem::project).await?;
+```
+
+[The supervisor](../../poc/0/live/tests/restricted_watch.rs) can compare queue items even after someone edits a private description. Pass a current `kor::linqr::guard::Permit`. Both the proposal and the live record must match its row rule. The reader needs permission to filter by the key and select the requested fields.
+
+* `Conflict::Compared { proposed, current }` gives you those two values. Equal answers can hide a change outside the view. A reused key can now refer to a replacement.
+* `Conflict::Unavailable` gives no details. This covers a missing or hidden record, an edited key, a denied field and a change of host, store or partition. The same answer applies outside an active scope.
+* A storage failure on the authorized route still returns an error. [Losing a prepared file](../../poc/0/databases/tests/choice.rs) cannot create a replacement.
+
+The [comparison](src/record/comparison.rs) checks the binding and the permit's column rules again before delivery. A permit's row rule is fixed. If access can change during a read, [use a live guard](../../poc/0/relational/tests/comparison.rs) to invalidate the grant and obtain a new permit for the next request.
+
+You keep the original edit and observation. To apply your changes to the current record, read it again and decide which values to carry over. A comparison gives you no history, new revision or proof of who wrote a value.
+
 ## Limit related records
 
 A [staffing contributor](../../poc/0/staffing/README.md) can say which tickets use which agent's time.

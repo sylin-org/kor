@@ -144,7 +144,8 @@ flowchart TD
     Simpler --> Decisions["M0.3e · Compose partition and placement choices"]
     Decisions --> Effective["M0.3f · Share the effective mapping across operations"]
     Effective --> Lifetime["M0.4a · Delete and reuse a key"]
-    Lifetime --> Delivery["M0.4b–7 · Resolve conflicts, commit, observe and explain"]
+    Lifetime --> Comparison["M0.4b · Compare a permitted field or view"]
+    Comparison --> Delivery["M0.4c–7 · Check related edits, commit, observe and explain"]
     Delivery --> Channels["M1 · EntityController for Web and MCP"]
 ```
 
@@ -705,7 +706,7 @@ The [current MongoDB host](../../poc/0/document/tests/records.rs#L21-L32) constr
 
 Use the built-in partition contributor to open an archive and return to the base collection. Add tenancy separately. Repeat with a tenant field in a shared collection, a distinct collection and an exclusive database. Clearing the partition must preserve tenancy. With tenancy absent, expect no tenant column, predicate or registry lookup. The [current routing test](../../poc/0/partitions/tests/routes.rs) deliberately puts both branches in every store. Choosing a store alone cannot justify dropping a branch restriction.
 
-[M0.3d](delivery.md#m03d-evidence) removed the rule builder with published LinqR 0.4.2. The domain, Media, Poster, Sound and Exhibit no longer need direct LinqR dependencies. A caller without Archive loses its five methods. Follow the [remaining review before M0.4](delivery.md#review-before-m04). [M0.3e](delivery.md#container-and-placement-evidence) exercised built-in partitioning and independent placement decisions on SQLite, PostgreSQL and MongoDB. Only the SQL engines currently support a verified exclusive assignment. [M0.3f](delivery.md#m03f-evidence) shared placement between preparation, verification and ordinary use. SQL also exercised rule changes, scoped audits and handoff. [M0.4a](delivery.md#m04a-evidence) carried those decisions through deletion, recreation, exit jobs and transfer between engines. Next test what a caller can recover after a conflict and how the family validates related edits together. Carry the later P2–P8 comparisons into the milestones that own those capabilities.
+[M0.3d](delivery.md#m03d-evidence) removed the rule builder with published LinqR 0.4.2. The domain, Media, Poster, Sound and Exhibit no longer need direct LinqR dependencies. A caller without Archive loses its five methods. Follow the [remaining review before M0.4](delivery.md#review-before-m04). [M0.3e](delivery.md#container-and-placement-evidence) exercised built-in partitioning and independent placement decisions on SQLite, PostgreSQL and MongoDB. Only the SQL engines currently support a verified exclusive assignment. [M0.3f](delivery.md#m03f-evidence) shared placement between preparation, verification and ordinary use. SQL also exercised rule changes, scoped audits and handoff. [M0.4a](delivery.md#m04a-evidence) carried those decisions through deletion, recreation, exit jobs and transfer between engines. [M0.4b](delivery.md#m04b-evidence) compared a proposed edit with a permitted view from the original address on SQLite, PostgreSQL and MongoDB. Next test how the family validates related edits together. Carry the later P2–P8 comparisons into the milestones that own those capabilities.
 
 ## What to bring to the closing review
 

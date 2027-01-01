@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Manage, Record};
+use kor_data::{Conflict, Manage, Record};
 use kor_data_document::{Error, SchemaChange};
 use kor_data_mongodb::{from_client, mongodb};
 use linqr::{
@@ -218,6 +218,68 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
         Bson::Document(doc! { "c0": "First", "c1": "Release" })
     );
     assert!(replies.try_recv().is_err());
+
+    block_on(app.scope(async {
+        let mut edit = Article::require(1).await?;
+        replies.try_recv()?; // Full read by the original author.
+        edit.title = "My proposal".into();
+        edit.draft.as_mut().unwrap().summary = "Proposed summary".into();
+        Article {
+            id: 1,
+            title: "Published".into(),
+            draft: Some(Draft {
+                summary: "Current summary".into(),
+                note: Some("Private revision".into()),
+            }),
+        }
+        .upsert()
+        .await?;
+        assert!(matches!(edit.save().await, Err(kor_data::Error::Conflict)));
+        assert!(matches!(
+            edit.compare(&permit, WithNote::project).await?,
+            Conflict::Unavailable
+        ));
+        assert!(replies.try_recv().is_err(), "read a denied comparison");
+
+        let Conflict::Compared { proposed, current } =
+            edit.compare(&permit, Preview::project).await?
+        else {
+            panic!("the permitted preview should be available")
+        };
+        assert_eq!(proposed.title, "My proposal");
+        assert_eq!(proposed.excerpt.as_deref(), Some("Proposed summary"));
+        assert_eq!(current.title, "Published");
+        assert_eq!(current.excerpt.as_deref(), Some("Current summary"));
+        // Inspect the server's answer before any Rust-side decoding or filtering.
+        let reply = replies.try_recv()?;
+        let returned = reply.get_document("cursor")?.get_array("firstBatch")?;
+        assert_eq!(
+            returned.as_slice(),
+            [Bson::Document(
+                doc! { "c0": "Published", "c1": "Current summary" }
+            )]
+        );
+
+        let drafts = permit.and(&Permit::from(Article::rule(|a| a.title != "Published")));
+        assert!(matches!(
+            edit.compare(&drafts, Preview::project).await?,
+            Conflict::Unavailable
+        ));
+        let reply = replies.try_recv()?;
+        assert!(
+            reply
+                .get_document("cursor")?
+                .get_array("firstBatch")?
+                .is_empty()
+        );
+        assert!(replies.try_recv().is_err());
+        assert_eq!(
+            edit.draft.as_ref().unwrap().note.as_deref(),
+            Some("Private note")
+        );
+        assert!(matches!(edit.save().await, Err(kor_data::Error::Conflict)));
+        Test::Ok(())
+    }))??;
     Ok(())
 }
 

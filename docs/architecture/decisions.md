@@ -281,13 +281,15 @@ flowchart TD
 
 | Call | Atomic condition | Result |
 | --- | --- | --- |
-| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L371-L374). |
+| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L375-L378). |
 | `tracked.save().await?` on `Tracked<T>` | Same identity, route and scope, live record, matching observed revision | Commit the edit and advance the caller's stamp. Refuse stale, moved, missing or deleted records. |
 | `value.upsert().await?` on plain `T` | Caller explicitly requests creation or replacement without an observation and has authority for the actual operation | Create or replace an active row. Check the stored pre-image and final proposal under the same guards. Return a tracked result. |
 
 All three refuse a tombstone. [Deleting a tracked record](../../pillars/kor-data/README.md#delete-the-record-i-read) applies the installed retention decision. A refusal can never authorize permanent deletion. Restoring a record is a separate authorized transition. Do not infer the verb from an ID's presence, value or origin. Omit redundant `.insert()` and `.update()` aliases. Return only conflict details the caller may see.
 
 `Tracked<T>` carries a private stamp with identity, revision, route and scope. Only a committed observation can escape. Discard provisional state on rollback. Adapters must prevent a stale stamp from ever matching a later version, including after hard deletion and reuse of the key. A store sequence is one possible implementation. Its allocation order does not define stream commit order.
+
+[M0.4b](../plans/delivery.md#m04b-evidence) separates the refusal from the reader's next question. `save` leaves the proposed edit intact. [Compare](../../pillars/kor-data/README.md#compare-an-edit) asks for the same permitted projection of the proposal and the current occupant of its original address. A later occupant can have the same key. The old observation stays stale. The caller decides whether to start another edit.
 
 After a stale write, evaluate the caller's current read permission before returning any details. When the row is missing, inaccessible, deleted or outside the authorized scope, return the same `Conflict::Unavailable` without existence hints, revisions or field names. Only compare permitted fields. A filtered view carries no raw storage revision by default. Even an opaque token that changes on a private edit, or a stale response to a conditional write, can reveal activity. Require authority to learn that fact before offering such a contract. Claiming what changed since load requires a baseline or history. After an uncertain commit, a duplicate key or stale stamp cannot establish who committed. Where outcome recovery is promised, persist a durable operation receipt atomically with the write.
 

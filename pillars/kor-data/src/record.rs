@@ -1,3 +1,7 @@
+#[cfg(feature = "guard")]
+mod comparison;
+#[cfg(feature = "guard")]
+pub use comparison::Conflict;
 mod lookup;
 mod together;
 pub use lookup::FindMany;
@@ -54,7 +58,7 @@ pub(super) struct Selected<T: HasKey> {
     pub route: Route,
 }
 
-#[cfg(feature = "watch")]
+#[cfg(any(feature = "watch", feature = "guard"))]
 impl<T: HasKey> Selected<T> {
     pub fn same_binding(&self, other: &Self) -> bool {
         self.partition == other.partition && Arc::ptr_eq(&self.source, &other.source)
@@ -226,7 +230,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         .map_err(Error::Access)
         .and_then(|_| current::<T>())
     {
-        #[cfg(feature = "watch")]
+        #[cfg(any(feature = "watch", feature = "guard"))]
         Ok(s) if Scope::get::<Arc<Selected<T>>>().is_ok_and(|pinned| !s.same_binding(&pinned)) => {
             return Box::pin(async { Err(Error::RouteChanged) });
         }

@@ -23,6 +23,8 @@ pub use kor::{Entity, scope_keys};
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
+#[cfg(feature = "guard")]
+pub use record::Conflict;
 pub use record::{Edit, save_together};
 pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
 use record::{Row, fetch};

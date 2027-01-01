@@ -103,7 +103,7 @@ let ticket = new!(Ticket {
 }).save().await?;
 ```
 
-If you've used Active Record, this should feel familiar. The ticket gets an ID before the first database call. Saving a new ticket creates the record. You can load it later, edit a field and save again. If someone else got there first, you get a conflict and keep your proposed edit.
+If you've used Active Record, this should feel familiar. The ticket gets an ID before the first database call. Saving a new ticket creates the record. You can load it later, edit a field and save again. If someone else got there first, you get a conflict and keep your proposed edit. You can [compare just the subject](pillars/kor-data/README.md#compare-an-edit) with `ticket.compare(&reader, |t| t.subject).await?`.
 
 You can supply a business key instead. An explicit `.upsert()` asks for replacement when a record already exists. [See what each save means.](docs/architecture/decisions.md#saving-a-value)
 

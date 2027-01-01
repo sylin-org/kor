@@ -144,7 +144,7 @@ At each stage give an outside contributor the same request from the other side. 
 
 Use the [P7.1 results](prototype.md#p71-results) whenever a delivery example composes work. Keep a named intermediate when it owns a proposed edit, a committed identity or a result the caller will reuse. Keep the [explicit call](../study/2026-12-31-intent/async-pipelines.md#use-todays-types-as-the-control) alongside a proposed shortcut until the same resource use, visible results and recovery have been demonstrated.
 
-- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L633-L643) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
+- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L637-L647) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
 - **M1 and M2 · Reads and transfer.** Preserve the source's ability to apply permits, filtering, ordering, projection and limits before fetching records. Never replace native or streamed transfers with whole-object materialization just to use a common verb.
 - **M3 · Generation and search.** Let a caller use a supplied image without model access. For generated content, expose who selects the model, approves disclosure, names a result and chooses indexed fields. Interrupt between independent effects. A Rust future cannot supply a durable receipt or determine whether a lost response is safe to retry.
 - **M4 through M6 · Evidence.** Explain declared and observed work separately. Remove optional contributors, repeat the direct path and measure the cost of a second author implementing the same vocabulary. Include diagnostic quality, imports, allocation and extra I/O in the comparison.
@@ -169,7 +169,7 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 | **[M0.3f · Consistency](#review-before-m04)** | Apply the assembled mapping to administration, auxiliary writes, audits and handoff. |
 | **M0.4 · Persistence** | Exercise both KoR relational adapters through one mapping and save contract. Read complete values and revisions in one snapshot. Expose committed observations only and recover proposals on refusal. Reject indivisible work across different transaction owners, even on the same engine. |
 | **[M0.4a · Record lifetime](#m04a-evidence)** | Honor retention on delete. Keep an earlier observation stale even if the key returns after restart or transfer. Preserve the removal’s own pending work. |
-| **M0.4b · Conflict disclosure** | Preserve the proposal and the original address. Compare only what the caller may read now. |
+| **[M0.4b · Conflict disclosure](#m04b-evidence)** | Preserve the proposal and the original address. Compare only what the caller may read now. |
 | **M0.4c · Related changes** | Check final membership across related writes on one transaction owner. Include two roles and a shared parent. |
 | **M0.4d · Outcomes** | Distinguish cancellation, rollback and a lost reply. Define what commands need to recover an outcome. |
 | **M0.5 · Guarantees** | Execute each attempt in one transaction on the selected adapter. Protect affected parents and decision reads. Check final state in business scope, read stability and active-owner entry. Pin time and IDs for replay. |
@@ -242,7 +242,7 @@ Build Branches outside the entity and framework crates. It declares which subjec
 
 - Give East and West concurrent requests. Check lookup, counts and a write in each. A nested operation restores the enclosing branch on return or cancellation. A background task with no required branch must refuse before accessing either store. An application that never opted in still works.
 - Let an independent storage consumer apply the same requirement to its own mapping of attachment names to immutable versions. Give both branches `report.pdf`. Verify the contents, then remove Storage and repeat the Data cases.
-- Repeat with tenancy supplied through the same public contribution path. The [legacy tenant](../../pillars/kor-data/src/record.rs#L18-L34) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
+- Repeat with tenancy supplied through the same public contribution path. The [legacy tenant](../../pillars/kor-data/src/record.rs#L23-L38) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
 
 ###### M0.3a scope evidence
 
@@ -358,7 +358,7 @@ The [ninth law](../architecture/open-decisions.md) changes the order of work. M0
 | [P0–P8](prototype.md#recheck-the-prototype-under-the-ninth-law) | Compare direct Rust, reuse families, carry caller preferences, test recovery, remove the example. | Trace through a consumer of a consumer. Vary Storage without changing Marketing. Vary Data without moving an existing image. |
 | [M0.1](#m01-domain-evidence) | Identity, complete field paths and optional presentation hints belong to the model. | Add partitioning, tenancy and history with no domain fields or extra derives. Keep projection, permission and persistence distinct. |
 | [M0.2](#m02-expression-evidence) | One predicate works locally and in a query. Generic hosts add independent checks. | Remove the temporary policy implementation and direct LinqR dependency from ordinary model crates. Carry the same policy to administration. |
-| [M0.3a](#m03a-scope-evidence) | Independent authors declare required facts once. Data and an attachment consumer can use them differently. | Retire [implicit tenant zero](../../pillars/kor-data/src/record.rs#L19-L33) and the compulsory [SQL](../../families/kor-data-relational/src/mapping.rs) and [MongoDB](../../adapters/kor-data-mongodb/src/catalog.rs) tenant fields. A required fact does not prescribe a column. |
+| [M0.3a](#m03a-scope-evidence) | Independent authors declare required facts once. Data and an attachment consumer can use them differently. | Retire [implicit tenant zero](../../pillars/kor-data/src/record.rs#L23-L38) and the compulsory [SQL](../../families/kor-data-relational/src/mapping.rs) and [MongoDB](../../adapters/kor-data-mongodb/src/catalog.rs) tenant fields. A required fact does not prescribe a column. |
 | [M0.3b](#m03b-routing-evidence) | A tracked edit retains its actual source. A group needs a single transaction owner. | [Named bindings](../../pillars/kor-data/src/route.rs) are fixed at assembly. Separate provider election, resource allocation, per-use routing and proof of exclusive placement. |
 | [M0.3c](#m03c-pipeline-evidence) | Visibility changes without weakening capacity checks. Writer contracts protect peer-only writers. | At M0.3c, Archive verbs appeared on every record and query. [M0.3d](#m03d-evidence) moved them into Archive. [Verification](../../families/kor-data-relational/src/mapping.rs#L412-L490) and [relationship audits](../../families/kor-data-relational/src/limit.rs) need the same assembled layout as the write. |
 
@@ -529,7 +529,51 @@ A second author [installs Archive](../../poc/0/partitions/tests/archive.rs) and 
 
 **Verification.** `python -B scripts/check_prototype.py --mutate --postgres --mongodb` isolated 17 dependency trees, passed 29 test commands and caught 50 deliberate faults. After consolidating the retention check, a fresh reduced build ran the example above, checked that Archive’s five verbs disappear without the contributor, and caught all five removal faults in the [updated suite](../../scripts/check_prototype.py). Four repeat the earlier run. The fifth, reusing the removal’s own work revision, brings coverage to 51 distinct faults. The [server restart command](../../poc/0/relational/README.md#reuse-a-business-key) isolates the PostgreSQL restart from other tests.
 
-**Next dependency.** M0.4b takes [case 19](#m0-acceptance-cases). What can the author learn about a conflicting record after their read access changes? Keep the original route and scope, recheck current authority and disclose no stamp or diff when the row is unavailable. M0.4c needs final-state checks before several related edits can commit together. M0.4d distinguishes cancellation and recovery before commands depend on them.
+**Next dependency.** [M0.4b](#m04b-evidence) takes [case 19](#m0-acceptance-cases). What can the author learn about a conflicting record after their read access changes? Keep the original route and scope, recheck current authority and disclose no stamp or diff when the row is unavailable. M0.4c needs final-state checks before several related edits can commit together. M0.4d distinguishes cancellation and recovery before commands depend on them.
+
+##### M0.4b evidence
+
+**What can an independent author do?** “Show me my title next to the one I can read now.” Start with the same [SQLite host](../../poc/0/databases/Cargo.toml) as M0.4a and enable `guard` on `kor-data`. The example uses a row rule for a reader who can see every column of a visible task.
+
+```rust,ignore
+use kor::{linqr::guard::Permit, prelude::*};
+use kor_data::{Conflict, Database, Error, Record, manage};
+
+#[entity]
+struct Todo { title: String }
+
+let app = kor::app!(using = [manage::<Todo>()])?
+    .with(Database::new("sqlite", "compare.sqlite").create_if_missing())
+    .build()?;
+app.scope(async {
+    let mut mine = new!(Todo { title: "First".into() }).save().await?;
+    let mut peer = Todo::require(mine.id).await?;
+    mine.title = "My edit".into();
+    peer.title = "Published".into();
+    peer.save().await?;
+    assert!(matches!(mine.save().await, Err(Error::Conflict)));
+
+    let reader = Permit::from(Todo::rule(|t| t.title != "Private"));
+    assert_eq!(mine.compare(&reader, |t| t.title).await?, Conflict::Compared {
+        proposed: "My edit".into(),
+        current: "Published".into(),
+    });
+    Ok::<_, Box<dyn std::error::Error>>(())
+}).await??;
+```
+
+[Case 19](#m0-acceptance-cases) keeps the proposal in the author's hands. The save reports a conflict without fetching the winner. The author can compare, reload, start a new edit or do nothing. A [supervisor](../../poc/0/live/tests/restricted_watch.rs) can ask for the same `AttentionItem` view as the queue. That permission still leaves a private note out of reach and cannot start a watch that needs a complete ticket.
+
+**What could we remove?** [Data](../../pillars/kor-data/src/record/comparison.rs) asks one LinqR question twice, first on the proposed value and then at the original address. The [key predicate](../../pillars/kor-data/src/record/lookup.rs) comes from batch lookup. The watch's source check also protects this read in builds with `guard` alone. No adapter method, schema change, extra copy per edit or new Core contract was needed. Ordinary equality works on the two answers. [Remove `kor-data/guard`](../../scripts/check_prototype.py) and a tracked edit still saves, but loses `compare`. The five comparison checks each break a different part of the contract. They catch a missing permit on either value, a read sent to the wrong store and an answer delivered after a move or revocation.
+
+* [SQLite and PostgreSQL](../../poc/0/relational/tests/comparison.rs) return one title in one session. Changing only the private note leaves both visible answers equal and the original edit stale. Changing the proposed key or losing permission on the proposal stops before opening a session. Revoking a live guard or moving the route after the database replies withholds both answers. Dropping the table reports a provider failure. A [missing file](../../poc/0/databases/tests/choice.rs) stays missing even when the owner authorized its initial creation.
+* After a [grouped save](../../poc/0/partitions/tests/together.rs) rolls back, a reader can compare the ticket subject while the agent's capacity remains hidden. The application reuses the agent's original observation in a successful retry.
+* [MongoDB](../../poc/0/document/tests/embedded.rs) returns only the requested fields, including an optional nested value. [Composite keys](../../poc/0/relational/tests/batch.rs) require permission to filter on each part.
+* Changing [store](../../poc/0/databases/tests/choice.rs), [container](../../poc/0/databases/tests/containers.rs), host or logical scope cannot substitute another record with the same ID. [Archive](../../poc/0/partitions/tests/archive.rs) removes a record from live comparisons until restore. A new occupant of a reused key can appear if visible. Comparing it never authorizes a stale save.
+
+**What still reaches the author?** Supply a current permit. Its row rule is fixed. A [live guard](../../poc/0/relational/tests/comparison.rs) can invalidate that grant while I/O is pending. A new permit elsewhere cannot revoke an old one on its own. Data checks the binding and column permissions again before delivery. A denied or missing answer gives `Conflict::Unavailable`, without fields or a revision. The caller learns what is visible at read time. Reconstructing what changed since load or settling an uncertain commit needs separate evidence.
+
+**Next dependency.** M0.4c starts with “Release a slot and lower the agent's capacity together.” In a disposable copy of the [staffing test](../../poc/0/partitions/tests/staffing.rs), SQLite and PostgreSQL refused the group in both orders. Each proposal could still be compared. Saving the ticket first and then the agent worked, but exposed an intermediate state. Ask for one commit in either order and refuse a capacity reduction that still leaves too many assignments. Include two roles pointing at the same target, a shared catalogue parent and a parent created with its child. Keep the original observations on refusal.
 
 #### M0 contracts
 

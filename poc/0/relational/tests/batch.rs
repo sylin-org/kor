@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant, Tracked};
+use kor_data::{Conflict, Error, Manage, Record, Tenant, Tracked};
 use kor_data_relational::Database;
 use linqr::entity::ColumnDef;
 use linqr::guard::{AccessDecision, ColumnUsage, Guard, GuardContributor, GuardedError, Permit};
@@ -66,19 +66,19 @@ fn no_keys_do_no_work_and_a_partial_key_cannot_match_a_prefix() {
     });
 }
 
-#[test]
-fn checks_the_whole_row_and_each_key_filter_before_resolving_a_store() {
-    struct Deny(&'static str, ColumnUsage);
-    impl GuardContributor<()> for Deny {
-        fn check_column(&self, column: &ColumnDef, usage: ColumnUsage, _: &()) -> AccessDecision {
-            if column.path == [self.0] && usage == self.1 {
-                AccessDecision::Deny("restricted".into())
-            } else {
-                AccessDecision::Permit
-            }
+struct Deny(&'static str, ColumnUsage);
+impl GuardContributor<()> for Deny {
+    fn check_column(&self, column: &ColumnDef, usage: ColumnUsage, _: &()) -> AccessDecision {
+        if column.path == [self.0] && usage == self.1 {
+            AccessDecision::Deny("restricted".into())
+        } else {
+            AccessDecision::Permit
         }
     }
+}
 
+#[test]
+fn checks_the_whole_row_and_each_key_filter_before_resolving_a_store() {
     for (field, usage) in [
         ("title", ColumnUsage::Project),
         ("article", ColumnUsage::Filter),
@@ -143,6 +143,10 @@ async fn contract(db: Database) -> Test {
             first.title = "Salut".into();
             first.language = "en".into();
             assert!(matches!(first.save().await, Err(Error::KeyChanged)));
+            assert!(matches!(
+                first.compare(&published, |t| t.title).await?,
+                Conflict::Unavailable
+            ));
             assert_eq!(Translation::require((1, "en")).await?.title, "Hello");
             first.language = "fr".into();
             first.save().await?;
@@ -150,6 +154,21 @@ async fn contract(db: Database) -> Test {
             duplicate.title = "Bienvenue".into();
             assert!(matches!(duplicate.save().await, Err(Error::Conflict)));
             assert_eq!(duplicate.title, "Bienvenue");
+            let restricted =
+                Permit::from_guard(Guard::new().with(Deny("language", ColumnUsage::Filter)), ());
+            assert_eq!(
+                duplicate.compare(&restricted, |t| t.title).await?,
+                Conflict::Unavailable,
+                "a key filter bypassed the grant"
+            );
+            let Conflict::Compared { proposed, current } =
+                duplicate.compare(&published, |t| t.title).await?
+            else {
+                panic!("the published translation disappeared")
+            };
+            assert_eq!(proposed, "Bienvenue");
+            assert_eq!(current, "Salut", "comparison used a partial key");
+            assert!(matches!(duplicate.save().await, Err(Error::Conflict)));
             assert_eq!(Translation::require((1, "fr")).await?.title, "Salut");
             Test::Ok(())
         })

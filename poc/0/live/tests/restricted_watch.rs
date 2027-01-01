@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, WatchError, prelude::*, watch::Change::Entered};
-use kor_data::{Manage, Record, WatchQuery};
+use kor_data::{Conflict, Error, Manage, Record, WatchQuery};
 use kor_data_relational::Database;
 use linqr::{
     Under,
@@ -51,7 +51,7 @@ async fn contract(db: Database) -> Test {
     table.ensure().await?;
     let app = App::builder().store(table).build()?;
     app.scope(async {
-        new!(Ticket {
+        let mut ticket = new!(Ticket {
             subject: "Account locked".into(),
             description: "Private details".into(),
             priority: 9,
@@ -72,6 +72,25 @@ async fn contract(db: Database) -> Test {
         assert_eq!(items[0].subject, "Account locked");
         assert!(
             matches!(queue().all().await, Err(GuardedError::Denied(d)) if d.field == "description")
+        );
+
+        // An editor may have held a full observation before the audience
+        // narrowed. Use the current permit for both sides of the answer.
+        let mut peer = Ticket::require(ticket.id).await?;
+        peer.description = "Private update".into();
+        peer.save().await?;
+        ticket.subject = "Account locked after reset".into();
+        assert!(matches!(ticket.save().await, Err(Error::Conflict)));
+        let Conflict::Compared { proposed, current } =
+            ticket.compare(&supervisor, AttentionItem::project).await?
+        else {
+            panic!("the supervisor lost access to a permitted view")
+        };
+        assert_eq!(proposed.subject, "Account locked after reset");
+        assert_eq!(current.subject, "Account locked");
+        assert_eq!(
+            ticket.compare(&supervisor, |t| t.description).await?,
+            Conflict::Unavailable
         );
 
         // This selection runs after the watch's whole-record query. Refuse

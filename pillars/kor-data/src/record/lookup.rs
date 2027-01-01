@@ -23,6 +23,20 @@ impl<K> KeyArg<K> for Encoded<'_> {
     }
 }
 
+pub(super) fn key_rule<T: Record>(values: &[Scalar]) -> Result<Rule<T>, Error> {
+    if values.is_empty()
+        || values.len() != T::KEY_FIELDS.len()
+        || !T::KEY_FIELDS
+            .iter()
+            .zip(values)
+            .all(|(&field, value)| T::schema().col(field).domain.contains(value))
+    {
+        return Err(Error::InvalidValue);
+    }
+    let (plan, _) = T::plan().find(Encoded(values)).into_parts();
+    Rule::try_from(plan).map_err(|_| Error::InvalidValue)
+}
+
 impl<T: Record> FindMany<T> {
     pub(super) fn new(keys: impl IntoIterator<Item = impl KeyArg<T::Key>>) -> Self {
         let mut positions = BTreeMap::<_, Vec<_>>::new();
@@ -43,19 +57,7 @@ impl<T: Record> FindMany<T> {
     fn filters(&self) -> Result<Box<[Rule<T>]>, Error> {
         self.positions
             .keys()
-            .map(|values| {
-                if values.is_empty()
-                    || values.len() != T::KEY_FIELDS.len()
-                    || !T::KEY_FIELDS
-                        .iter()
-                        .zip(values)
-                        .all(|(&field, value)| T::schema().col(field).domain.contains(value))
-                {
-                    return Err(Error::InvalidValue);
-                }
-                let (plan, _) = T::plan().find(Encoded(values)).into_parts();
-                Rule::try_from(plan).map_err(|_| Error::InvalidValue)
-            })
+            .map(|values| key_rule::<T>(values))
             .collect()
     }
 

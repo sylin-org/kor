@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, save_together};
+use kor_data::{Conflict, Error, Manage, Record, save_together};
 use kor_data_relational::Database;
 use linqr::{Under, guard::Permit, policy::Policy};
 use p1_archive::{Archive, ArchiveQuery, ArchiveRecord, InspectArchive, Restore, archive};
@@ -194,6 +194,11 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     let visible = ticket("D visible", 9).save().await?.id;
     ticket("E private", 2).save().await?.archive().await?;
     let staff = Permit::from(Ticket::rule(|t| t.priority >= 8));
+    assert_eq!(
+        stale.compare(&staff, |t| t.subject).await?,
+        Conflict::Unavailable,
+        "comparison exposed an archived ticket"
+    );
     let live = || Ticket::records().under(&staff);
     // A, B and C each precede D for a different reason. The first page
     // only contains D if all three restrictions precede the limit.
@@ -277,6 +282,13 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     // an edit based on the original observation stale.
     stale.subject = "Stale edit".into();
     assert!(matches!(stale.save().await, Err(Error::Conflict)));
+    assert_eq!(
+        stale.compare(&staff, |t| t.subject).await?,
+        Conflict::Compared {
+            proposed: "Stale edit".into(),
+            current: "B archived".into(),
+        }
+    );
     let before = sessions.load(SeqCst);
     assert!(matches!(stale_archive.archive().await, Err(r) if matches!(r.reason, Error::Conflict)));
     assert!(

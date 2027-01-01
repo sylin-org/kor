@@ -2,8 +2,8 @@
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
-use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Route, Store, Stores, save_together};
+use kor::{App, linqr::guard::Permit, prelude::*};
+use kor_data::{Conflict, Error, Manage, Record, Route, Store, Stores, save_together};
 use kor_data_relational::{Column, Database, Error as SqlError, Session, Value};
 use p1_branches::{Account, Directory, branches};
 use p1_domain::{Agent, Ticket};
@@ -151,6 +151,21 @@ async fn contract(main: Database, other: Database) -> Test {
                     ticket.route(),
                     Route::Model(MAIN),
                     "published before commit"
+                );
+                // Both edits survived. Each comparison uses its own reader's
+                // grant, even though the edits shared a transaction.
+                let reader = Permit::from(Ticket::rule(|t| !t.assigned));
+                assert_eq!(
+                    ticket.compare(&reader, |t| t.subject).await?,
+                    Conflict::Compared {
+                        proposed: "Approved".into(),
+                        current: "Revised".into()
+                    }
+                );
+                let restricted = Permit::from(Agent::rule(|a| a.name == "Jo"));
+                assert_eq!(
+                    agent.compare(&restricted, |a| a.capacity).await?,
+                    Conflict::Unavailable
                 );
                 assert_eq!(Agent::require(agent.id).await?.capacity, 2);
                 let mut fresh = Ticket::require(id).await?;

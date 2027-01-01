@@ -163,10 +163,22 @@ Jo already holds `#41`. Sam (`a2`) has one slot. Assigning `#43` to Sam would su
 | What you have | What the write means |
 | --- | --- |
 | A plain `Ticket` | `.save()` creates a record and returns `Tracked<Ticket>`. An existing key causes a conflict, including when a detached input carries that key. |
-| A `Tracked<Ticket>` from a load or save | `.save()` checks the observed key, route, scope and revision. Saving one clone leaves the other at its previous revision, so a stale write fails. |
+| A `Tracked<Ticket>` from a load or save | `.save()` checks the observed key, route, scope and revision. If two people load the same ticket, a save by one leaves the other's copy stale. |
 | A detached value intended to replace existing state | `.upsert()` explicitly requests creation or replacement. KoR checks permission for the actual operation and enforces the same business rules. |
 
 Only a successful commit publishes a new revision. A revision token cannot repeat for the same scoped key, even after hard deletion and recreation. A soft-deleted record requires an explicit restore.
+
+### Compare a refused edit
+
+You edited the subject while a colleague corrected a private description. Your save failed. What can the supervisor see?
+
+```rust,ignore
+let answer = ticket.compare(&supervisor, AttentionItem::project).await?;
+```
+
+With `kor-data/guard`, the [supervisor test](../../poc/0/live/tests/restricted_watch.rs) compares the two queue items using the supervisor's current permit. The proposed subject is “Account locked after reset”. The live subject is “Account locked”. Asking for the description returns `Conflict::Unavailable`, the same answer as a missing ticket.
+
+The [comparison](../../pillars/kor-data/README.md#compare-an-edit) leaves your changes and the original observation intact. You can load the ticket again, review the current subject and decide whether to carry your edit forward.
 
 ### Coordinate entities in one indivisible command
 

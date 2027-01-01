@@ -107,13 +107,14 @@ def test(work, package, *flags, provider=None, failure=None, restart=False):
         print("Detected", failure, flush=True)
 
 
-def check_archive_absent(work):
-    # Probe the public methods in an actual consumer without the contributor.
-    probe = work / POC / "records/tests/no_archive.rs"
+def check_optional_methods_absent(work):
+    # Ask rustc which methods disappear without Archive and kor-data/guard.
+    probe = work / POC / "records/tests/minimal_records.rs"
     probe.write_text("""#![forbid(unsafe_code)]
 use kor_data::{Record, Records, Tracked};
 
 fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records<T>) {
+    let _ = Tracked::<T>::compare;
     let _ = a.is_archived();
     let _ = a.archive();
     let _ = b.restore();
@@ -123,18 +124,18 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
 """, encoding="utf-8")
     try:
         result = subprocess.run(
-            ["cargo", "check", "--frozen", "-p", "p1-records", "--test", "no_archive",
+            ["cargo", "check", "--frozen", "-p", "p1-records", "--test", "minimal_records",
              "--message-format=json"], cwd=work / POC, capture_output=True, encoding="utf-8",
         )
         errors = [event["message"] for event in map(json.loads, result.stdout.splitlines())
                   if event["reason"] == "compiler-message" and event["message"]["level"] == "error"]
-        methods = {"is_archived", "archive", "restore", "archived_only", "including_archived"}
+        methods = {"is_archived", "archive", "restore", "archived_only", "including_archived", "compare"}
         missing = {method for method in methods for error in errors
                    if (error.get("code") or {}).get("code") == "E0599"
                    and f"`{method}`" in error["message"]}
         if result.returncode != 101 or missing != methods or len(errors) != len(methods):
-            sys.exit(f"Expected five missing Archive methods.\n{result.stderr}\n{result.stdout}")
-        print("Absent without Archive:", *sorted(missing), flush=True)
+            sys.exit(f"Expected these methods to be absent: {sorted(methods)}.\n{result.stderr}\n{result.stdout}")
+        print("Absent without Archive and kor-data/guard:", *sorted(missing), flush=True)
     finally:
         probe.unlink()
 
@@ -142,6 +143,20 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("pillars/kor-data/src/record/comparison.rs",
+         ".under(permit)\n            .ask(&question)",
+         ".under(&Permit::unrestricted())\n            .ask(&question)",
+         "p1-relational", "comparison", "sqlite", "proposal ignored membership"),
+        ("pillars/kor-data/src/record/comparison.rs", "let read = T::records().under(permit)",
+         "let full = Permit::unrestricted(); let read = T::records().under(&full)",
+         "p1-relational", "comparison", "sqlite", "current row ignored membership"),
+        ("pillars/kor-data/src/record/comparison.rs", "|| question.under(permit).is_err()", "",
+         "p1-relational", "comparison", "sqlite", "disclosed after revocation"),
+        ("pillars/kor-data/src/record/comparison.rs",
+         "!current::<T>().is_ok_and(|now| now.same_binding(&original))", "false",
+         "p1-relational", "comparison", "sqlite", "delivered after a move"),
+        ("pillars/kor-data/src/record.rs", "!s.same_binding(&pinned)", "false",
+         "p1-relational", "comparison", "sqlite", "comparison opened a different address"),
         ("families/kor-data-relational/src/write.rs",
          "self.params[layout.offset() - 1] = Value::I64(seed);",
          "self.params[layout.offset() - 1] = Value::I64(1);",
@@ -362,7 +377,7 @@ def check(work, args):
     test(work, "p1-databases", "--features", "private-postgres")
     test(work, "p1-branches")
     test(work, "p1-archive")
-    check_archive_absent(work)
+    check_optional_methods_absent(work)
     test(work, "p1-library")
     test(work, "p1-partitions")
     test(work, "p1-partitions", "--no-default-features", "--features", "sqlite")

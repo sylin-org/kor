@@ -43,7 +43,7 @@ Each capability resolves its own choices. An image operation can go straight to 
 | --- | --- |
 | [F0–F12.3](../plans/foundation.md#open-decisions-across-the-foundation) gives modules common ownership, inspection, scoped work and public ways to contribute. | Keep installations stable while offers are selected for different uses. A change in a named resource must not create a new host. |
 | [P0–P8](../plans/prototype.md#recheck-the-prototype-under-the-ninth-law) provides direct comparisons, real adapters, preferences and consumers of other contributors. | Remove repeated registration. Vary one contributor at a time. Recheck the same upper-level caller and the baseline with the contributor absent. |
-| M0.1 through [M0.3f](../plans/delivery.md#m03f-evidence) connect rules, scope, eligible resources, physical names, remaining fields and membership to ordinary use and administration. | [M0.4a](../plans/delivery.md#m04a-evidence) preserves identity across removal, reuse and transfer on SQL. Next, decide what a caller may learn after a conflict and check related changes together. |
+| M0.1 through [M0.3f](../plans/delivery.md#m03f-evidence) connect rules, scope, eligible resources, physical names, remaining fields and membership to ordinary use and administration. | [M0.4a](../plans/delivery.md#m04a-evidence) preserves identity across removal, reuse and transfer on SQL. [M0.4b](../plans/delivery.md#m04b-evidence) compares two permitted answers. Next, check related changes together. |
 
 The [built-in partition operation](../../pillars/kor-data/README.md#choose-a-partition) contributes a name within the current scope. Clearing an archive suffix cannot remove a branch obligation. [Two stores holding the same branches](../../poc/0/partitions/tests/routes.rs) show why selecting a store cannot by itself discharge that obligation.
 
@@ -87,6 +87,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 [M0.3f](../plans/delivery.md#m03f-evidence) gives the owner two distinct requests. “Is it ready?” only inspects existing storage. “Make it available” lets the adapter do the same work as an authorized first use, then checks the result. Both requests inherit the physical mapping of a save. [A change of rules](../../poc/0/databases/tests/containers.rs) affects the whole selected table. [A transfer](../../poc/0/partitions/tests/managed_handoff.rs) needs the complete inventory. Publishing either operation to an audience remains a separate decision.
 
 [M0.4a](../plans/delivery.md#m04a-evidence) lets an author ask to delete the record they read. An installed retention contributor can keep it for restore or refuse the request. Without retention, the SQL family must distinguish the next use of that key from the record that disappeared. [Pending work](../../poc/0/relational/tests/ongoing.rs) and [transfer to a different database](../../poc/0/relational/tests/lifetime_handoff.rs) depend on the same distinction.
+
+[M0.4b](../plans/delivery.md#m04b-evidence) lets the author [compare a field or view](../../pillars/kor-data/README.md#compare-an-edit) after a conflict. The same LinqR question runs against the proposal and the visible record at the original address. An unavailable answer discloses neither value. This works in a local application before it publishes any operations. A gateway can later choose what to offer each audience.
 
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows show optional contributions to routing and naming. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
@@ -144,6 +146,11 @@ flowchart TD
     Data --> Changes["Committed changes"]
     Changes --> Watch["Observe the permitted answer on demand"]
     Entity --> Watch
+    Receipt --> Comparison["Data · compare the proposal and the current view"]
+    Questions --> Comparison
+    Membership --> Comparison
+    Permit["Reader · current row and column grant"] --> Comparison
+    Comparison --> Local
     Entity --> Local["Local application or job"]
     Entity --> Offer["Application · publish selected operations for an audience"]
     Declaration -->|presentation hints| Offer

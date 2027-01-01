@@ -117,6 +117,11 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
             catalog.verify::<Note>().await?;
             base.text = "wrong".into();
             assert!(matches!(base.save().await, Err(Error::RouteChanged)));
+            let grant = kor::linqr::guard::Permit::unrestricted();
+            assert_eq!(
+                base.compare(&grant, |n| n.text).await?,
+                kor_data::Conflict::Unavailable
+            );
             partition("2026")
                 .scope(async {
                     note("year").save().await?;

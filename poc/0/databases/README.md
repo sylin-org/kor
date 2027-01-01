@@ -21,7 +21,7 @@ let saved = app.scope(todo.save()).await??;
 
 An owner can [prepare an empty location](tests/choice.rs) before the first user arrives. From the app scope, ask `db.at(HOME).make_available::<Todo>().await?`. The owner grants creation per location with `.create_if_missing()`. A check with `db.at(HOME).verify::<Todo>()` always leaves a missing file absent. Both use the model's existing declarations. Neither requires a sample Todo.
 
-[Add a second file](tests/choice.rs) and the owner can name the default. The test gives both files the same record ID and revision. Changing the default leaves the original edit with its author, who can still save it to the original file.
+[Add a second file](tests/choice.rs) and the owner can name the default. The test gives both files the same record ID and revision. Changing the default leaves the original edit with its author, who can still save it to the original file. With `kor-data/guard`, [comparing the title](../../../pillars/kor-data/README.md#compare-an-edit) requires the same file. If it disappears, the comparison reports the provider error and leaves the file missing.
 
 [Add PostgreSQL](tests/providers.rs) and the two providers can compete for the default. The host can choose SQLite, a particular model can prefer PostgreSQL, and a scoped operation can select either.
 
