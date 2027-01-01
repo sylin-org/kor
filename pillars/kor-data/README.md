@@ -36,6 +36,10 @@ The [managed copy](../../poc/0/streaming/tests/streaming.rs) requires two config
 
 For a collection use `kor_data::records(items).insert().with(cold).await?`. For an independent fallible stream use `kor_data::stream(input).save().with(cold).await?`. In both cases the caller owns source selection and separation. With `kor_data::ReadRows` and `futures_lite::StreamExt`, a LinqR query also supports `query.rows().try_next().await?`. [Complete a projection](../../poc/0/databases/tests/composed.rs) explicitly before writing. An [attached value](../../poc/0/assets/tests/copy.rs) needs its own publication via `Blob::copy_for`. See the [review and recovery cases](../../docs/study/scoped-operations/README.md).
 
+## Recheck a retained answer
+
+With `store`, a consumer can separate a whole-record query with `into_parts()`, retain the question and call `source.clone().ask(&question)` again with the same sealed restrictions. Capture `let check = source.binding_check()?` first. Call `check()?` when resuming and before delivering results. This checks the current source, partition and retention grant. The [search contributor](../../poc/0/search/src/lib.rs) also checks the audience and reads eligible rows again after inference. A binding check alone cannot confirm row visibility or freshness.
+
 ## Use the database I added
 
 The [intended first save](../../docs/guides/support.md#save-a-todo) needs only the model and a save in the application scope. With SQLite as the single installed adapter, the design lets the adapter prepare a local database by convention.

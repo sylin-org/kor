@@ -1642,6 +1642,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "p6-search"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "futures-lite",
+ "kor",
+ "kor-ai",
+ "kor-data",
+ "kor-data-pgvector",
+ "kor-data-postgres",
+ "kor-data-relational",
+ "kor-data-sqlite",
+ "kor-data-vector",
+ "linqr",
+ "p1-domain",
+ "p1-relational",
+ "rusqlite",
+ "sha2",
+]
+
+[[package]]
+name = "p6-search-app"
+version = "0.0.0"
+dependencies = [
+ "futures-executor",
+ "kor",
+ "kor-ai-ollama",
+ "kor-data",
+ "kor-data-pgvector",
+ "kor-data-sqlite",
+ "p1-domain",
+ "p1-relational",
+ "p6-search",
+]
+
+[[package]]
 name = "p7-exhibit"
 version = "0.0.0"
 dependencies = [

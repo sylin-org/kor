@@ -1,0 +1,36 @@
+[package]
+name = "p6-search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "search"
+
+[features]
+vector = ["dep:kor-data-vector", "dep:sha2"]
+
+[dependencies]
+kor.workspace = true
+kor-data = { workspace = true, features = ["store"] }
+kor-ai = { path = "../../../pillars/kor-ai" }
+linqr.workspace = true
+kor-data-vector = { path = "../../../families/kor-data-vector", optional = true }
+sha2 = { version = "0.11.3", optional = true }
+
+[dev-dependencies]
+kor = { workspace = true, features = ["entity"] }
+kor-data = { workspace = true, features = ["guard"] }
+p1-domain.workspace = true
+p1-relational = { path = "../relational", features = ["postgres"] }
+kor-data-pgvector = { path = "../../../adapters/kor-data-pgvector" }
+kor-data-postgres = { path = "../../../adapters/kor-data-postgres" }
+kor-data-relational = { path = "../../../families/kor-data-relational" }
+kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite" }
+futures-executor = "0.3"
+futures-lite = "2"
+rusqlite = { version = "=0.44.0", default-features = false }
+
+[lints]
+workspace = true

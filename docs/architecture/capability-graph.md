@@ -10,6 +10,8 @@ This graph traces who supplies a decision and which operations use it. [Core](..
 
 ## From availability to an operation
 
+[Semantic search](semantic-search.md) shows how an independent contributor consumes an existing managed selection and a scoped embedding provider. The [plain host](../../poc/0/search/app/Cargo.toml) needs neither AI nor search. Choosing semantic ranking adds both. An optional vector implementation consumes the same effective Data resource and an explicitly assigned index. The [experiment](../study/semantic-search/README.md) measures which work runs on a save, a cold search and a repeated search.
+
 [KOR-ADR-019](contribution.md) guides new composition work. A visible declaration, a selected assembly and a fact in the executing scope are three different things. A bound consumer can receive the assembly and read the current facts. A receiver-only operation has no such argument. The [bridge investigation](../study/2027-01-01-architecture-review/bridge.md) explains why independent copies could disagree.
 
 The root can now request `context_from::<T>()`. [Validation](../../core/kor/src/compose/catalog.rs) requires a single fixed visible assembly. [Build](../../core/kor/src/compose/assembly.rs) shares that allocation with the root before installation callbacks. A repeated request selects the same fact. A competing root fact is an error. LinqR can query `app.capabilities().query(|c| c.context)` to see these selections. Visibility, startup and runtime demand remain separate.

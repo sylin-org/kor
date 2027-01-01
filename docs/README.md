@@ -16,9 +16,11 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 
 ## Plans and verification
 
+[Semantic search](architecture/semantic-search.md) ranks an authorized selection from an independent crate. The [study](study/semantic-search/README.md) follows the [mandates](plans/semantic-search.md) through delivery, reuse, vector storage and durable maintenance.
+
 The [observation study](study/observation/README.md) follows the [mandates](plans/observation.md) from installation through login to a confirmed or uncertain effect.
 
-[Three proposed experiments](plans/understanding.md) test whether another author can explain an operation, add semantic search and change an established business rule.
+[Three author tasks](plans/understanding.md) test whether another author can explain an operation, add semantic search and change an established business rule.
 
 The [provider execution review](study/provider-execution/README.md) follows the [execution mandates](plans/execution.md) from a composed write to native statements, transaction boundaries and recovery after a lost acknowledgement.
 

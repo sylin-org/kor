@@ -25,7 +25,7 @@ pub struct Records<T: HasKey> {
     pub(crate) keys: Box<[Rule<T>]>,
 }
 
-#[cfg(feature = "watch")]
+#[cfg(any(feature = "watch", feature = "store"))]
 impl<T: HasKey> Clone for Records<T> {
     fn clone(&self) -> Self {
         Self {

@@ -1,0 +1,24 @@
+[package]
+name = "p6-search-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+semantic = ["dep:search", "dep:ollama"]
+indexed = ["semantic", "search/vector", "dep:pgvector"]
+
+[dependencies]
+kor = { workspace = true, features = ["entity", "discovery"] }
+kor-data = { workspace = true, features = ["store"] }
+kor-data-sqlite = { path = "../../../../adapters/kor-data-sqlite" }
+p1-domain.workspace = true
+p1-relational = { path = "../../relational" }
+futures-executor = "0.3"
+search = { package = "p6-search", path = "..", optional = true }
+ollama = { package = "kor-ai-ollama", path = "../../../../adapters/kor-ai-ollama", optional = true }
+pgvector = { package = "kor-data-pgvector", path = "../../../../adapters/kor-data-pgvector", optional = true }
+
+[lints]
+workspace = true

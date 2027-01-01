@@ -17,6 +17,8 @@ Measure extra allocations, retained state and I/O with inspection unused and ena
 
 ## 2. Add semantic search from an independent crate
 
+The [first implementation and review](../study/semantic-search/README.md) follow [ADR-024](../architecture/semantic-search.md).
+
 Give an author an existing application and the public contracts. Ask them to make authorized records searchable by meaning. Leave the integration design to that author. Keep a log of every privileged edit, private dependency, repeated placement rule and diagnostic that required help from a maintainer.
 
 * Let the solution opt into eligible data and acceptable freshness. Have the contributor own embedding requirements. Test model replacement, stale results and revocation while work is pending. The adapter should inherit the applicable resource, collection and index decisions.

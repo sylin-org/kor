@@ -20,6 +20,26 @@ pub(crate) fn selected<T: Record>() -> Result<Selected<T>, Error> {
     Ok(selected)
 }
 
+impl<T: Record> Records<T> {
+    /// Capture a check of this selection's live binding and retention grant.
+    /// Call it on resumption and before releasing a retained result. It
+    /// holds no lock between calls and does not check individual rows or freeze a route.
+    pub fn binding_check(&self) -> Result<impl Fn() -> Result<(), Error> + use<T>, Error> {
+        let origin = selected::<T>()?;
+        let membership = retention::selection::<T>(self.rows)?;
+        Ok(move || check(&origin, membership))
+    }
+}
+
+fn check<T: Record>(origin: &Selected<T>, membership: Option<Rows>) -> Result<(), Error> {
+    if !origin.same_binding(&selected::<T>()?)
+        || retention::selection::<T>(membership.unwrap_or(Rows::Live))? != membership
+    {
+        return Err(Error::RouteChanged);
+    }
+    Ok(())
+}
+
 struct Reading<T: Record> {
     cursor: Cursor,
     origin: Selected<T>,
@@ -28,11 +48,7 @@ struct Reading<T: Record> {
 
 impl<T: Record> Reading<T> {
     fn poll_row(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Row<T>>, Error>> {
-        if !self.origin.same_binding(&selected::<T>()?)
-            || retention::selection::<T>(self.membership.unwrap_or(Rows::Live))? != self.membership
-        {
-            return Poll::Ready(Err(Error::RouteChanged));
-        }
+        check(&self.origin, self.membership)?;
         let Some(data) = std::task::ready!(self.cursor.as_mut().poll_next(cx)) else {
             return Poll::Ready(Ok(None));
         };

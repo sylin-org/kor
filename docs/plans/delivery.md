@@ -14,6 +14,8 @@ KoR is a general-purpose Rust meta-framework. Each milestone asks what an indepe
 
 The [operation contracts](#m0-contracts) describe the intended behavior. The evidence sections record earlier experiments. The current checkout contains unfinished changes and has not been verified against those contracts. For a fresh assessment, start with the independent review linked above. Record your own predictions before examining the [remaining discrepancies](#review-before-m04). The milestones identify questions and earlier work. Implementation and release decisions remain with the maintainer.
 
+**Semantic search** · [ADR-024](../architecture/semantic-search.md) and the [implementation mandates](semantic-search.md) test independent ranking, scoped reuse, vector placement and renewed eligibility.
+
 ## Recurring architectural review
 
 [ADR-022](../architecture/understanding.md) applies this review to [three author tasks](understanding.md) covering explanation, independent extension and application evolution.
