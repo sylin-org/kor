@@ -132,7 +132,7 @@ mod guarded {
 
 // A saved rule carries Predicate. A bound query or a sorted rule carries
 // WholeRow. Both decode the model and attach any content readers.
-trait ReadAs<T: HasKey, U>: ComposeMode<Projected> + 'static {
+pub(crate) trait ReadAs<T: HasKey, U>: ComposeMode<Projected> + 'static {
     type Row: 'static;
     const WHOLE: bool;
     fn decode(row: Row<T>) -> Result<Self::Row, Error>;

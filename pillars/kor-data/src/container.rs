@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 #[derive(Clone, Default, PartialEq, Eq)]
-struct Path(Vec<String>);
+pub(super) struct Path(Vec<String>);
 
 /// A change to the current partition. Other scope facts are inherited.
 #[must_use]
@@ -53,15 +53,19 @@ impl PartitionScope {
 
     pub async fn scope<F: Future>(self, work: F) -> Result<F::Output, ScopeError> {
         let scope = Scope::current()?;
+        scope.carry(work).with(self.resolve(None)).await
+    }
+
+    pub(super) fn resolve(self, prior: Option<Path>) -> Path {
         let mut path = if self.replace {
             Path::default()
         } else {
-            Scope::get::<Path>().as_deref().cloned().unwrap_or_default()
+            prior.unwrap_or_else(|| Scope::get::<Path>().as_deref().cloned().unwrap_or_default())
         };
         if let Some(part) = self.part {
             path.0.push(part);
         }
-        scope.carry(work).with(path).await
+        path
     }
 }
 
@@ -269,6 +273,18 @@ impl Partition {
     }
     pub fn has_tenant(&self) -> bool {
         self.tenant.is_some()
+    }
+    /// Does this operation need the same physical layout? Values of row
+    /// predicates and the provenance of a name belong to the current operation.
+    pub fn same_layout(&self, other: &Self) -> bool {
+        self.suffix == other.suffix
+            && self.owner == other.owner
+            && self.has_tenant() == other.has_tenant()
+            && self
+                .keys
+                .iter()
+                .map(|k| k.0)
+                .eq(other.keys.iter().map(|k| k.0))
     }
     pub fn has_name(&self) -> bool {
         !self.suffix.is_empty()

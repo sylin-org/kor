@@ -24,6 +24,25 @@ pub fn module() -> Adapter<Database> {
         }
         Ok(sqlite(path))
     })
+    .locations(
+        "sqlite",
+        |s| {
+            std::path::absolute(s.address())
+                .ok()?
+                .into_os_string()
+                .into_string()
+                .ok()
+        },
+        |a, b| {
+            let a = std::path::Path::new(a);
+            let b = std::path::Path::new(b);
+            match (a.try_exists(), b.try_exists()) {
+                (Ok(true), Ok(true)) => matches!(same_file::is_same_file(a, b), Ok(false)),
+                (Ok(true), Ok(false)) if !b.is_symlink() => true,
+                _ => false,
+            }
+        },
+    )
 }
 
 /// Select a file. Each family operation owns one connection until it finishes.
@@ -108,12 +127,25 @@ impl Session for File {
     }
 
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error> {
+        let mut values = Vec::new();
+        self.scan(sql, params, &mut |row| {
+            values.push(row);
+            true
+        })?;
+        Ok(values)
+    }
+
+    fn scan(
+        &mut self,
+        sql: &str,
+        params: &[Value],
+        emit: &mut dyn FnMut(Vec<Value>) -> bool,
+    ) -> Result<(), Error> {
         let mut stmt = self.0.prepare(sql).map_err(failure)?;
         let width = stmt.column_count();
         let mut rows = stmt
             .query(params_from_iter(bind(params)?))
             .map_err(failure)?;
-        let mut values = Vec::new();
         while let Some(row) = rows.next().map_err(failure)? {
             let mut result = Vec::with_capacity(width);
             for index in 0..width {
@@ -129,9 +161,11 @@ impl Session for File {
                     ValueRef::Real(_) => return Err(Error::Unsupported),
                 });
             }
-            values.push(result);
+            if !emit(result) {
+                break;
+            }
         }
-        Ok(values)
+        Ok(())
     }
 
     fn columns(&mut self, table: &str) -> Result<Vec<Column>, Error> {

@@ -65,7 +65,7 @@ impl DatabaseLocation<'_> {
         &self,
         instance: &Instance,
         model: &Model<T>,
-    ) -> Result<(Box<dyn Catalog<T>>, Partition), Error> {
+    ) -> Result<(Arc<dyn Catalog<T>>, Partition), Error> {
         let configured = Scope::get::<super::Configured>().map_err(Error::Scope)?;
         let host = &configured.0;
         if !Arc::ptr_eq(&host.inventory, &self.db.inventory) {
@@ -88,11 +88,9 @@ impl DatabaseLocation<'_> {
             }
             partition.shape()
         };
-        let factory = model
-            .bind
-            .get(instance.provider)
-            .ok_or(Error::Incompatible)?;
-        let catalog = (factory.catalog)(instance, &shape)?;
+        let source = model.source(instance, &shape)?;
+        let destination = source.database.as_ref().ok_or(Error::NoSource)?;
+        let catalog = (destination.catalog)()?;
         Ok((catalog, shape))
     }
 

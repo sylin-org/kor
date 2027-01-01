@@ -52,8 +52,8 @@ pub struct Encoding {
     pub format: String,
 }
 
-/// Inputs used by one render. IDs identify installations within the current app.
-#[derive(Debug, PartialEq, Eq)]
+/// Inputs used by a preview. IDs identify installations within the resolving app.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
     pub encoder: Encoding,
     pub max_side: u32,
@@ -70,6 +70,24 @@ pub struct Rendered {
     pub decision: Decision,
     pub dimensions: (u32, u32),
     pub bytes: Vec<u8>,
+}
+
+/// A fixed choice of encoder and size. No pixels, host or scope are retained.
+pub struct Prepared {
+    decision: Decision,
+    encoder: Encoder,
+}
+
+impl Prepared {
+    /// Inspect the choice made at preparation, even after the scope has ended.
+    pub fn decision(&self) -> &Decision {
+        &self.decision
+    }
+
+    /// Fit and encode fresh pixels without looking up the display again.
+    pub fn render(&self, image: &Image) -> Result<Rendered, Error> {
+        self.encoder.render(image, self.decision.clone())
+    }
 }
 
 #[derive(Debug)]
@@ -168,6 +186,15 @@ impl Encoder {
             format: self.format.to_owned(),
         }
     }
+
+    fn render(&self, image: &Image, decision: Decision) -> Result<Rendered, Error> {
+        let small = thumbnail(image, decision.max_side).map_err(Error::Image)?;
+        Ok(Rendered {
+            decision,
+            dimensions: small.dimensions(),
+            bytes: (self.encode)(&small).map_err(Error::Image)?,
+        })
+    }
 }
 
 impl Previews {
@@ -179,7 +206,9 @@ impl Previews {
             .collect()
     }
 
-    fn choose(&self, request: Preview) -> Result<(Decision, Encoder), Error> {
+    /// Resolve the request against the current scope once, before processing pixels.
+    /// Prepare again to pick up changed limits.
+    pub fn prepare(&self, request: Preview) -> Result<Prepared, Error> {
         let &(id, encoder) = if let Some(format) = request.formats.first() {
             if let Some(other) = request.formats.iter().find(|&other| other != format) {
                 return Err(Error::Conflict(format.clone(), other.clone()));
@@ -207,8 +236,8 @@ impl Previews {
         if max_side == 0 {
             return Err(Error::ZeroSize);
         }
-        Ok((
-            Decision {
+        Ok(Prepared {
+            decision: Decision {
                 encoder: encoder.describe(id),
                 max_side,
                 requested: request.sides,
@@ -216,22 +245,17 @@ impl Previews {
                 limits,
             },
             encoder,
-        ))
+        })
     }
 
     /// Evaluate one request without touching any pixels.
     pub fn resolve(&self, request: Preview) -> Result<Decision, Error> {
-        self.choose(request).map(|(decision, _)| decision)
+        self.prepare(request).map(|p| p.decision)
     }
 
     /// Resolve once, fit the pixels and run only the selected encoder.
     pub fn render(&self, image: &Image, request: Preview) -> Result<Rendered, Error> {
-        let (decision, encoder) = self.choose(request)?;
-        let small = thumbnail(image, decision.max_side).map_err(Error::Image)?;
-        Ok(Rendered {
-            decision,
-            dimensions: small.dimensions(),
-            bytes: (encoder.encode)(&small).map_err(Error::Image)?,
-        })
+        let prepared = self.prepare(request)?;
+        prepared.encoder.render(image, prepared.decision)
     }
 }

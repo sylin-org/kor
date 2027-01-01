@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+same-file = "1"
 kor-data-relational = { path = "../../families/kor-data-relational" }
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 

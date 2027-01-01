@@ -14,6 +14,8 @@ kor-media = { path = "../../../pillars/kor-media", default-features = false }
 kor-storage-file = { path = "../../../adapters/kor-storage-file", optional = true }
 
 [dev-dependencies]
+kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite" }
+futures-lite = "2"
 kor = { workspace = true, features = ["entity"] }
 kor-data = { workspace = true, features = ["blob", "guard"] }
 kor-media = { path = "../../../pillars/kor-media", features = ["library"] }

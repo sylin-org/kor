@@ -13,6 +13,9 @@ use crate::{Column, Database, Dialect, Error, Session, Value};
 pub struct Table<T: HasKey> {
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
+    // Only a configured source is tied to one physical layout. Data passes
+    // its shape without the caller's residual key values.
+    pub(crate) bound: Option<Box<Partition>>,
     pub(crate) fixed: bool,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
     pub(crate) reactions: Vec<crate::reaction::Compiled<T>>,
@@ -178,6 +181,7 @@ impl Database {
         Ok(Table {
             db: self.clone(),
             fixed: true,
+            bound: None,
             layout: Arc::new(Layout {
                 name,
                 columns,
@@ -424,8 +428,16 @@ impl<T: HasKey> Table<T> {
         {
             return Err(kor_data::Error::Incompatible);
         }
-        if partition.has_name() && (self.limit.is_some() || self.has_auxiliary()) {
+        // Auxiliary tables have no mapping for additional scope keys.
+        let scoped = partition.has_name() || !partition.keys.is_empty() || retain;
+        if (partition.has_name() && self.limit.is_some()) || (scoped && self.has_auxiliary()) {
             return Err(Error::Unsupported.into());
+        }
+        if let Some(shape) = &self.bound {
+            if !shape.same_layout(partition) || retain != self.layout.retained() {
+                return Err(kor_data::Error::Incompatible);
+            }
+            return Ok(self.layout.clone());
         }
         for field in kor_data::provider::unique_fields::<T>() {
             let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
@@ -434,7 +446,8 @@ impl<T: HasKey> Table<T> {
             }
         }
         let name = partition.relation(self.name(), self.fixed)?;
-        let mut layout = self.scoped_layout(partition.keys.iter().map(|k| k.0), retain)?;
+        let keys = partition.keys.iter().map(|k| k.0);
+        let mut layout = self.layout.scoped::<T>(self.db.dialect, keys, retain)?;
         if layout.name != name {
             check_name(&name)?;
             Arc::make_mut(&mut layout).name = name;
@@ -458,18 +471,6 @@ impl<T: HasKey> Table<T> {
 
     pub(crate) fn has_auxiliary(&self) -> bool {
         !self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty()
-    }
-
-    pub(crate) fn scoped_layout(
-        &self,
-        names: impl ExactSizeIterator<Item = &'static str>,
-        retain: bool,
-    ) -> Result<Arc<Layout>, Error> {
-        if (names.len() > 0 || retain) && self.has_auxiliary() {
-            // The auxiliary tables have no mapping for additional scope keys.
-            return Err(Error::Unsupported);
-        }
-        self.layout.scoped::<T>(self.db.dialect, names, retain)
     }
 
     pub(crate) fn auxiliary(&self) -> Result<Vec<Layout>, Error> {

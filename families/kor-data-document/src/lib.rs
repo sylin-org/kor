@@ -109,6 +109,16 @@ pub trait Provider: Send + Sync + 'static {
         query: &DocPipeline,
         params: &[Scalar],
     ) -> Result<Vec<Vec<Scalar>>, Error>;
+    /// Stop iterating the native cursor when the consumer returns false.
+    fn scan(
+        &self,
+        _layout: &Layout,
+        _query: &DocPipeline,
+        _params: &[Scalar],
+        _emit: &mut dyn FnMut(Vec<Scalar>) -> bool,
+    ) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
     /// The supplied coordinates follow `layout.scope` in order. Bind them on
     /// both the stored object and every conditional write.
     fn write(
@@ -130,8 +140,9 @@ impl<P: Provider> kor_data::provider::Database for Database<P> {
     type Binding<T: Entity> = Collection<T, P>;
 
     fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, kor_data::Error> {
-        let binding = self.collection::<T>()?;
-        binding.resolve(partition)?;
+        let mut binding = self.collection::<T>()?;
+        binding.layout = binding.resolve(partition)?;
+        binding.bound = Some(Box::new(partition.clone()));
         Ok(binding)
     }
 
@@ -139,15 +150,13 @@ impl<P: Provider> kor_data::provider::Database for Database<P> {
         binding: &Self::Binding<T>,
         partition: &Partition,
     ) -> Result<Option<String>, kor_data::Error> {
-        partition
-            .identifier(binding.name(), binding.fixed, '#')
-            .map(Some)
+        Ok(Some(binding.resolve(partition)?.name.clone()))
     }
 
     fn catalog<T: Entity>(
-        binding: Self::Binding<T>,
-    ) -> Result<Box<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
-        Ok(Box::new(binding))
+        binding: Arc<Self::Binding<T>>,
+    ) -> Result<Arc<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
+        Ok(binding)
     }
 
     async fn provision<T: Entity>(
@@ -204,6 +213,7 @@ impl<P: Provider> Database<P> {
         Ok(Collection {
             provider: self.provider.clone(),
             layout: Arc::new(Layout::new::<T>(name, self.legacy_tenants)?),
+            bound: None,
             fixed,
             model: PhantomData,
         })
@@ -213,6 +223,9 @@ impl<P: Provider> Database<P> {
 pub struct Collection<T, P> {
     provider: Arc<P>,
     layout: Arc<Layout>,
+    // A configured source receives the physical shape without row values.
+    // Explicit collections still resolve against each operation's partition.
+    bound: Option<Box<Partition>>,
     fixed: bool,
     model: PhantomData<fn() -> T>,
 }
@@ -237,6 +250,12 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
     }
 
     fn resolve(&self, partition: &Partition) -> Result<Arc<Layout>, kor_data::Error> {
+        if let Some(shape) = &self.bound {
+            if !shape.same_layout(partition) {
+                return Err(kor_data::Error::Incompatible);
+            }
+            return Ok(self.layout.clone());
+        }
         if partition.owner().is_some()
             || (partition.has_tenant() && !self.layout.legacy_tenants)
             || (self.fixed && !partition.keys.is_empty())
@@ -384,6 +403,25 @@ fn prepare<T: HasKey>(
 }
 
 impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
+    fn scan(
+        &self,
+        scope: &ReadScope<'_, T>,
+        question: &dyn Selection<T>,
+        whole: bool,
+    ) -> Result<kor_data::provider::Cursor, kor_data::Error> {
+        if scope.rows.is_some() || kor_data::provider::in_transaction() {
+            return Err(kor_data::Error::Incompatible);
+        }
+        let layout = self.resolve(scope.partition)?;
+        let (query, params) = prepare(P::DIALECT, &layout, scope, question, Fetch::All, whole)?;
+        let backend = self.provider.clone();
+        kor_data::provider::cursor(move |emit| {
+            Ok(backend.scan(&layout, &query, &params, &mut |values| {
+                emit(Observation { values })
+            })?)
+        })
+    }
+
     fn read(
         &self,
         scope: &ReadScope<'_, T>,

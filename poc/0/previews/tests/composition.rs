@@ -3,9 +3,11 @@
 use futures_executor::block_on;
 use image::{ImageFormat, codecs::webp::WebPEncoder};
 use kor::{App, Module};
-use kor_media::previews::{self, Encoder, Error, Preview, Previews, Rendered, limit};
+use kor_media::previews::{self, Encoder, Error, Preview, Previews, limit};
 use kor_media::{GenericImageView, Image, ImageError, png, thumbnail};
+use kor_storage::Version;
 use linqr::LinqSource;
+use std::io::{Cursor, ErrorKind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -35,8 +37,8 @@ impl Display {
 }
 
 // Messaging owns both requirements. They apply only to this attachment.
-fn attachment(renderer: &Previews, image: &Image, request: Preview) -> Result<Rendered, Error> {
-    renderer.render(image, request.max_side(512).require("image/png"))
+fn attachment(request: Preview) -> Preview {
+    request.max_side(512).require("image/png")
 }
 
 // An export menu asks which encoders this renderer can actually use.
@@ -69,7 +71,7 @@ fn a_menu_and_messaging_inherit_the_same_catalog_but_only_messaging_requires_png
             .build()?;
         assert!(app.run(webp_available)??);
         assert_eq!(reads.load(Ordering::Relaxed), 0);
-        let sent = app.run(|p: &Previews| attachment(p, &source, Preview::default()))??;
+        let sent = app.run(|p: &Previews| p.render(&source, attachment(Preview::default())))??;
         assert_eq!(reads.load(Ordering::Relaxed), 1);
         let facts = app.capabilities();
         assert_eq!(facts[sent.decision.encoder.id].name.as_deref(), Some("png"));
@@ -87,13 +89,14 @@ fn a_menu_and_messaging_inherit_the_same_catalog_but_only_messaging_requires_png
         assert!(!default.required);
         assert_eq!(default.max_side, 640);
 
-        let small =
-            app.run(|p: &Previews| attachment(p, &source, Preview::default().max_side(256)))??;
+        let small = app.run(|p: &Previews| {
+            p.render(&source, attachment(Preview::default().max_side(256)))
+        })??;
         assert_eq!(small.dimensions, (256, 2));
         assert_eq!(small.decision.requested, [256, 512]);
         let explicit = Preview::default().require("image/webp");
         assert!(matches!(
-            app.run(|p: &Previews| attachment(p, &source, explicit.clone()))?,
+            app.run(|p: &Previews| p.prepare(attachment(explicit.clone())))?,
             Err(Error::Conflict(_, _))
         ));
         let ordinary = app.run(|p: &Previews| p.render(&source, explicit.clone()))??;
@@ -132,7 +135,7 @@ fn removing_offers_preserves_explicit_choices_and_direct_pixels() -> Test {
 
     let webp_only = App::builder().with(previews::module()).with(WEBP).build()?;
     assert!(matches!(
-        webp_only.run(|p: &Previews| attachment(p, &source, Preview::default()))?,
+        webp_only.run(|p: &Previews| p.prepare(attachment(Preview::default())))?,
         Err(Error::Unsupported(_))
     ));
     assert_eq!(
@@ -144,6 +147,102 @@ fn removing_offers_preserves_explicit_choices_and_direct_pixels() -> Test {
     );
     assert_eq!(thumbnail(&source, 320)?.dimensions(), (320, 3));
     Ok(())
+}
+
+#[test]
+fn menu_and_preparation_leave_the_codec_idle() -> Test {
+    let app = App::builder()
+        .with(previews::module())
+        .with(Encoder {
+            format: WEBP.format,
+            encode: |_| panic!("a menu or a request should never encode pixels"),
+        })
+        .build()?;
+    assert!(app.run(webp_available)??);
+    let export = app.run(|p: &Previews| p.prepare(Preview::default()))??;
+    assert_eq!(export.decision().encoder.format, WEBP.format);
+    Ok(())
+}
+
+#[test]
+fn one_preparation_keeps_its_display_across_images_and_scopes() -> Test {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let display = |size| Display {
+        size,
+        reads: reads.clone(),
+    };
+    let app = App::builder()
+        .with(previews::module())
+        .with(png::ENCODER)
+        .with(WEBP)
+        .with(limit(Display::preview_size))
+        .context(display(640))
+        .build()?;
+    let request = attachment(Preview::default());
+    let prepare = app.bind(|p: &Previews| p.prepare(request.clone()))?;
+    let plan = block_on(app.scope(async { prepare.run() }).with(display(320)))??;
+    assert_eq!(plan.decision().max_side, 320);
+    let cover = Image::new_rgba8(1280, 16);
+    let first = block_on(app.scope(async { plan.render(&cover) }).with("fr"))??;
+    assert_eq!(first.decision, *plan.decision());
+    assert_eq!(png::decode(&first.bytes)?, thumbnail(&cover, 320)?);
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_eq!(prepare.run()?.decision().max_side, 512);
+    drop(prepare);
+    drop(app);
+    assert_eq!(Arc::strong_count(&reads), 1);
+    let sketch = Image::new_rgba8(20, 640);
+    let second = plan.render(&sketch)?;
+    assert_eq!(second.decision, first.decision);
+    assert_eq!(png::decode(&second.bytes)?, thumbnail(&sketch, 320)?);
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+    Ok(())
+}
+
+#[test]
+fn resizing_encoding_and_publication_take_independent_choices() -> Test {
+    let root = tempfile::tempdir()?;
+    let source = Image::new_rgba8(1280, 20);
+    let version = Version(7);
+    let app = App::builder()
+        .with(previews::module())
+        .with(png::ENCODER)
+        .with(WEBP)
+        .build()?;
+    let send = app.run(|p: &Previews| p.prepare(attachment(Preview::default())))??;
+    block_on(async {
+        let inbox = kor_storage_file::open(root.path().join("inbox")).await?;
+        let cdn = kor_storage_file::open(root.path().join("cdn")).await?;
+        let message = send.render(&source)?;
+        inbox.publish(version, Cursor::new(message.bytes)).await?;
+
+        let small = thumbnail(&source, 256)?;
+        let export = webp(&small)?;
+        let from_offers = app.run(|p: &Previews| {
+            p.render(
+                &source,
+                Preview::default().max_side(256).require(WEBP.format),
+            )
+        })??;
+        assert_eq!(from_offers.bytes, export);
+        cdn.publish(version, Cursor::new(export)).await?;
+        let refused = cdn.publish(version, Cursor::new(vec![])).await.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::AlreadyExists);
+
+        drop(cdn);
+        drop(app);
+        let cdn = kor_storage_file::open(root.path().join("cdn")).await?;
+        let bytes = cdn.read(version).await?;
+        assert_eq!(
+            image::load_from_memory_with_format(&bytes, ImageFormat::WebP)?,
+            small
+        );
+        assert_eq!(
+            png::decode(&inbox.read(version).await?)?,
+            thumbnail(&source, 512)?
+        );
+        Ok(())
+    })
 }
 
 #[test]
@@ -172,7 +271,7 @@ fn one_binding_reads_current_facts_without_retaining_a_previous_display() -> Tes
 }
 
 #[test]
-#[ignore = "measure resolution separately from image processing"]
+#[ignore = "measure scope, resolution and rendering separately"]
 fn repeated_resolution() -> Test {
     use std::{hint::black_box, time::Instant};
     let reads = Arc::new(AtomicUsize::new(0));
@@ -186,14 +285,50 @@ fn repeated_resolution() -> Test {
             reads: reads.clone(),
         })
         .build()?;
-    let elapsed = app.run(|p: &Previews| -> Result<_, Error> {
+    let start = Instant::now();
+    for _ in 0..100_000 {
+        drop(black_box(app.scope(async {})));
+    }
+    println!("100,000 unpolled scopes: {:?}", start.elapsed());
+    app.run(|p: &Previews| -> Result<_, Error> {
+        let start = Instant::now();
+        let prepared = p.prepare(Preview::default())?;
+        println!("First preparation: {:?}", start.elapsed());
+        let decision = prepared.decision();
+        let payload = decision.encoder.format.capacity()
+            + decision.requested.capacity() * size_of::<u32>()
+            + decision.limits.capacity() * size_of::<(usize, u32)>();
+        println!(
+            "One plan: {} inline + {payload} heap bytes",
+            size_of_val(&prepared)
+        );
         let start = Instant::now();
         for _ in 0..100_000 {
             black_box(p.resolve(black_box(Preview::default()))?);
         }
-        Ok(start.elapsed())
+        println!("100,000 fresh resolutions: {:?}", start.elapsed());
+        let start = Instant::now();
+        for _ in 0..100_000 {
+            black_box(black_box(&prepared).decision());
+        }
+        println!("100,000 borrowed decisions: {:?}", start.elapsed());
+        let source = Image::new_rgba8(1280, 10);
+        let start = Instant::now();
+        black_box(prepared.render(&source)?);
+        println!("First prepared PNG: {:?}", start.elapsed());
+        for reuse in [false, true] {
+            let start = Instant::now();
+            for _ in 0..1_000 {
+                black_box(if reuse {
+                    prepared.render(&source)?
+                } else {
+                    p.render(&source, Preview::default())?
+                });
+            }
+            println!("1,000 PNGs (reuse = {reuse}): {:?}", start.elapsed());
+        }
+        Ok(())
     })??;
-    assert_eq!(reads.load(Ordering::Relaxed), 100_000);
-    println!("100,000 resolutions with one display read each took {elapsed:?}");
+    assert_eq!(reads.load(Ordering::Relaxed), 101_001);
     Ok(())
 }

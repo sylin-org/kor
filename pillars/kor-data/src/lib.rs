@@ -1,11 +1,16 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+#[cfg(feature = "store")]
+mod batch;
 #[cfg(feature = "blob")]
 pub mod blob;
 mod container;
 mod databases;
 mod limit;
+mod operation;
+#[cfg(feature = "store")]
+pub use batch::{InputRows, Interrupted, ReadMany, WriteMany, WriteQuery, records, stream};
 pub mod provider;
 mod query;
 mod reaction;
@@ -13,6 +18,10 @@ mod record;
 mod resource;
 mod retention;
 mod route;
+#[cfg(feature = "store")]
+mod rows;
+#[cfg(feature = "store")]
+pub use rows::ReadRows;
 mod transaction;
 pub use transaction::{Outcome, Transaction, rollback, transaction};
 #[cfg(feature = "watch")]
@@ -26,6 +35,7 @@ pub use databases::{
 };
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError, Reference};
+pub use operation::{Choice, Save, store};
 pub use query::Records;
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
 #[cfg(feature = "guard")]

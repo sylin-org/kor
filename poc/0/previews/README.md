@@ -49,12 +49,38 @@ The [independent composition test](tests/composition.rs) uses [Media's optional 
 
 Messaging adds `.max_side(512).require("image/png")` to the caller's request. With a 640-pixel display and a 1280 × 10 source, the attachment decodes to 512 × 4 and a smaller request to 256 × 2. The same renderer supplies a 640 × 5 lossless WebP for export. A menu queries the visible encoder descriptions with LinqR without reading the display. A local WebP offer in a sibling module stays out of the menu.
 
-The test connects the selected PNG encoder and display ceiling to their named installations by ID. It changes the display inside one scope and changes only the language in another. Each resolution reads the installed display once. Removing that declaration leaves zero display reads. The default bound is then 1024. Neither the request nor any display information is persisted.
+The test connects the selected PNG encoder and display ceiling to their named installations by ID. Each fresh resolution reads the installed display once. Removing that declaration leaves zero display reads and a default bound of 1024. A conflicting WebP requirement fails before encoding. The menu also runs against an encoder that panics if called.
+
+### Keep one choice or compose individual steps
+
+For several images, call `p.prepare(attachment(request))?` once. A request prepared under a 320-pixel display retains 320. The test renders one image under a language override and another after dropping the app. Both decoded images match the corresponding thumbnails. Fresh preparation under the outer 640-pixel display gives 512. A [mutable limit](../../../pillars/kor-media/tests/previews.rs) exercises failure at zero and recovery at 320. The earlier decision remains intact.
+
+For a direct export the caller chooses `thumbnail(&source, 256)?`, passes the result to `webp`, then calls `cdn.publish(version, Cursor::new(export)).await?`. The bytes match a composed WebP render. A prepared 512-pixel PNG goes to a separate inbox under the same version. The [file provider](../../../adapters/kor-storage-file/README.md) refuses a duplicate in the CDN. The test reopens it without the app and decodes the original WebP. This path buffers each encoded image. It offers no cross-library transaction.
+
+Media adds one public type, `Prepared`. It holds one encoder and one decision. Reusing a whole binding would still read a changing display on each call. Caching inside the binding would require deciding when that read was safe to skip. Explicit preparation puts that choice with the caller. Storage stays a test dependency here. The standalone pixel tree has only `image` as a direct dependency. Adding `previews` pulls in Core and LinqR without Data or Storage.
+
+### Measure and challenge the choices
 
 ```sh
 cargo test --frozen --manifest-path poc/0/Cargo.toml -p p6-previews --test composition
 cargo test --frozen --release --manifest-path poc/0/Cargo.toml -p p6-previews --test composition repeated_resolution -- --ignored --nocapture
+cargo tree --frozen -p kor-media --no-default-features --edges normal,build
 cargo tree --frozen -p kor-media --no-default-features --features previews --edges normal,build
+cargo tree --frozen --manifest-path poc/0/Cargo.toml -p p6-previews --edges normal
 ```
 
-One local release run took 11.1 ms for 100,000 default resolutions over two encoders, including 100,000 counted display reads. The timed loop excludes binding, resizing and encoding. Media retains the checked declarations for the host and recomputes the decision for each call.
+One Windows x64 release observation on `35db27b` with these Media changes and updated manifests used Rust 1.100.1, LinqR 0.4.2, image 0.25.10 and PNG 0.18.1. The [earlier probe](../../../docs/plans/contributors.md#4-explain-measure-and-subtract) reported 11.1 ms for 100,000 fresh resolutions. Both runs used two encoders and one counted display.
+
+| Work | Time | Display reads |
+|---|---:|---:|
+| Create and drop 100,000 unpolled scopes | 32.0 ms | 0 |
+| First preparation after binding | 6.8 µs | 1 |
+| 100,000 fresh resolutions | 13.6 ms | 100,000 |
+| Borrow the prepared decision 100,000 times | 38.2 µs | 0 |
+| First prepared PNG, 1280 × 10 to 640 × 5 | 248 µs | 0 |
+| 1,000 PNGs, resolve each time | 163.7 ms | 1,000 |
+| 1,000 PNGs, reuse the preparation | 126.7 ms | 0 |
+
+The order was fixed and the timings vary. Borrowing measures a reference lookup. Both rendering paths still resize and encode. Each prepared render copies the report into the owned result. One default plan retained 112 inline bytes and 25 bytes of string and vector capacity. The test process alone reached a sampled peak working set of 6,242,304 bytes (Windows `PeakWorkingSet64`, polled every 2 ms). These figures exclude allocator overhead from the plan estimate and give no total allocation count.
+
+In a disposable copy, reading the oldest scope fact first made the attachment choose 512 instead of 320 and the ordinary export choose 640 instead of 320. Clamping an invalid display limit to one pixel broke the expected `ZeroSize` failure. Both tests passed again after restoration.

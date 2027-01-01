@@ -325,3 +325,9 @@ jobs:
           python -B scripts/check_mongodb.py cargo +1.89.0 test "${args[@]}"
           python -B scripts/check_mongodb.py cargo test "${args[@]}"
           cargo clippy "${args[@]}" --all-targets -- -D warnings
+      - name: Stream across SQLite and MongoDB
+        run: |
+          args=(--manifest-path poc/0/Cargo.toml --locked -p p1-streaming)
+          python -B scripts/check_mongodb.py cargo +1.89.0 test "${args[@]}"
+          python -B scripts/check_mongodb.py cargo test "${args[@]}"
+          cargo clippy "${args[@]}" --all-targets -- -D warnings

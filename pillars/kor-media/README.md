@@ -69,6 +69,16 @@ let sent = app.run(|p: &Previews| {
 })??;
 assert_eq!(sent.dimensions, (512, 4));
 assert_eq!(sent.decision.max_side, 512);
+
+let attachment = app.run(|p: &Previews| {
+    p.prepare(Preview::default().max_side(512).require("image/png"))
+})??;
+let sketch = Image::new_rgba8(10, 1280);
+let first = attachment.render(&image)?;
+let second = attachment.render(&sketch)?;
+assert_eq!(first.dimensions, (512, 4));
+assert_eq!(second.dimensions, (4, 512));
+assert_eq!(attachment.decision(), &second.decision);
 # Ok(())
 # }
 # #[cfg(not(all(feature = "previews", feature = "png")))]
@@ -80,6 +90,8 @@ Offer another `Encoder { format, encode }` with a function like `png::encode`. M
 The default size is 1024 pixels. Explicit `max_side` calls replace that default and the smallest wins. Each installed `limit` also caps the result and requires its fact at use. Removing the declaration removes that read. With no limits, rendering reads no display facts. The standalone `thumbnail` always uses the bound its caller supplies.
 
 Inspect `p.encoders()` with LinqR or call `p.resolve(request)` to check a particular request without processing pixels. Each render reports the decision it used, including the requested ceilings and each contributed limit. Match the installation IDs against the same app's capabilities. The report contains no display object or image bytes.
+
+Use `p.prepare(request)` when several images should share a decision. Preparation consumes the request and reads the current limits once. The returned `Prepared` owns the decision and the selected encoder. It can outlive the app. Each render resizes and encodes its own input and copies the decision into the result. Prepare again to pick up a changed display or a new set of offers. An encoder is an ordinary function and can still fail on each call.
 
 The [independent example](../../poc/0/previews/tests/composition.rs) adds WebP, an export menu and a PNG-only Messaging call. The `previews` feature adds Core and LinqR. It works without Data or the default PNG codec.
 

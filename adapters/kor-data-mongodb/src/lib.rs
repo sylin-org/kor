@@ -30,6 +30,11 @@ pub fn module() -> Adapter<Database<Mongo>> {
             .map_err(|_| Error::InvalidValue)?;
         Ok(mongodb(settings.address(), name))
     })
+    .locations(
+        "mongodb",
+        |s| s.database().map(String::from),
+        |a, b| !a.eq_ignore_ascii_case(b),
+    )
 }
 
 /// Select a database without opening a connection.
@@ -102,26 +107,43 @@ impl Provider for Mongo {
         query: &DocPipeline,
         params: &[Scalar],
     ) -> Result<Vec<Vec<Scalar>>, Error> {
+        let mut rows = Vec::new();
+        self.scan(layout, query, params, &mut |row| {
+            rows.push(row);
+            true
+        })?;
+        Ok(rows)
+    }
+
+    fn scan(
+        &self,
+        layout: &Layout,
+        query: &DocPipeline,
+        params: &[Scalar],
+        emit: &mut dyn FnMut(Vec<Scalar>) -> bool,
+    ) -> Result<(), Error> {
         let stages = codec::pipeline(&query.stages, params)?;
         let db = self.client()?.database(&self.name);
         catalog::verify(&db, layout)?;
         let columns: Vec<_> = query.columns().collect();
-        let mut rows = Vec::new();
         for result in db
             .collection::<Document>(&layout.name)
             .aggregate(stages)
+            .batch_size(32)
             .run()
             .map_err(driver)?
         {
             let row = result.map_err(driver)?;
-            rows.push(
+            if !emit(
                 columns
                     .iter()
                     .map(|(name, ty)| codec::decode(row.get(name), *ty))
                     .collect::<Result<_, _>>()?,
-            );
+            ) {
+                break;
+            }
         }
-        Ok(rows)
+        Ok(())
     }
 
     fn write(

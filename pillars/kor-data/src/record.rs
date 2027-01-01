@@ -14,6 +14,7 @@ use linqr::ir::Scalar;
 use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
+use crate::operation::{Choices, Save};
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
 use crate::{AccessError, Records, Retention, Store, retention, route::Sources, rules};
 
@@ -37,7 +38,7 @@ impl Tenant {
 pub(crate) struct Source<T: HasKey> {
     // A configured database can bind more than one partition. Its
     // identity changes when a host replaces it under the same name.
-    pub database: Option<crate::databases::Destination>,
+    pub database: Option<crate::databases::Destination<T>>,
     pub create: Option<crate::databases::Provision>,
     pub read: Arc<dyn Read<T>>,
     pub write: Option<Arc<dyn Write<T>>>,
@@ -57,7 +58,7 @@ pub(super) struct Selected<T: HasKey> {
     pub partition: Partition,
 }
 
-#[cfg(any(feature = "watch", feature = "guard"))]
+#[cfg(any(feature = "watch", feature = "guard", feature = "store"))]
 impl<T: HasKey> Selected<T> {
     pub fn same_binding(&self, other: &Self) -> bool {
         self.partition == other.partition && Arc::ptr_eq(&self.source, &other.source)
@@ -76,6 +77,11 @@ pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
 
 /// Operations available on a managed model.
 pub trait Record: HasKey + Send + Sync {
+    /// Await all records or feed the lazy selection directly into a write.
+    #[cfg(feature = "store")]
+    fn all() -> crate::ReadMany<Self> {
+        crate::ReadMany::new(Self::records().take(None))
+    }
     fn records() -> Records<Self> {
         Records::new()
     }
@@ -127,12 +133,12 @@ pub trait Record: HasKey + Send + Sync {
     }
 
     /// Save under this key in the current scope, creating or replacing a live value.
-    fn save(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
-        persist(self.duplicate(), Intent::Replace)
+    fn save(&self) -> Save<Self> {
+        Save::new(self.duplicate(), Intent::Replace)
     }
     /// Require a new key.
-    fn insert(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
-        persist(self.duplicate(), Intent::Create)
+    fn insert(&self) -> Save<Self> {
+        Save::new(self.duplicate(), Intent::Create)
     }
     fn upsert(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
         self.save()
@@ -179,9 +185,9 @@ pub trait Record: HasKey + Send + Sync {
 impl<T: HasKey + Send + Sync> Record for T {}
 
 pub(crate) struct Row<T: HasKey> {
-    data: Observation,
-    partition: Partition,
-    source: Arc<Source<T>>,
+    pub(crate) data: Observation,
+    pub(crate) partition: Partition,
+    pub(crate) source: Arc<Source<T>>,
 }
 
 fn decode<U: FromRow>(values: Vec<Scalar>) -> Result<U, Error> {
@@ -467,19 +473,43 @@ fn prepare<'a, T: Record>(
     ))
 }
 
-async fn persist<T: Record>(value: T, intent: Intent) -> Result<T, Refused<T>> {
-    let result = async {
-        let policy = rules::<T>().map_err(Error::Access)?;
-        let (source, proposal) = prepare(&value, intent, &policy)?;
-        let write = source
-            .write
-            .as_deref()
-            .ok_or(Error::ReadOnly)?
-            .write(proposal);
-        source.prepare().await?;
-        write.await
+pub(crate) async fn persist<T: Record>(value: T, intent: Intent) -> Result<T, Refused<T>> {
+    persist_with(value, intent, Choices::default()).await
+}
+
+pub(crate) async fn write_checked<T: Record>(
+    value: &T,
+    intent: Intent,
+    pinned: Option<&Selected<T>>,
+) -> Result<(), Error> {
+    let policy = rules::<T>().map_err(Error::Access)?;
+    let (source, proposal) = prepare(value, intent, &policy)?;
+    if let Some(target) = pinned
+        && (!Arc::ptr_eq(&target.source, &source) || target.partition != proposal.partition)
+    {
+        return Err(Error::RouteChanged);
     }
-    .await;
+    let write = source
+        .write
+        .as_deref()
+        .ok_or(Error::ReadOnly)?
+        .write(proposal);
+    source.prepare().await?;
+    write.await
+}
+
+pub(crate) async fn persist_with<T: Record>(
+    value: T,
+    intent: Intent,
+    choices: Choices,
+) -> Result<T, Refused<T>> {
+    // Keep the proposal even if the scope refuses to poll the write.
+    let work = write_checked(&value, intent, None);
+    let result = if choices.is_empty() {
+        work.await
+    } else {
+        choices.run(work).await.flatten()
+    };
     match result {
         Ok(()) => Ok(value),
         Err(reason) => Err(Refused {

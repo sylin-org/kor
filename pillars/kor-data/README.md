@@ -6,6 +6,32 @@ An application or contributor [chooses any additional conditions](../../docs/arc
 
 **Prelude status.** The [contributor epic](../../docs/plans/contributors.md) records the SQLite and MongoDB checks for resource selection. Earlier provider experiments have separate limits.
 
+## Compose a read and a write
+
+```rust,ignore
+use kor_data::{Record, WriteQuery, partition, store};
+
+todo.save().with(store("cold_storage")).await?;
+
+let staged = Todo::all().with(partition("prep_for_cold"));
+let confirmed = staged.save().with(store("cold_storage")).await?;
+
+let created = Todo::query(|t| t.completed)
+    .with(partition("prep_for_cold"))
+    .insert()
+    .with(store("cold_storage"))
+    .with(partition("2026"))
+    .await?;
+```
+
+The operations begin when polled. A choice belongs to the verb immediately before it. The read and write both inherit the enclosing scope. Use `partition("year")` to append, `partition("year").replace()` to replace and `unpartitioned()` to clear the path. Choosing a store twice for one verb fails. A required placement can refuse a choice. A single refused save returns the proposal.
+
+With the `store` feature, awaiting `Todo::all()` collects a vector. Composing a write first pulls a row, awaits its write and then requests the next. A successful result counts confirmations. On failure, `Interrupted` gives the confirmed count and the reason. Earlier writes can remain committed. A lost acknowledgement can leave another write to reconcile. Dropping the future stops further demand and cannot recall submitted I/O. The source remains intact.
+
+The [managed copy](../../poc/0/streaming/tests/streaming.rs) requires two configured stores whose adapters can establish separate physical locations. Use stable paths. An alias, an unknown location, two partitions in one file or an enclosing transaction cannot use this path. SQLite and MongoDB supply native cursors. Other providers can refuse. Use the existing atomic move where supported for a single transaction.
+
+For a collection use `kor_data::records(items).insert().with(cold).await?`. For an independent fallible stream use `kor_data::stream(input).save().with(cold).await?`. In both cases the caller owns source selection and separation. With `kor_data::ReadRows` and `futures_lite::StreamExt`, a LinqR query also supports `query.rows().try_next().await?`. [Complete a projection](../../poc/0/databases/tests/composed.rs) explicitly before writing. An [attached value](../../poc/0/assets/tests/copy.rs) needs its own publication via `Blob::copy_for`. See the [review and recovery cases](../../docs/study/scoped-operations/README.md).
+
 ## Use the database I added
 
 The [intended first save](../../docs/guides/support.md#save-a-todo) needs only the model and a save in the application scope. With SQLite as the single installed adapter, the design lets the adapter prepare a local database by convention.

@@ -62,7 +62,21 @@ fn ordering_is_local_to_a_position_and_ambiguity_is_rejected_before_use() -> Tes
             .with(Database::new("sqlite", file.to_string_lossy().into_owned()).create_if_missing())
             .build()?;
         // Installed inventory includes a local offer. The effective mapping cannot see it.
-        assert_eq!(app.of::<ResourcePart>().providers().len(), 4);
+        let subject = app.of::<ResourcePart>();
+        let offers = subject.providers();
+        assert_eq!(offers.len(), 4);
+        assert_eq!(
+            offers
+                .query(|c| c.visibility == kor::Visibility::Local)
+                .count()?,
+            1
+        );
+        let edges = subject.consumers();
+        let visible = edges.iter().find(|edge| edge.all).unwrap();
+        assert_eq!(visible.providers.len(), 3);
+        assert!(app.edges().contains(visible));
+        // We have supplied none of the three required scoped facts yet.
+        assert!(!file.exists());
         let first = block_on(
             app.scope(partition("archive").scope(async { resource::<Todo>() }))
                 .with(Project(Some("north")))
@@ -82,7 +96,6 @@ fn ordering_is_local_to_a_position_and_ambiguity_is_rejected_before_use() -> Tes
             shape.identifier("todo", false, '-')?,
             "north-stage-todo-archive--small"
         );
-        let offers = app.of::<ResourcePart>().providers();
         let parts = shape.name_parts();
         assert_eq!(
             parts
@@ -94,6 +107,7 @@ fn ordering_is_local_to_a_position_and_ambiguity_is_rejected_before_use() -> Tes
         assert_eq!(parts[0].position, Position::Prefix);
         assert_eq!(parts[2].position, Position::Suffix);
         for part in parts {
+            assert!(visible.providers.contains(&part.id));
             assert!(offers.iter().any(|offer| offer.id == Some(part.id)));
         }
         // Resolving the layout for another consumer never provisions storage.
@@ -248,6 +262,62 @@ fn reuse_the_binding_but_explain_the_current_contributor() -> Test {
     }
     assert!(!file.exists());
     Ok(())
+}
+
+#[test]
+fn a_prefix_reader_can_observe_a_live_fact_or_accept_a_snapshot() -> Test {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    enum Region {
+        Live(Arc<AtomicBool>),
+        Snapshot(bool),
+        Invalid,
+    }
+    let dir = p1_relational::scratch()?;
+    let path = dir.path().join("regions.sqlite");
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(Database::new("sqlite", path.to_string_lossy().into_owned()).create_if_missing())
+        .with(prefix(1, |region: &Region| {
+            let north = match region {
+                Region::Live(setting) => setting.load(Relaxed),
+                Region::Snapshot(value) => *value,
+                Region::Invalid => return Some(""),
+            };
+            Some(if north { "north" } else { "south" })
+        }))
+        .build()?;
+    let setting = Arc::new(AtomicBool::new(true));
+    let todo = |title: &str| Todo {
+        id: 1,
+        title: title.into(),
+    };
+    block_on(
+        app.scope(async {
+            todo("north").save().await?;
+            let refused = kor::Scope::current()?
+                .carry(todo("wrong").save())
+                .with(Region::Invalid)
+                .await?;
+            assert!(matches!(
+                refused,
+                Err(kor_data::Refused {
+                    reason: Error::InvalidValue,
+                    ..
+                })
+            ));
+            let snapshot = Region::Snapshot(setting.load(Relaxed));
+            setting.store(false, Relaxed);
+            todo("south").save().await?;
+            let old = kor::Scope::current()?
+                .carry(Todo::require(1))
+                .with(snapshot)
+                .await??;
+            assert_eq!(old.title, "north");
+            assert_eq!(Todo::require(1).await?.title, "south");
+            Test::Ok(())
+        })
+        .with(Region::Live(setting.clone())),
+    )?
 }
 
 #[test]

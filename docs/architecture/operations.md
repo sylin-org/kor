@@ -1,6 +1,6 @@
 # KOR-ADR-020 · Compose operations before execution
 
-**Accepted direction for exploration, testing and implementation.** This extends [KOR-ADR-019](contribution.md) under the [ten founding laws](../../VISION.md#ten-founding-laws). The [implementation mandates](../plans/operations.md) identify the proofs still owed. The Rust below is proposed syntax. Exact signatures, execution strategies and any change to Core remain open.
+**Accepted direction for exploration, testing and implementation.** This extends [KOR-ADR-019](contribution.md) under the [ten founding laws](../../VISION.md#ten-founding-laws). The [implementation mandates](../plans/operations.md) set out the experiments. The [first implementation](../study/scoped-operations/README.md) supports the Data calls and prepared previews below. The longer image pipeline remains a sketch.
 
 ## Start with the operator's request
 

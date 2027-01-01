@@ -1,0 +1,486 @@
+#![forbid(unsafe_code)]
+
+use futures_executor::block_on;
+use futures_lite::{StreamExt, future::poll_once, stream::iter};
+use kor::{
+    App, Module, Scope,
+    linqr::{ScopeExt, policy::Policy},
+    prelude::*,
+};
+use kor_data::{
+    Database, Databases, Error, ReadRows, Record, Store, WriteQuery, manage, records, stream,
+    transaction,
+};
+use kor_data_relational::{Adapter, Column, Error as SqlError, Session, Value};
+use kor_data_sqlite::sqlite;
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
+
+type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
+const HOME: Store = Store::named("home");
+const COLD: Store = Store::named("cold");
+const WIDTH: usize = 4096;
+
+#[entity]
+struct Packet {
+    id: i64,
+    body: String,
+}
+
+fn packet(id: i64) -> Packet {
+    Packet {
+        id,
+        body: "x".repeat(WIDTH),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stop {
+    Slow,
+    Compare,
+    Read(usize),
+    Write,
+    LostProducer,
+    LostReply,
+}
+
+// The gate controls the native worker. The caller can still cancel its future.
+struct Probe {
+    stop: Stop,
+    paused: AtomicBool,
+    resume: AtomicBool,
+    sessions: AtomicUsize,
+    opens: AtomicUsize,
+    produced: AtomicUsize,
+    committed: AtomicUsize,
+    peak: AtomicUsize,
+}
+
+fn wait(mut ready: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !ready() {
+        assert!(start.elapsed() < Duration::from_secs(15), "stalled worker");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+impl Probe {
+    fn pause(&self) {
+        self.paused.store(true, SeqCst);
+        wait(|| self.resume.load(SeqCst));
+    }
+}
+
+struct Measured {
+    session: Box<dyn Session>,
+    probe: Arc<Probe>,
+}
+
+impl Drop for Measured {
+    fn drop(&mut self) {
+        self.probe.sessions.fetch_sub(1, SeqCst);
+    }
+}
+
+impl Session for Measured {
+    fn scan(
+        &mut self,
+        sql: &str,
+        params: &[Value],
+        emit: &mut dyn FnMut(Vec<Value>) -> bool,
+    ) -> Result<(), SqlError> {
+        let p = &self.probe;
+        self.session.scan(sql, params, &mut |row| {
+            let [Value::I64(_), Value::Text(body)] = row.as_slice() else {
+                panic!("unexpected row")
+            };
+            assert_eq!(body.len(), WIDTH);
+            let n = p.produced.fetch_add(1, SeqCst) + 1;
+            let pending = n - p.committed.load(SeqCst);
+            p.peak.fetch_max(pending, SeqCst);
+            if p.stop == Stop::Read(n) {
+                p.pause();
+            }
+            if n == 3 && p.stop == Stop::LostProducer {
+                // Simulate losing the worker without a terminal message.
+                std::panic::resume_unwind(Box::new("producer stopped"));
+            }
+            emit(row)
+        })
+    }
+
+    fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
+        let p = &self.probe;
+        // Both files are provisioned before the scan starts.
+        if sql != "COMMIT" || p.produced.load(SeqCst) == 0 {
+            return self.session.execute(sql, params);
+        }
+        let write = p.committed.load(SeqCst) + 1;
+        if (p.stop == Stop::Slow && write == 1) || (p.stop == Stop::Write && write == 2) {
+            p.pause();
+        }
+        let result = self.session.execute(sql, params)?;
+        p.committed.fetch_add(1, SeqCst);
+        if write == 2 && p.stop == Stop::LostReply {
+            return Err(SqlError::Unavailable);
+        }
+        Ok(result)
+    }
+
+    fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
+        self.session.query(sql, params)
+    }
+
+    fn columns(&mut self, table: &str) -> Result<Vec<Column>, SqlError> {
+        self.session.columns(table)
+    }
+
+    fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, SqlError> {
+        self.session.unique_keys(table)
+    }
+}
+
+fn host() -> Test<App> {
+    let adapter = Adapter::new("measured", 1, |settings| {
+        let probe = Scope::get::<Probe>().map_err(Error::Scope)?;
+        Ok(sqlite(settings.address()).wrap_sessions(move |session| {
+            probe.sessions.fetch_add(1, SeqCst);
+            probe.opens.fetch_add(1, SeqCst);
+            Measured {
+                session,
+                probe: probe.clone(),
+            }
+        }))
+    })
+    // Each run owns two new files under a private directory.
+    .locations("sqlite", |s| Some(s.address().to_owned()), |a, b| a != b);
+    let mut model = manage::<Packet>();
+    model.accept(&adapter);
+    let builder = App::builder()
+        .with(Module::from(adapter))
+        .with(kor_data::module());
+    Ok(model.install(builder).build()?)
+}
+
+fn exercise(stop: Stop, count: usize, expected: usize) -> Test {
+    let dir = p1_relational::scratch()?;
+    let home = dir.path().join("source.sqlite");
+    let cold = dir.path().join("target.sqlite");
+    let app = host()?;
+    let db = app.run(|db: &Databases| db.clone())?;
+    let probe = Probe {
+        stop,
+        paused: false.into(),
+        resume: false.into(),
+        sessions: 0.into(),
+        opens: 0.into(),
+        produced: 0.into(),
+        committed: 0.into(),
+        peak: 0.into(),
+    };
+    let p = block_on(
+        app.scope(async {
+            for (name, file) in [(HOME, &home), (COLD, &cold)] {
+                db.add(
+                    Database::new("measured", file.to_string_lossy())
+                        .named(name.clone())
+                        .create_if_missing(),
+                )?;
+                assert!(Packet::all().with(name).await?.is_empty());
+            }
+            Test::Ok(Scope::get::<Probe>()?)
+        })
+        .with(probe),
+    )??;
+    let version = block_on(sqlite(&home).run(move |s| {
+        s.execute(
+            "WITH RECURSIVE ids(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM ids WHERE i < ?1)
+            INSERT INTO packets (__kor_revision, id, body) SELECT 1, i, ?2 FROM ids",
+            &[Value::I64(count as i64), Value::Text(packet(0).body)],
+        )?;
+        s.query("SELECT sqlite_version()", &[])
+    }))?;
+    let copy = Packet::query(|p| p.id > 0)
+        .order_by(|p| p.id)
+        .with(HOME)
+        .insert()
+        .with(COLD);
+    let mut job = Box::pin(app.scope(copy));
+    p.opens.store(0, SeqCst);
+    let started = Instant::now();
+    match stop {
+        Stop::Compare => {
+            assert_eq!(block_on(job)??, count);
+            eprintln!(
+                "rows={count} managed={:?} sessions={}",
+                started.elapsed(),
+                p.opens.load(SeqCst)
+            );
+            compare_native(&home, &dir.path().join("export.sqlite"), count)?;
+        }
+        Stop::LostReply | Stop::LostProducer => {
+            let error = block_on(job)?.unwrap_err();
+            if stop == Stop::LostReply {
+                assert!(matches!(error.reason, Error::UnknownCommit));
+                assert_eq!(error.confirmed, 1);
+            } else {
+                assert!(matches!(error.reason, Error::Unavailable));
+                assert_eq!(error.confirmed, 2);
+            }
+        }
+        _ => {
+            wait(|| {
+                if let Some(done) = block_on(poll_once(&mut job)) {
+                    panic!("operation finished before pause: {done:?}");
+                }
+                p.paused.load(SeqCst) && (stop != Stop::Read(2) || p.committed.load(SeqCst) == 1)
+            });
+            if stop == Stop::Slow {
+                let first = started.elapsed();
+                // Give the producer time to get ahead. A stricter cursor
+                // that does no read-ahead at all is also acceptable.
+                std::thread::sleep(Duration::from_millis(20));
+                let before = p.produced.load(SeqCst);
+                p.resume.store(true, SeqCst);
+                assert!(before < count, "collected before the first write");
+                assert_eq!(block_on(job)??, count);
+                let peak = p.peak.load(SeqCst);
+                eprintln!(
+                    "{version:?} rows={count} first={first:?} elapsed={:?} before={before} peak={peak} bytes={}",
+                    started.elapsed(),
+                    peak * (WIDTH + 8)
+                );
+                assert!(peak <= 3, "producer ran {peak} rows ahead");
+                assert_eq!(p.produced.load(SeqCst), count);
+            } else {
+                drop(job);
+                p.resume.store(true, SeqCst);
+            }
+        }
+    }
+    wait(|| p.sessions.load(SeqCst) == 0);
+    assert_eq!(p.committed.load(SeqCst), expected);
+    verify(&home, 0, count)?;
+    verify(&cold, 1, expected)?;
+    dir.close()?;
+    Ok(())
+}
+
+fn verify(file: &Path, first: i64, last: usize) -> Test {
+    let rows = block_on(sqlite(file).run(move |s| {
+        s.execute("BEGIN EXCLUSIVE", &[])?;
+        let result = s.query(
+            "SELECT count(*), count(*) FILTER (WHERE id BETWEEN ?1 AND ?2 AND body = ?3) FROM packets",
+            &[Value::I64(first), Value::I64(last as i64), Value::Text(packet(0).body)])?;
+        s.rollback()?;
+        Ok(result)
+    }))?;
+    assert_eq!(rows, [vec![Value::I64(last as i64 + 1 - first); 2]]);
+    Ok(())
+}
+
+#[test]
+fn a_slow_writer_bounds_native_production() -> Test {
+    exercise(Stop::Slow, 16, 16)
+}
+
+#[test]
+fn a_slow_writer_bounds_native_production_at_32_times_the_size() -> Test {
+    exercise(Stop::Slow, 512, 512)
+}
+
+#[test]
+#[ignore = "larger local working set sample"]
+fn a_slow_writer_bounds_native_production_with_16_mib_of_text() -> Test {
+    exercise(Stop::Slow, 4096, 4096)
+}
+
+// A solution can authorize this particular export into a plain, private
+// table. A failed set insert makes a different promise from the managed copy.
+fn compare_native(home: &Path, file: &Path, count: usize) -> Test {
+    let export = sqlite(file);
+    let source = Value::Text(home.to_string_lossy().into_owned());
+    const INSERT: &str = "INSERT INTO main.packets (id, body)
+        SELECT id, body FROM origin.packets WHERE id > 0 ORDER BY id";
+    let attach = move |s: &mut dyn Session| {
+        s.execute(
+            "ATTACH DATABASE ?1 AS origin",
+            std::slice::from_ref(&source),
+        )
+    };
+    block_on(async {
+        export
+            .run(|s| {
+                s.execute(
+                    "CREATE TABLE packets(id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT",
+                    &[],
+                )?;
+                Ok(())
+            })
+            .await?;
+        let timer = Instant::now();
+        let first = attach.clone();
+        let copied = export
+            .run(move |s| {
+                first(s)?;
+                s.execute(INSERT, &[])
+            })
+            .await?;
+        assert_eq!(copied, count as u64);
+        eprintln!("native={:?}", timer.elapsed());
+        let timer = Instant::now();
+        for _ in 0..count {
+            export.run(|_| Ok(())).await?;
+        }
+        eprintln!("empty sessions={count} elapsed={:?}", timer.elapsed());
+        Test::Ok(())
+    })?;
+    verify(file, 1, count)?;
+    // Occupying key 2 rolls back even the first insert in a single statement.
+    block_on(export.run(move |s| {
+        s.execute("DELETE FROM packets WHERE id != 2", &[])?;
+        attach(s)?;
+        assert_eq!(s.execute(INSERT, &[]), Err(SqlError::Unique));
+        Ok(())
+    }))?;
+    verify(file, 2, 2)
+}
+
+#[test]
+#[ignore = "local SQLite comparison without a slow writer"]
+fn compare_plain_export_and_managed_copy() -> Test {
+    for n in [16, 512] {
+        exercise(Stop::Compare, n, n)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn cancelling_releases_both_files_and_cannot_recall_a_submitted_write() -> Test {
+    exercise(Stop::Read(1), 16, 0)?;
+    exercise(Stop::Read(2), 16, 1)?;
+    exercise(Stop::Write, 16, 2)
+}
+
+#[test]
+fn a_lost_producer_or_reply_cannot_report_success() -> Test {
+    exercise(Stop::LostProducer, 16, 2)?;
+    exercise(Stop::LostReply, 16, 2)
+}
+
+fn ordinary(dir: &Path) -> Test<App> {
+    let file = |name: Store| {
+        Database::new("sqlite", dir.join(name.name()).to_string_lossy())
+            .named(name)
+            .create_if_missing()
+    };
+    let policy =
+        Policy::<Packet>::new().must("positive", "Expected a positive key", |p| p.id > 0)?;
+    Ok(kor::app!(using = [manage::<Packet>()])?
+        .with(policy)
+        .with(file(HOME))
+        .with(file(COLD))
+        .build()?)
+}
+
+#[test]
+fn streams_honor_validation_and_stop_on_the_first_failed_item() -> Test {
+    let dir = p1_relational::scratch()?;
+    let app = ordinary(dir.path())?;
+    block_on(app.scope(async {
+        let error = records([packet(1), packet(-2), packet(3)])
+            .save()
+            .with(COLD)
+            .await
+            .unwrap_err();
+        assert_eq!(error.confirmed, 1);
+        assert!(matches!(error.reason, Error::Rejected(codes) if codes == ["positive"]));
+        let input = iter([Ok(packet(2)), Err(Error::Decode), Ok(packet(3))]);
+        let error = stream(input).insert().with(COLD).await.unwrap_err();
+        assert_eq!(error.confirmed, 1);
+        assert!(matches!(error.reason, Error::Decode));
+        let rows: Vec<Packet> = Packet::all().with(COLD).await?;
+        assert_eq!(rows.len(), 2);
+        let result = transaction(async {
+            Packet::all()
+                .with(COLD)
+                .save()
+                .with(HOME)
+                .await
+                .map_err(|e| e.reason)
+        })
+        .await;
+        assert!(matches!(result, Err(Error::SplitTransaction)));
+        Test::Ok(())
+    }))??;
+    assert!(!dir.path().join(HOME.name()).exists());
+    verify(&dir.path().join(COLD.name()), 1, 2)
+}
+
+#[test]
+fn mandatory_visibility_applies_before_a_conflict_stops_the_copy() -> Test {
+    let dir = p1_relational::scratch()?;
+    let app = ordinary(dir.path())?;
+    block_on(app.scope(async {
+        records((1..=5).map(packet)).insert().with(HOME).await?;
+        packet(3).insert().with(COLD).await?;
+        let visible = Packet::records().seal(&Packet::rule(|p| p.id > 1));
+        let stopped = visible
+            .query(|p| p.id < 5)
+            .order_by(|p| p.id)
+            .with(HOME)
+            .insert()
+            .with(COLD)
+            .await
+            .unwrap_err();
+        assert!(matches!(stopped.reason, Error::Conflict));
+        assert_eq!(stopped.confirmed, 1);
+        Test::Ok(())
+    }))??;
+    verify(&dir.path().join(HOME.name()), 1, 5)?;
+    verify(&dir.path().join(COLD.name()), 2, 3)
+}
+
+#[test]
+fn a_changed_default_cannot_redirect_remaining_writes() -> Test {
+    let dir = p1_relational::scratch()?;
+    let app = ordinary(dir.path())?;
+    let db = app.run(|db: &Databases| db.clone())?;
+    db.set_default(HOME)?;
+    let rows = iter((1..=3).map(move |id| {
+        if id == 2 {
+            db.set_default(COLD)?;
+        }
+        Ok(packet(id))
+    }));
+    let error = block_on(app.scope(stream(rows).save()))?.unwrap_err();
+    assert!(matches!(error.reason, Error::RouteChanged));
+    assert_eq!(error.confirmed, 1);
+    assert!(!dir.path().join(COLD.name()).exists());
+    verify(&dir.path().join(HOME.name()), 1, 1)
+}
+
+#[test]
+fn an_open_reader_cannot_deliver_buffered_records_to_another_host() -> Test {
+    let dir = p1_relational::scratch()?;
+    let app = ordinary(dir.path())?;
+    let other = ordinary(dir.path())?;
+    block_on(async {
+        app.scope(records((1..=8).map(packet)).insert().with(HOME))
+            .await??;
+        let mut rows = Packet::query(|p| p.id > 0).order_by(|p| p.id).rows();
+        assert_eq!(app.scope(rows.try_next()).with(HOME).await??.unwrap().id, 1);
+        assert!(matches!(
+            other.scope(rows.try_next()).with(HOME).await?,
+            Err(Error::RouteChanged)
+        ));
+        Test::Ok(())
+    })?;
+    verify(&dir.path().join(HOME.name()), 1, 8)
+}

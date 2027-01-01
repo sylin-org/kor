@@ -30,7 +30,7 @@ pub trait DatabaseProvider: Send + Sync + 'static {
         name
     }
     /// Supply an administrative view without acquiring a writer or provisioning.
-    fn catalog<T: Entity>(_binding: Self::Binding<T>) -> Result<Box<dyn Catalog<T>>, Error> {
+    fn catalog<T: Entity>(_binding: Arc<Self::Binding<T>>) -> Result<Arc<dyn Catalog<T>>, Error> {
         Err(Error::IncompleteCoverage)
     }
     fn provision<T: Entity>(
@@ -59,6 +59,22 @@ pub struct Adapter<D> {
     id: &'static str,
     priority: i32,
     configure: fn(&Settings) -> Result<D, Error>,
+    #[cfg(feature = "store")]
+    location: Option<DescribeLocation>,
+}
+
+#[cfg(feature = "store")]
+type DescribeLocation = (
+    &'static str,
+    fn(&Settings) -> Option<String>,
+    fn(&str, &str) -> bool,
+);
+
+#[cfg(feature = "store")]
+struct Physical {
+    space: &'static str,
+    coordinate: String,
+    separate: fn(&str, &str) -> bool,
 }
 
 impl<D: DatabaseProvider> Adapter<D> {
@@ -71,7 +87,25 @@ impl<D: DatabaseProvider> Adapter<D> {
             id,
             priority,
             configure,
+            #[cfg(feature = "store")]
+            location: None,
         }
+    }
+
+    /// Distinguish two independently opened stores for simultaneous reads
+    /// and writes. Capture a stable, credential-free coordinate at configuration.
+    /// Return false when aliases cannot be ruled out.
+    #[cfg(feature = "store")]
+    /// Use the same storage space for all wrappers of one engine. Two
+    /// different spaces declare that their physical assets cannot alias.
+    pub fn locations(
+        mut self,
+        space: &'static str,
+        identify: fn(&Settings) -> Option<String>,
+        separate: fn(&str, &str) -> bool,
+    ) -> Self {
+        self.location = Some((space, identify, separate));
+        self
     }
 }
 
@@ -82,6 +116,8 @@ struct Provider {
     id: &'static str,
     priority: i32,
     configure: Box<Configure>,
+    #[cfg(feature = "store")]
+    location: Option<DescribeLocation>,
 }
 
 impl<D: DatabaseProvider> From<Adapter<D>> for Module {
@@ -91,6 +127,8 @@ impl<D: DatabaseProvider> From<Adapter<D>> for Module {
             id: adapter.id,
             priority: adapter.priority,
             configure: Box::new(move |settings| Ok(Box::new(configure(settings)?))),
+            #[cfg(feature = "store")]
+            location: adapter.location,
         }))))
     }
 }
@@ -273,10 +311,27 @@ pub struct Resource {
     pub partition: Partition,
 }
 
-pub(super) struct Destination {
+type CatalogView<T> = dyn Fn() -> Result<Arc<dyn Catalog<T>>, Error> + Send + Sync;
+
+pub(super) struct Destination<T: HasKey> {
     pub store: Arc<Store>,
     provider: &'static str,
     name: Option<Arc<str>>,
+    catalog: Box<CatalogView<T>>,
+    #[cfg(feature = "store")]
+    physical: Option<Arc<Physical>>,
+}
+
+#[cfg(feature = "store")]
+impl<T: HasKey> Destination<T> {
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        let (Some(a), Some(b)) = (&self.physical, &other.physical) else {
+            return true;
+        };
+        a.space == b.space
+            && (!(a.separate)(&a.coordinate, &b.coordinate)
+                || !(b.separate)(&a.coordinate, &b.coordinate))
+    }
 }
 
 /// Inspect the same binding as a record operation without provisioning it.
@@ -293,15 +348,20 @@ pub fn resource<T: HasKey>() -> Result<Resource, Error> {
     })
 }
 
+type BindingSlot = Arc<Mutex<Option<Arc<Handle>>>>;
+type Bound<T, D> = (Arc<<D as DatabaseProvider>::Binding<T>>, Destination<T>);
+
 struct Instance {
     identity: Arc<Store>,
+    #[cfg(feature = "store")]
+    physical: Option<Arc<Physical>>,
     provider: &'static str,
     priority: i32,
     handle: Box<Handle>,
     create: bool,
     owner: Option<(&'static str, String)>,
     // Keep one live binding per resource and model for reads and edits.
-    sources: Mutex<HashMap<(TypeId, String), Arc<Handle>>>,
+    sources: Mutex<HashMap<(TypeId, String), BindingSlot>>,
     // A short identifier can lose a namespace. Two model layouts must never
     // silently acquire the same name on one configured instance.
     names: Mutex<HashMap<Arc<str>, (TypeId, String)>>,
@@ -311,9 +371,9 @@ impl Instance {
     fn binding<T: Entity, D: DatabaseProvider>(
         &self,
         partition: &Partition,
-    ) -> Result<(D::Binding<T>, Destination), Error> {
+    ) -> Result<Bound<T, D>, Error> {
         let driver = self.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
-        let binding = driver.bind::<T>(partition)?;
+        let binding = Arc::new(driver.bind::<T>(partition)?);
         let name = D::identifier::<T>(&binding, partition)?.map(Arc::<str>::from);
         if let Some(name) = &name {
             let key = (TypeId::of::<T>(), partition.suffix().to_owned());
@@ -323,12 +383,16 @@ impl Instance {
                 return Err(Error::NameCollision);
             }
         }
+        let shared = binding.clone();
         Ok((
             binding,
             Destination {
                 store: self.identity.clone(),
                 provider: self.provider,
                 name,
+                catalog: Box::new(move || D::catalog::<T>(shared.clone())),
+                #[cfg(feature = "store")]
+                physical: self.physical.clone(),
             },
         ))
     }
@@ -418,6 +482,14 @@ impl Databases {
         }
         let instance = Instance {
             identity: Arc::new(location.name.clone()),
+            #[cfg(feature = "store")]
+            physical: provider.location.and_then(|(space, identify, separate)| {
+                Some(Arc::new(Physical {
+                    space,
+                    coordinate: identify(&location.settings)?,
+                    separate,
+                }))
+            }),
             names: Mutex::default(),
             provider: provider.id,
             priority: provider.priority,
@@ -476,13 +548,7 @@ impl<T: Entity> Offer<T> for Module {
 
 impl<T: Entity, D: DatabaseProvider> Offer<T> for Adapter<D> {
     fn offer(&self, model: &mut Model<T>) {
-        model.bind.insert(
-            self.id,
-            Factory {
-                open: bind::<T, D>,
-                catalog: |db, partition| D::catalog::<T>(db.binding::<T, D>(partition)?.0),
-            },
-        );
+        model.bind.insert(self.id, Factory { open: bind::<T, D> });
     }
 }
 
@@ -490,14 +556,12 @@ type Build<B> = fn(&Instance, &Partition) -> Result<B, Error>;
 
 struct Factory<T: HasKey> {
     open: Build<Arc<Source<T>>>,
-    catalog: Build<Box<dyn Catalog<T>>>,
 }
 fn bind<T: Entity, D: DatabaseProvider>(
     db: &Instance,
     partition: &Partition,
 ) -> Result<Arc<Source<T>>, Error> {
     let (binding, destination) = db.binding::<T, D>(partition)?;
-    let binding = Arc::new(binding);
     let mut source = Source {
         database: Some(destination),
         read: binding.clone(),
@@ -621,20 +685,28 @@ impl<T: HasKey> Model<T> {
 
     fn source(&self, instance: &Instance, partition: &Partition) -> Result<Arc<Source<T>>, Error> {
         let key = (TypeId::of::<T>(), partition.suffix().to_owned());
-        let cached = instance.sources.lock().unwrap().get(&key).cloned();
-        let erased = match cached {
-            Some(source) => source,
+        // Serialize first binding per physical key only. A failed bind leaves
+        // the slot empty. Never call the family under the inventory lock.
+        let slot = instance
+            .sources
+            .lock()
+            .unwrap()
+            .entry(key)
+            .or_default()
+            .clone();
+        let mut cached = slot.lock().unwrap();
+        let erased = match &*cached {
+            Some(source) => source.clone(),
             None => {
                 let bind = self
                     .bind
                     .get(instance.provider)
                     .ok_or(Error::Incompatible)?;
                 // A family sees only the layout. It must not retain the first
-                // caller's residual field values or run under the cache lock.
-                let source = (bind.open)(instance, &partition.shape())?;
-                let mut sources = instance.sources.lock().unwrap();
-                // Keep a losing binding alive until the lock has been released.
-                sources.entry(key).or_insert_with(|| source.clone()).clone()
+                // caller's residual field values.
+                let source: Arc<Handle> = (bind.open)(instance, &partition.shape())?;
+                *cached = Some(source.clone());
+                source
             }
         };
         erased

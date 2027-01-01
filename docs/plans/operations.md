@@ -2,7 +2,7 @@
 
 [KOR-ADR-020](../architecture/operations.md) · [Contributor epic](contributors.md) · [Recurring review](delivery.md#recurring-architectural-review) · [Checks](../../CONTRIBUTING.md#rust-checks)
 
-**Mandates for the next implementation.** The direction is approved. These are open experiments and acceptance criteria. No proposed API or result below has been verified by this plan. Deliver the smallest reusable contracts that pass the tests, including independent authors and real providers. Record observations and rejected approaches alongside each result.
+**Implementation mandates.** The direction is approved. The [first implementation and review](../study/scoped-operations/README.md) records what passed on real providers, what was rejected and what remains open. The questions and candidate APIs below describe the original investigation. Use the [Data guide](../../pillars/kor-data/README.md#compose-a-read-and-a-write) and [Media guide](../../pillars/kor-media/README.md) for the current calls.
 
 ## Starting evidence
 

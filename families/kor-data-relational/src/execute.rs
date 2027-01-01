@@ -71,6 +71,49 @@ impl<T: HasKey> Read<T> for Table<T> {
         })
     }
 
+    fn scan(
+        &self,
+        scope: &ReadScope<'_, T>,
+        question: &dyn Selection<T>,
+        whole: bool,
+    ) -> Result<kor_data::provider::Cursor, kor_data::Error> {
+        if kor_data::provider::in_transaction() {
+            return Err(kor_data::Error::SplitTransaction);
+        }
+        let partition = scope.partition;
+        let db = self.db.clone();
+        let dialect = db.dialect();
+        let layout = self.partition_layout(partition, scope.rows.is_some())?;
+        let (plan, params) = read::lower(
+            layout
+                .has_tenant()
+                .then_some(partition.tenant.unwrap_or_default().0),
+            scope.rows,
+            scope.visible,
+            question,
+            Fetch::All,
+            whole,
+        )?;
+        let stmt = compile::<T>(&layout, &plan, &params, dialect, whole, &partition.keys)?;
+        kor_data::provider::cursor(move |emit| {
+            let mut session = (db.open)(db.owner.as_deref(), crate::Access::ReadOnly)?;
+            layout.verify(session.as_mut())?;
+            let mut failed = None;
+            session.scan(&stmt.sql, &stmt.params, &mut |row| match observe(
+                row,
+                &stmt.outputs,
+                dialect,
+            ) {
+                Ok(row) => emit(row),
+                Err(error) => {
+                    failed = Some(error);
+                    false
+                }
+            })?;
+            failed.map_or(Ok(()), Err)
+        })
+    }
+
     fn read_many(
         &self,
         scope: &ReadScope<'_, T>,

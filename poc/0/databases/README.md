@@ -40,6 +40,8 @@ let earlier = with(partition("archive"), Note::require(7)).await?;
 
 A deployment contributor can add a market or language independently. The container test uses one mapping across a shared table, separate tables and a [database assigned to one customer](../../../families/kor-data-relational/README.md#assign-an-empty-database). Those choices belong to the host in this prototype.
 
+The [layout probe](../../../docs/study/scoped-operations/layout.md) counts physical name renders, reader calls and provider opens across saves, preparation and verification on SQLite and MongoDB.
+
 Run the checks from the repository root. The second command makes PostgreSQL available only to a test helper. The last command needs the [disposable PostgreSQL instance](../../../scripts/check_postgres.py).
 
 ```sh

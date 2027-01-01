@@ -1,7 +1,11 @@
 //! Contracts for a contributor that supplies managed records.
 
 #[cfg(feature = "store")]
+mod cursor;
+#[cfg(feature = "store")]
 pub mod managed;
+#[cfg(feature = "store")]
+pub use cursor::{Cursor, cursor};
 
 use linqr::capture::LeafTerm;
 use linqr::exec::{After, Answer};
@@ -194,6 +198,18 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
         fetch: Fetch,
         whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>>;
+
+    /// Stream this selection with bounded buffering. Refuse when native
+    /// iteration is unavailable. A collected read cannot implement this contract.
+    #[cfg(feature = "store")]
+    fn scan(
+        &self,
+        _scope: &ReadScope<'_, T>,
+        _question: &dyn Selection<T>,
+        _whole: bool,
+    ) -> Result<Cursor, Error> {
+        Err(Error::Incompatible)
+    }
 
     /// One observation per matching identity, in one snapshot. The combined
     /// question covers every distinct key. A provider that splits the work

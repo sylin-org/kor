@@ -11,10 +11,11 @@ publish.workspace = true
 [features]
 watch = ["kor/watch", "dep:futures-lite"]
 blob = ["kor/entity"]
-store = ["dep:linqr-store"]
+store = ["dep:linqr-store", "dep:futures-lite", "dep:async-channel"]
 guard = ["linqr/guard"]
 
 [dependencies]
+async-channel = { version = "2", optional = true }
 futures-lite = { version = "2", optional = true }
 linqr-store = { version = "=0.4.2", default-features = false, optional = true }
 kor = { path = "../../core/kor", default-features = false, features = ["policy"] }

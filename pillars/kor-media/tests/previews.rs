@@ -105,3 +105,25 @@ fn each_installed_limit_needs_its_own_fact_and_can_constrain_the_result() -> Tes
     }
     Ok(())
 }
+
+#[test]
+fn a_failed_new_limit_does_not_replace_or_reuse_an_earlier_choice() -> Test {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let width = Arc::new(AtomicU32::new(640));
+    let app = App::builder()
+        .with(previews::module())
+        .with(FAILING)
+        .with(limit(|size: &Arc<AtomicU32>| size.load(Ordering::Relaxed)))
+        .context(width.clone())
+        .build()?;
+    let prepare = app.bind(|p: &Previews| p.prepare(Preview::default()))?;
+    let fixed = prepare.run()?;
+    width.store(0, Ordering::Relaxed);
+    assert!(matches!(prepare.run(), Err(Error::ZeroSize)));
+    width.store(320, Ordering::Relaxed);
+    assert_eq!(prepare.run()?.decision().max_side, 320);
+    assert_eq!(fixed.decision().max_side, 640);
+    Ok(())
+}

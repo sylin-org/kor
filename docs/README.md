@@ -16,7 +16,7 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 
 ## Plans and verification
 
-The [contributor epic](plans/contributors.md) records the first implementation and its limits. The [next mandates](plans/operations.md) cover scoped operations, layered decisions, asset isolation, streaming and independent authors in Data and Media.
+The [contributor epic](plans/contributors.md) records the first implementation and its limits. The [scoped operations study](study/scoped-operations/README.md) follows the [implementation mandates](plans/operations.md) through Data, Media and Storage, with provider results, failure cases and remaining costs.
 
 [Foundation](plans/foundation.md) starts with [one host](plans/f0-root-scope.md). The [prototype](plans/prototype.md) asks how far independent frameworks can compose. The [delivery plan](plans/delivery.md) lists the remaining questions and the [recurring review](plans/delivery.md#recurring-architectural-review). A milestone records an experiment. A past result alone cannot establish the current build status.
 

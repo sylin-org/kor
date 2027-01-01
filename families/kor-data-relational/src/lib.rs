@@ -64,6 +64,15 @@ pub enum Error {
 pub trait Session {
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error>;
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error>;
+    /// Deliver rows as they arrive. Stop when the consumer drops demand.
+    fn scan(
+        &mut self,
+        _sql: &str,
+        _params: &[Value],
+        _emit: &mut dyn FnMut(Vec<Value>) -> bool,
+    ) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
     fn columns(&mut self, table: &str) -> Result<Vec<Column>, Error>;
 
     /// The ordered columns of each non-primary unique index. Refuse
@@ -107,8 +116,9 @@ impl kor_data::provider::Database for Database {
     ) -> Result<Self::Binding<T>, kor_data::Error> {
         let mut db = self.clone();
         db.owner = partition.owner().map(Arc::from);
-        let table = db.table::<T>()?;
-        table.partition_layout(partition, kor_data::retains::<T>()?)?;
+        let mut table = db.table::<T>()?;
+        table.layout = table.partition_layout(partition, kor_data::retains::<T>()?)?;
+        table.bound = Some(Box::new(partition.clone()));
         Ok(table)
     }
 
@@ -116,7 +126,8 @@ impl kor_data::provider::Database for Database {
         binding: &Self::Binding<T>,
         partition: &kor_data::provider::Partition,
     ) -> Result<Option<String>, kor_data::Error> {
-        partition.relation(binding.name(), binding.fixed).map(Some)
+        let layout = binding.partition_layout(partition, kor_data::retains::<T>()?)?;
+        Ok(Some(layout.name.clone()))
     }
 
     fn identifier_key(&self, name: Arc<str>) -> Arc<str> {
@@ -127,9 +138,9 @@ impl kor_data::provider::Database for Database {
     }
 
     fn catalog<T: kor_data::Entity>(
-        binding: Self::Binding<T>,
-    ) -> Result<Box<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
-        Ok(Box::new(binding))
+        binding: Arc<Self::Binding<T>>,
+    ) -> Result<Arc<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
+        Ok(binding)
     }
 
     async fn provision<T: kor_data::Entity>(
