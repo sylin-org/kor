@@ -6,15 +6,17 @@ Suppose you've written a Rust method that says which support tickets need attent
 
 That's the experience we're designing for KoR. It also gives the person writing the reporting crate a way to work with rules from applications they've never seen.
 
-## What you can try today
+## Explore the Prelude experiments
 
-- [Run a function](core/kor/README.md#run-a-rust-function), [connect modules](core/kor/README.md#bind-a-consumer) and [ask what would break if you removed one](core/kor/README.md#ask-about-a-change).
+**Prelude status.** The examples point to experiments in this workspace. Data is partway through a redesign. Treat the provider examples as source to inspect until the [pending checks](docs/study/2027-01-01-architecture-review/handoff.md#verification-gaps) are resolved.
+
+- [Run a function](core/kor/README.md#run-a-rust-function), [connect modules](core/kor/README.md#bind-a-consumer) and [inspect its declared consumers](core/kor/README.md#ask-about-a-change).
 - [Assign a ticket](poc/0/domain/tests/support.rs) before you have a database. [Mark a field](core/kor/README.md#mark-a-field-for-a-delivery-contributor) and keep control of the text you write.
-- [Give a Todo an identity](core/kor/README.md#give-a-model-an-identity). Save it on [SQLite or PostgreSQL](poc/0/relational/README.md) or [MongoDB](poc/0/document/README.md). [Protect the last slot](families/kor-data-relational/README.md#protect-the-last-slot) when two people claim it at once.
+- [Give a Todo an identity](core/kor/README.md#give-a-model-an-identity). Compare how [SQLite and PostgreSQL](poc/0/relational/README.md) and [MongoDB](poc/0/document/README.md) handle a save. See how a staffing application asks to [protect the last slot](families/kor-data-relational/README.md#protect-the-last-slot) when two people claim it at once.
 - [Watch a queue](poc/0/live/README.md) and [prepare previews](poc/0/previews/README.md). Close the queue. The worker still has a job to do.
 - [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md), [find similar colors](poc/0/colors/README.md) or [search a caption](poc/0/captions/README.md).
 
-These are working Prelude experiments. The support story below also shows proposed syntax for subscriptions, reporting and serving an application.
+The support story below also shows proposed syntax for subscriptions, reporting and serving an application.
 
 [Build and test KoR](CONTRIBUTING.md#rust-checks) · [Start with a Todo](docs/guides/support.md#save-a-todo) · [Build a capability](#build-something-another-team-can-use) · [Vision](VISION.md) · [Documentation](docs/README.md)
 
@@ -76,11 +78,11 @@ let facts = app.explain();
 println!("{}", facts.why("mail/relay")?);
 ```
 
-If you take that relay away, which teams lose their last route? `facts.without("mail/relay")?` follows the choices the app already made. [Explore the answer with LinqR](core/kor/README.md#explain-what-is-running) without opening a connection or running a health check.
+If you take that relay away, which declared consumers lose their last route? `facts.without("mail/relay")?` follows the choices the app already made. [Explore the answer with LinqR](core/kor/README.md#explain-what-is-running) without opening a connection or running a health check.
 
 ## Save the first ticket
 
-Declare the [support model](poc/0/domain/src/support.rs) and work with tickets in memory. When you want to keep them, [choose SQLite or PostgreSQL](poc/0/relational/tests/tickets.rs) in the host. Here’s the part a ticket author writes.
+Declare the [support model](poc/0/domain/src/support.rs) and work with tickets in memory. The host in the [relational experiment](poc/0/relational/tests/tickets.rs) supplies a database. The application model stays the same for SQLite and PostgreSQL. Here’s the part a ticket author writes.
 
 ```rust
 use kor::prelude::*;
@@ -103,11 +105,11 @@ let ticket = new!(Ticket {
 }).save().await?;
 ```
 
-If you've used Active Record, this should feel familiar. The ticket gets an ID before the first database call. Saving a new ticket creates the record. You can load it later, edit a field and save again. If someone else got there first, you get a conflict and keep your proposed edit. You can [compare just the subject](pillars/kor-data/README.md#compare-an-edit) with `ticket.compare(&reader, |t| t.subject).await?`.
+KoR gives a new ticket a UUIDv7 identity. You can declare your own key instead. `save` writes the ticket by key in the current scope. If the key is new it creates the record. If the key exists it replaces the stored value. Use `insert` when a duplicate should fail.
 
-You can supply a business key instead. An explicit `.upsert()` asks for replacement when a record already exists. [See what each save means.](docs/architecture/decisions.md#saving-a-value)
+Load the ticket, change its subject and save it again. The result of the read is a `Ticket`. If this editor needs to detect competing edits, that’s a separate [application decision](docs/architecture/ownership.md#who-asked-for-this-behavior).
 
-On SQLite and PostgreSQL, `ticket.delete().await?` removes the ticket you read. Add [Archive](poc/0/archive/README.md) and the same call keeps it for restore. If someone deleted the original and reused its key, your [old copy](pillars/kor-data/README.md#delete-the-record-i-read) can’t delete the replacement.
+`ticket.delete().await?` removes the record by key. An application can add [Archive](poc/0/archive/README.md) to keep deleted tickets for restore.
 
 ## Give the team a live queue
 
@@ -141,7 +143,7 @@ let queue = Ticket::query(|t| t.needs_attention())
 
 To [require an owner](poc/0/domain/src/support.rs) on assigned tickets, mark the check with `#[must]`. A failed save returns the proposed ticket for correction. A contributor can add another requirement without editing this model.
 
-When a second branch opens, both teams can keep their own queue. The host adds `.with(branches::<Ticket>())`. The query stays the same, including when a team only wants `.count().await?`. An [attachment library](poc/0/partitions/README.md) can use that single declaration too. Each team can call its report `report.pdf`.
+When branch is part of the business, give tickets a `branch` field. A team asks for its queue with `Ticket::query(|t| t.branch == user.branch)`. A supervisor can ask about several branches. [Serving another customer](docs/architecture/scope-and-destinations.md) is a separate decision that belongs to the solution's contributors.
 
 The next step in the design is to keep the answer live.
 
@@ -164,20 +166,41 @@ After the save commits, *Webhook retry delay* enters the queue. The writer has n
 
 ## Let the application grow
 
-West uses PostgreSQL. East wants to keep its SQLite file. Both have a ticket 43. The [same running app](poc/0/partitions/README.md#choose-the-database) can serve both teams. Each gets its own answers from the query above. If the store changes while someone is editing, `ticket.save().await?` refuses to overwrite ticket 43 in the other store. The edit is still there.
+A ticket moves from West to East. If area belongs to the business, change `ticket.area` and save. Its identity stays the same.
 
-When two edits belong together, say so in the call.
+Keeping a second copy is a different request. In the [partition experiment](poc/0/partitions/README.md), the same key can identify separate records in separate partitions. The temporary destination applies to the work in the block.
 
 ```rust
-save_together([&mut agent, &mut ticket]).await?;
+use kor_data::{partition, with};
+
+with(partition("archive"), async {
+    ticket.save().await?;
+    Ok(())
+}).await?;
 ```
 
-[The two edits](poc/0/partitions/tests/together.rs) commit together or roll back together. A split across databases fails before either opens. This works today for [plain tracked records](pillars/kor-data/README.md#save-edits-together). The [branch recycle bin](poc/0/partitions/README.md#open-the-branchs-recycle-bin) also works today. [Publishing the supervisor API](docs/plans/delivery.md#the-entitycontroller-test) is planned.
+The original remains where it was. For a transfer, see [scope and destinations](docs/architecture/scope-and-destinations.md).
+
+A [staffing application](poc/0/relational/tests/transaction_limits.rs) uses a different ticket model. Its authors chose to enforce an assignment limit. To release a slot and lower capacity in one commit, they can use ordinary saves.
+
+```rust
+use kor_data::transaction;
+
+transaction(async {
+    ticket.assigned = false;
+    ticket.save().await?;
+    agent.capacity = 0;
+    agent.save().await?;
+    Ok(())
+}).await?;
+```
+
+If the declared limit fails at commit, the database rolls back both changes. The caller still owns the edited Rust values. See [how to handle a recoverable error](pillars/kor-data/README.md#save-edits-together). [Publishing the supervisor API](docs/plans/delivery.md#the-entitycontroller-test) is planned.
 
 | The team needs | What you decide |
 | --- | --- |
 | A supervisor dashboard and an assistant | Publish the ID, subject and priority to supervisors over the web and through the Model Context Protocol (MCP). Keep private correspondence out of both answers. |
-| A draft reply for each new urgent ticket | Choose the rule that starts the work and the model allowed to read the request. A draft based on an outdated description must never overwrite a correction. |
+| A draft reply for each new urgent ticket | Choose the rule that starts the work and the model allowed to read the request. Decide what to do if the customer adds information while the draft is being written. |
 | A night shift that shares the queue | Define how many assignments an agent may hold. A supervisor and a worker competing for the last slot must respect the same limit. |
 | A daily report by branch | Give the reporting contributor the existing rule, the grouping and the audience. |
 
@@ -198,7 +221,7 @@ poster.title = "After Hours".into();
 let proof = poster.render().await?;
 ```
 
-The original picture now has its own catalog entry. The new headline and the proof stay in memory. To save the composition as well, give the app a store for `Poster` and call `poster.save().await?`.
+The original picture now has its own catalog entry. In the [design](docs/architecture/ownership.md#what-changed), an edited picture gets its own identity when saved. The new headline and the proof stay in memory. To save the composition as well, give the app a store for `Poster` and call `poster.save().await?`.
 
 [Marketing](poc/0/marketing/README.md) combines those operations. It renders a page first and saves the original picture. [Press](poc/0/press/README.md) can use the result after the host shuts down.
 
@@ -214,7 +237,7 @@ Our eighth founding law is [make intent executable](VISION.md#make-intent-execut
 
 Apply the same test to the person writing a storage adapter. If the library can already copy an object by reading and writing it, a new store gets that behavior for free. A store that can copy the same object on the server can supply a faster implementation. [Capability families](docs/architecture/capability-families.md) describe how we want that reuse to work across KoR.
 
-Now suppose a gallery gets its own database. Should the author of Marketing have to change how a poster is saved? Our [ninth founding law](VISION.md#open-decisions-in-practice) says the choice should reach every applicable save through Data. [Branch routing](poc/0/partitions/README.md#choose-the-database) already works with explicitly configured stores. Letting the owner add that database while the app runs is a [design requirement](docs/architecture/open-decisions.md#choose-a-provider-and-a-resource).
+Now suppose a gallery gets its own database. Should the author of Marketing have to change how a poster is saved? Our [ninth founding law](VISION.md#open-decisions-in-practice) says the choice should reach every applicable save through Data. The [placement experiment](poc/0/partitions/README.md) uses explicitly configured stores. Letting the owner add that database while the app runs is a [design requirement](docs/architecture/open-decisions.md#choose-a-provider-and-a-resource).
 
 ## Six months later, change one decision
 
@@ -234,7 +257,7 @@ The dashboard and report now include older priority-seven tickets. Only tickets 
 
 ## Explore KoR
 
-- [Vision and nine founding laws](VISION.md#nine-founding-laws) explain what belongs to the author, the contributor and the core.
+- [Vision and ten founding laws](VISION.md#ten-founding-laws) explain what belongs to the author, the contributor and the core.
 - [Documentation](docs/README.md) separates the adopted design, proposed experiments and earlier reviews.
 - [Contributing](CONTRIBUTING.md) explains how to challenge a design with a concrete example. See the [agent guide](AGENTS.md), [Claude entry point](CLAUDE.md) and [compact index](llms.txt) for assisted work.
 

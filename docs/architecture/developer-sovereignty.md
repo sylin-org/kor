@@ -1,10 +1,10 @@
 # Developer sovereignty in KoR
 
-[Nine founding laws](../../VISION.md#nine-founding-laws) · [Amended decision ledger](decisions.md#6-revision-8-decision-ledger) · [Independent review brief](../study/2026-12-29-preliminary/kor-sixth-law-review-prompt.md) · [Study index](../study/2026-12-29-preliminary/README.md)
+[Ten founding laws](../../VISION.md#ten-founding-laws) · [Who decides?](ownership.md) · [Independent review brief](../study/2026-12-29-preliminary/kor-sixth-law-review-prompt.md) · [Study index](../study/2026-12-29-preliminary/README.md)
 
 **Adopted as law six.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
 
-This amendment reviews all 18 Revision 8 decisions. Seventeen remain active. [ADR-003 is deprecated](#adr-003-is-deprecated). The examples are design expectations. No KoR runtime is claimed.
+The examples describe design expectations. [The review below](#all-18-decisions) uses the Revision 8 identifiers to ask where authors have control today. The [decision ledger](decisions.md) records the history.
 
 ## One field, several legitimate answers
 
@@ -46,11 +46,11 @@ Do not try to detect intent by comparing before and after values. Rust assignmen
 
 **KOR-ADR-003, Protected values and release, is retired.** Keep its identifier and the [historical reasoning](../study/2026-12-29-preliminary/kor-revision-8-findings.md) so earlier reviews remain intelligible. It has no successor ADR. The release and transfer machinery is removed from the active design.
 
-The earlier decision tried to protect private content through an opaque `Pii<T>` wrapper, restricted scalar access and per-source authorization to recover or transfer a value. That answered a stronger question than the author asked by identifying a sensitive field. It also made ordinary calculations, custom masks and intentional disclosure framework decisions.
+A field hint leaves the developer free to perform ordinary calculations and choose a custom response.
 
-In the amended design, `#[protected]` is classification metadata consumed at the boundary that needs it. It does not mandate a Rust type, a second schema, a special constructor, encryption, clearance, field lineage, a release audit or a global ban on filtering. Whether the application publishes a filter, allows an inference provider or requires encryption is a separate choice. Removing the annotation does not remove an independently selected restriction.
+`#[protected]` is classification metadata consumed at the boundary that needs it. It does not mandate a Rust type, a second schema, a special constructor, encryption, clearance, field lineage, a release audit or a global ban on filtering. Whether the application publishes a filter, allows an inference provider or requires encryption is a separate choice. Removing the annotation does not remove an independently selected restriction.
 
-Three obligations have other reasons to exist. A tracked edit must preserve the complete record because it promises to save the observed entity. A stale worker must check its observation because its draft depended on that input. A limited view must leave unselected data out because the application chose that answer. Each remains true for ordinary unmarked strings.
+The same field can appear in a limited view and in a worker's input. The view author chooses what to include. The worker author decides whether a result remains useful if that input changes. A product can keep every draft, require a match before attaching one, or ask a person to review it. The field hint settles none of those questions.
 
 ## Defaults, choices and commitments
 
@@ -66,28 +66,28 @@ For example, a convention might exclude customer content from an automatically a
 
 ## All 18 decisions
 
-The [ledger](decisions.md#6-revision-8-decision-ledger) owns the contracts. This table records what the sixth law changes, including where keeping an existing guarantee protects the author's intent.
+These questions revisit the [historical decisions](decisions.md#6-revision-8-decision-ledger) under the current laws. They describe what to test as the design evolves.
 
-| ID | Verdict | Test of developer control |
-| --- | --- | --- |
-| KOR-ADR-001 | Clarify | The ordinary call needs no infrastructure arguments. A developer can choose a constructor, collaborator or method. Under the [recursive first law](capability-families.md), an adapter author can also replace a family default. |
-| KOR-ADR-002 | Clarify | Separate what persists, what a query can express and what this audience sees. Adding a classification hint alone changes none of the domain's Rust types. |
-| KOR-ADR-003 | **Deprecate** | Retire mandatory protected-value and release machinery. A hint guides each consumer's defaults. |
-| KOR-ADR-004 | Retain | A detached save creates, a tracked edit checks its observation and explicit upsert requests replacement. A convenient retry cannot silently change one intent into another. |
-| KOR-ADR-005 | Retain | An author can ask for plain projections. A partial answer cannot impersonate a complete editable observation. |
-| KOR-ADR-006 | Clarify | Honor the selected scope and current grants, including revocation. A caller cannot obtain a peer's authority by changing a parameter. A classification alone supplies no grant or veto. |
-| KOR-ADR-007 | Retain | An explicit business key wins over UUIDv7 generation. No second identifier or conversion ceremony. |
-| KOR-ADR-008 | Clarify | A typed reference names a target. The author chooses live integrity or historical attribution. Restrict deletion by default for live enforced references. |
-| KOR-ADR-009 | Clarify | Keep a declared `#[must]` binding across paths. A `#[should]` remains advice. A metadata hint cannot silently acquire the force of either. |
-| KOR-ADR-010 | Retain | Capacity counts the business population the author specified. Replacing it with the caller's visible subset would rewrite the rule. |
-| KOR-ADR-011 | Clarify | Keep plain Rust callable. Offer execution, rehearsal and submission where chosen and supported. A receiver type cannot choose publication, effects or replay safety. |
-| KOR-ADR-012 | Retain | Repeat only repeatable work. An explicit external effect cannot be duplicated because an adapter prefers automatic retries. |
-| KOR-ADR-013 | Retain | A request for indivisible work cannot silently turn into several independent commits. Authors may instead choose a workflow. |
-| KOR-ADR-014 | Clarify | Compare the answer the subscriber actually receives. A custom last-four mask may change when the suffix changes. A fixed replacement stays quiet. Honor explicit events separately. |
-| KOR-ADR-015 | Clarify | Future transitions remain the deployment default. Historical processing is a separate choice. Preserve the worker's stale-input check in either case. |
-| KOR-ADR-016 | Clarify | Default presentation yields to the author's answer for this audience. Preserve undisclosed fields and change history outside a limited response, including conflict details. |
-| KOR-ADR-017 | Clarify | A native override and a family implementation honor the same choices. A missing guarantee blocks the affected operation. Suggested indexes never authorize migrations. |
-| KOR-ADR-018 | Extend | The host chooses SQLite or PostgreSQL. Both honor the same transaction and observation contract. The choice alone authorizes no data migration. |
+| Decision | Test of developer control |
+| --- | --- |
+| KOR-ADR-001 | A contributor can supply a default, inherit another contributor's decision and make that combination available through the same [public contracts](capability-families.md). |
+| KOR-ADR-002 | Choosing a presentation hint leaves persistence, query support and the domain's Rust types alone. |
+| KOR-ADR-003 | The author can replace a generated mask with their own answer. The release mechanism is retired. |
+| KOR-ADR-004 | A plain value's `.save()` and `.upsert()` create or replace in the executing scope. `.insert()` requires a new key. A chosen write condition is a separate requirement. |
+| KOR-ADR-005 | Entity reads return plain entities. A projection returns the requested shape. |
+| KOR-ADR-006 | Honor selected scope and applicable grants. Classification alone supplies no grant or veto. |
+| KOR-ADR-007 | An explicit business key wins over UUIDv7 generation. |
+| KOR-ADR-008 | A key can name another value. The author chooses whether to enforce a live relationship or keep historical attribution. |
+| KOR-ADR-009 | A declared requirement binds its covered operations. Advice stays advisory. |
+| KOR-ADR-010 | Capacity counts the population the owner specified, even when the caller can see only part of it. |
+| KOR-ADR-011 | Keep plain Rust callable. Offer execution, rehearsal and submission where chosen and supported. |
+| KOR-ADR-012 | Repeat only repeatable work. An adapter's retry preference cannot authorize a second external effect. |
+| KOR-ADR-013 | Honor the author's request for one transaction. Multiple independent stores may need an explicit workflow. |
+| KOR-ADR-014 | Compare the answer a subscriber actually receives. A custom mask may change while a fixed replacement stays quiet. Honor explicit events separately. |
+| KOR-ADR-015 | A deployment author chooses whether to process historical matches. A worker author chooses any condition on the inputs at publication. |
+| KOR-ADR-016 | Keep the author's final answer for each audience. Limit diagnostic details to what the audience can receive. |
+| KOR-ADR-017 | A native override and an inherited implementation honor the same choices. Suggested indexes never authorize migrations. |
+| KOR-ADR-018 | Switching providers for fresh work preserves requested behavior. The choice alone authorizes no data migration. |
 
 ## What a contributor should be able to demonstrate
 

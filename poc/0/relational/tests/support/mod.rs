@@ -78,7 +78,7 @@ fn wait_for(marker: PathBuf) -> io::Result<()> {
     Ok(())
 }
 
-fn peer(role: &str) -> &'static str {
+pub fn peer(role: &str) -> &'static str {
     match role {
         "north" => "south",
         "south" => "north",

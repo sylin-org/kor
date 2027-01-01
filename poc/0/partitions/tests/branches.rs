@@ -4,11 +4,11 @@
 use futures_executor::block_on;
 use futures_lite::future::{poll_once, zip};
 use kor::{App, Scope, ScopeError, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant};
+use kor_data::{Container, Error, Manage, Record, Tenant};
 mod observe;
 use kor_data_relational::{Database, SchemaChange};
 use observe::Observed;
-use p1_branches::{Account, Directory, Membership, branches, by_branch, by_tenant};
+use p1_branches::{Account, Directory, Membership, branches};
 use p1_domain::{
     Country,
     support::{Stage, Ticket},
@@ -153,12 +153,15 @@ async fn contract(db: Database) -> Test {
         assert!(batch[1].is_none());
         assert_eq!(batch[2].as_ref().unwrap().subject, "East");
         let mut edit = batch[0].take().unwrap();
-        edit.subject = "Corrected".into();
+        edit.subject = "Corrected West".into();
         app.scope(async {
             assert_eq!(Ticket::require(id).await?.subject, "West");
-            assert!(matches!(edit.save().await, Err(Error::RouteChanged)));
-            assert_eq!(edit.subject, "Corrected");
-            assert_eq!(Ticket::require(id).await?.subject, "West");
+            edit.save().await?;
+            assert_eq!(
+                Ticket::require(id).await?.subject,
+                "Corrected West",
+                "save ignored the current branch"
+            );
             Test::Ok(())
         })
         .with(west.clone())
@@ -183,6 +186,7 @@ async fn contract(db: Database) -> Test {
             .with(west.clone());
         assert!(poll_once(canceled).await.is_none());
         assert_eq!(Ticket::require(id).await?.subject, "East");
+        edit.subject = "Corrected East".into();
         edit.save().await?;
         Test::Ok(())
     })
@@ -202,15 +206,21 @@ async fn contract(db: Database) -> Test {
     assert!(plain.scope(overwrite.upsert()).await?.is_err());
     let table = tickets()?;
     let reopened = App::builder()
-        .with(by_branch::<Ticket>())
-        .with(by_tenant::<Ticket>())
+        .with(Container::<Ticket>::discriminator(
+            "branch",
+            p1_branches::branch,
+        ))
+        .with(Container::<Ticket>::discriminator(
+            "tenant",
+            p1_branches::account,
+        ))
         .store_shared(table.clone())
         .build()?;
     assert_eq!(
         reopened.scope(table.ensure_managed()).await??,
         SchemaChange::Unchanged
     );
-    for (branch, expected) in [(east, "Corrected"), (west, "West")] {
+    for (branch, expected) in [(east, "Corrected East"), (west, "Corrected West")] {
         let value = reopened
             .scope(Ticket::require(id))
             .with(account.clone())

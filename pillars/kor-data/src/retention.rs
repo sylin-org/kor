@@ -79,12 +79,12 @@ fn require(check: Option<Check>, action: RetentionAction) -> Result<(), Error> {
 pub(super) fn write<T: 'static>(intent: Intent) -> Result<(Intent, bool), Error> {
     let check = check::<T>()?;
     let intent = match intent {
-        Intent::Delete(n) if check.is_some() => Intent::Archive(n),
+        Intent::Delete if check.is_some() => Intent::Archive,
         other => other,
     };
     match intent {
-        Intent::Archive(_) => require(check, RetentionAction::Retain)?,
-        Intent::Restore(_) => require(check, RetentionAction::Release)?,
+        Intent::Archive => require(check, RetentionAction::Retain)?,
+        Intent::Restore => require(check, RetentionAction::Release)?,
         _ => {}
     }
     Ok((intent, check.is_some()))

@@ -19,40 +19,8 @@ async fn proof(picture: Picture) -> Test<Image> {
 
 #[test]
 fn a_proof_needs_no_writer() -> Test {
-    let input = original()?;
-    let page = block_on(proof(input.clone()))?;
-    #[cfg(feature = "originals")]
-    let mut host = kor::app!(without = ["kor-marketing"])?.build()?;
-    #[cfg(not(feature = "originals"))]
-    let mut host = kor::app!()?.build()?;
-    assert!(host.modules().is_empty());
-    assert!(host.explain().edges().is_empty());
-    block_on(host.launch(async |_| {
-        #[cfg(feature = "originals")]
-        let again = kor_marketing::Campaign::new(HEADLINE)
-            .poster(input)
-            .render()
-            .await?;
-        #[cfg(not(feature = "originals"))]
-        let again = proof(input).await?;
-        assert!(again.as_bytes() == page.as_bytes());
-        Test::Ok(())
-    }))
-}
-
-#[cfg(feature = "originals")]
-#[test]
-fn a_declared_operation_names_its_missing_writer() -> Test {
-    use kor::App;
-    for builder in [kor::app!()?, App::builder().with(kor_marketing::module())] {
-        let Err(error) = builder.build() else {
-            panic!("saving originals needs an artwork writer")
-        };
-        let message = error.to_string();
-        for clue in ["render_and_save_original", "Writer", "Artwork", "Missing"] {
-            assert!(message.contains(clue), "{message} omits {clue}");
-        }
-    }
+    let page = block_on(proof(original()?))?;
+    assert_eq!((page.width(), page.height()), (864, 1080));
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant};
+use kor_data::{Error, Manage, Outcome, Record, Tenant, transaction};
 use kor_data_relational::Database;
 use linqr::{Under, guard::Permit};
 use p1_staffing::{Agent, AgentId, Ticket, staffing};
@@ -58,16 +58,15 @@ async fn contract(db: Database) -> Test {
     tenants(&app).await?;
     app.scope(assignments()).await??;
     let other = host(&db).await?;
-    race(&app, &other).await
+    race(&app, &other).await?;
+    transaction_race(&app, &other).await
 }
 
 async fn tenants(app: &App) -> Test {
     let owner = agent("Sam");
     let work = ticket("First", owner.id);
-    app.scope(owner.duplicate().save())
-        .with(Tenant(1))
-        .await??;
-    app.scope(work.duplicate().save()).with(Tenant(1)).await??;
+    app.scope(owner.save()).with(Tenant(1)).await??;
+    app.scope(work.save()).with(Tenant(1)).await??;
 
     app.scope(async {
         let mut resolved = work.duplicate();
@@ -111,7 +110,10 @@ async fn assignments() -> Test {
     work.reporter = Some(jo);
     work.save().await?;
     work.assignee = Some(jo);
-    assert!(matches!(work.save().await, Err(Error::Rejected(_))));
+    assert!(matches!(
+        work.save().await.err().unwrap().reason,
+        Error::Rejected(_)
+    ));
     let refused = work.duplicate().upsert().await.err().unwrap();
     assert!(matches!(refused.reason, Error::Rejected(_)));
     assert_eq!(refused.proposal.assignee, Some(jo));
@@ -120,7 +122,10 @@ async fn assignments() -> Test {
 
     let mut owner = Agent::require(jo).await?;
     owner.capacity = 0;
-    assert!(matches!(owner.save().await, Err(Error::Rejected(_))));
+    assert!(matches!(
+        owner.save().await.err().unwrap().reason,
+        Error::Rejected(_)
+    ));
     assert_eq!(Agent::require(jo).await?.capacity, 1);
 
     hidden.assigned = false;
@@ -129,12 +134,66 @@ async fn assignments() -> Test {
     assert_eq!(Ticket::require(open).await?.assignee, Some(jo));
     ticket("Backfill", sam).save().await?;
     hidden.assigned = true;
-    assert!(matches!(hidden.save().await, Err(Error::Rejected(_))));
+    assert!(matches!(
+        hidden.save().await.err().unwrap().reason,
+        Error::Rejected(_)
+    ));
     assert!(!Ticket::require(hidden.id).await?.assigned);
     owner.capacity = 2;
     owner.save().await?;
     hidden.save().await?;
     assert!(Ticket::require(hidden.id).await?.assigned);
+    Ok(())
+}
+
+// Compete for the same last slot without updating a common row.
+// The note only changes if the transaction wins the last slot.
+async fn transaction_race(first: &App, second: &App) -> Test {
+    let owner = first.scope(agent("Riley").save()).await??.id;
+    let draft = |title| Ticket {
+        assigned: false,
+        ..ticket(title, owner)
+    };
+    let mut note = first.scope(draft("Draft").save()).await??;
+    let mut grouped = first.scope(draft("Grouped").save()).await??;
+    let mut solo = second.scope(draft("Solo").save()).await??;
+    note.subject = "Taken".into();
+    grouped.assigned = true;
+    solo.assigned = true;
+    let start = Barrier::new(2);
+    let (pair, single) = std::thread::scope(|threads| {
+        let group = threads.spawn(|| {
+            start.wait();
+            block_on(first.scope(transaction(async {
+                note.save().await?;
+                grouped.save().await?;
+                Ok(())
+            })))
+            .unwrap()
+        });
+        let direct = threads.spawn(|| {
+            start.wait();
+            block_on(second.scope(solo.save()))
+                .unwrap()
+                .map(drop)
+                .map_err(|refused| refused.reason)
+        });
+        (group.join().unwrap(), direct.join().unwrap())
+    });
+    let won = match (pair, single) {
+        (Ok(Outcome::Committed(())), Err(Error::Conflict | Error::Rejected(_))) => true,
+        (Err(Error::Conflict | Error::Rejected(_)), Ok(())) => false,
+        result => panic!("one assignment must commit: {result:?}"),
+    };
+    assert_eq!(
+        first.scope(Ticket::require(grouped.id)).await??.assigned,
+        won
+    );
+    assert_eq!(first.scope(Ticket::require(solo.id)).await??.assigned, !won);
+    assert_eq!(
+        second.scope(Ticket::require(note.id)).await??.subject,
+        if won { "Taken" } else { "Draft" }
+    );
     Ok(())
 }
 
@@ -147,7 +206,10 @@ async fn race(first: &App, second: &App) -> Test {
     let (reduction, assignment) = std::thread::scope(|threads| {
         let reduce = threads.spawn(|| {
             start.wait();
-            block_on(first.scope(owner.save())).unwrap()
+            block_on(first.scope(owner.save()))
+                .unwrap()
+                .map(drop)
+                .map_err(|refused| refused.reason)
         });
         let assign = threads.spawn(|| {
             start.wait();

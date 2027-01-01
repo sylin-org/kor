@@ -930,6 +930,7 @@ dependencies = [
 name = "kor-data-relational"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "blocking",
  "kor",
  "kor-data",

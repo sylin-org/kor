@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use kor::{Module, ScopeKey};
+use kor::{Module, Scope, ScopeError};
+use kor_data::Container;
 use std::collections::{HashMap, HashSet};
 
 /// The account confirmed for this request.
@@ -39,19 +40,30 @@ impl Directory {
     }
 }
 
-/// Require a confirmed account for this subject.
-pub fn by_tenant<T: 'static>() -> ScopeKey<T> {
-    ScopeKey::new("tenant", |account: &Account| account.0.clone())
+/// Look up the confirmed account at use.
+pub fn account() -> Result<String, ScopeError> {
+    Ok(Scope::get::<Account>()?.0.clone())
 }
 
-/// Require a confirmed branch for this subject.
-pub fn by_branch<T: 'static>() -> ScopeKey<T> {
-    ScopeKey::new("branch", |membership: &Membership| {
-        membership.branch.clone()
-    })
+/// Look up the confirmed branch at use.
+pub fn branch() -> Result<String, ScopeError> {
+    Ok(Scope::get::<Membership>()?.branch.clone())
 }
 
-/// Separate this subject by both account and branch.
+/// Separate records by both account and branch.
 pub fn branches<T: 'static>() -> Module {
-    Module::new().with(by_tenant::<T>()).with(by_branch::<T>())
+    Module::new()
+        .with(Container::<T>::discriminator("tenant", account))
+        .with(Container::<T>::discriminator("branch", branch))
+}
+
+/// Install the same separation for records and their named attachments.
+#[cfg(feature = "files")]
+pub fn with_attachments<T: Send + Sync + 'static>(
+    app: kor::AppBuilder,
+    library: p1_library::Library,
+) -> kor::AppBuilder {
+    use p1_library::Attach;
+    app.with(branches::<T>())
+        .attachments_in::<T>(library, || Ok(vec![account()?, branch()?]))
 }

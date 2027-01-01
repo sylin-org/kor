@@ -99,8 +99,15 @@ fn sqlite_to_postgres_and_back() -> Test {
         let refused = pending.await?.err().unwrap();
         assert!(matches!(refused.reason, Error::Incompatible));
         assert!(matches!(
-            initial.app.scope(original.save()).with(EAST).await?,
-            Err(Error::Incompatible)
+            initial
+                .app
+                .scope(original.save())
+                .with(EAST)
+                .await?
+                .err()
+                .unwrap()
+                .reason,
+            Error::Incompatible
         ));
         let pg = host(&server, SchemaChange::Unchanged).await?;
         check(&pg, ids, false).await?;
@@ -118,10 +125,16 @@ fn sqlite_to_postgres_and_back() -> Test {
                 .scope(async {
                     let mut agent = Agent::require(ids.owner).await?;
                     agent.capacity = 3;
-                    assert!(matches!(agent.save().await, Err(Error::Incompatible)));
+                    assert!(matches!(
+                        agent.save().await.err().unwrap().reason,
+                        Error::Incompatible
+                    ));
                     let mut ticket = Ticket::require(ids.first).await?;
                     ticket.assigned = false;
-                    assert!(matches!(ticket.save().await, Err(Error::Incompatible)));
+                    assert!(matches!(
+                        ticket.save().await.err().unwrap().reason,
+                        Error::Incompatible
+                    ));
                     let draft = customer(10, "obsolete", vec![0, 1]);
                     let refused = draft.save().await.err().unwrap();
                     assert!(matches!(refused.reason, Error::Incompatible));
@@ -131,12 +144,39 @@ fn sqlite_to_postgres_and_back() -> Test {
                 .await??;
         }
         let returned = host(&destination, SchemaChange::Unchanged).await?;
-        // The same table, key, tenant and unchanged value still came from another store.
-        assert!(matches!(
-            returned.app.scope(original.save()).with(EAST).await?,
-            Err(Error::RouteChanged)
-        ));
         check(&returned, ids, true).await?;
+        // The retired writer stays fenced. An edit from the original reader
+        // can be submitted to the new writer in the current scope.
+        original.caption = Some("Returned".into());
+        returned.app.scope(original.save()).with(EAST).await??;
+        assert_eq!(
+            returned
+                .app
+                .scope(Customer::require(1))
+                .with(EAST)
+                .await??
+                .caption
+                .as_deref(),
+            Some("Returned")
+        );
+        assert!(
+            initial
+                .app
+                .scope(Customer::require(1))
+                .with(EAST)
+                .await??
+                .caption
+                .is_none()
+        );
+        assert!(
+            returned
+                .app
+                .scope(Customer::require(1))
+                .with(WEST)
+                .await??
+                .caption
+                .is_none()
+        );
 
         // The next entry starts from PostgreSQL's latest revision.
         returned
@@ -226,7 +266,10 @@ async fn revise(ids: Keys) -> Test {
     let mut second = Ticket::require(ids.second).await?;
     second.assignee = Some(ids.owner);
     second.assigned = true;
-    assert!(matches!(second.save().await, Err(Error::Rejected(_))));
+    assert!(matches!(
+        second.save().await.err().unwrap().reason,
+        Error::Rejected(_)
+    ));
     let mut agent = Agent::require(ids.owner).await?;
     agent.capacity = 2;
     agent.save().await?;

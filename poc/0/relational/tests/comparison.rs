@@ -3,14 +3,14 @@
 
 use futures_executor::block_on;
 use kor::{
-    App, ScopeKey,
+    App, Scope,
     linqr::{
         entity::ColumnDef,
         guard::{AccessDecision, ColumnUsage, Guard, GuardContributor, Permit},
     },
     prelude::*,
 };
-use kor_data::{Conflict, Error, Manage, Placement, Record, Store, Stores};
+use kor_data::{Conflict, Container, Error, Manage, Placement, Record, Store, Stores};
 use kor_data_relational::{Column, Database, Error as SqlError, Session, Value};
 use std::sync::{
     Arc,
@@ -114,8 +114,8 @@ async fn contract(db: Database) -> Test {
                     }
                 }),
         )
-        .with(ScopeKey::<Issue>::new("branch", |branch: &Branch| {
-            branch.0.into()
+        .with(Container::<Issue>::discriminator("branch", || {
+            Ok(Scope::get::<Branch>()?.0.into())
         }))
         .build()?;
     app.scope(home.ensure()).await??;
@@ -137,8 +137,8 @@ async fn contract(db: Database) -> Test {
 
     let another_host = App::builder()
         .store_shared(home.clone())
-        .with(ScopeKey::<Issue>::new("branch", |branch: &Branch| {
-            branch.0.into()
+        .with(Container::<Issue>::discriminator("branch", || {
+            Ok(Scope::get::<Branch>()?.0.into())
         }))
         .build()?;
     let compare = || edit.compare(&grant, |i| i.title);
@@ -155,21 +155,40 @@ async fn contract(db: Database) -> Test {
         Conflict::Unavailable
     );
     assert_eq!(app.scope(compare()).await??, Conflict::Unavailable);
+    assert_eq!(activity.opened.load(SeqCst), before);
+
+    // The caller selects the host, branch and store for each comparison.
+    let compared = |current: &str| Conflict::Compared {
+        proposed: "Original".to_owned(),
+        current: current.to_owned(),
+    };
     assert_eq!(
         another_host.scope(compare()).with(Branch("east")).await??,
-        Conflict::Unavailable
+        compared("Original")
     );
     assert_eq!(
         app.scope(compare()).with(Branch("west")).await??,
-        Conflict::Unavailable
+        compared("Another branch")
     );
     assert_eq!(
         app.scope(compare())
             .with(Branch("east"))
             .with(AWAY)
             .await??,
+        compared("Another store")
+    );
+
+    // Once selected, a placement change before dispatch must stop the read.
+    let before = activity.opened.load(SeqCst);
+    let moved = edit.compare(&grant, |i| {
+        activity.away.store(true, SeqCst);
+        i.title
+    });
+    assert_eq!(
+        app.scope(moved).with(Branch("east")).await??,
         Conflict::Unavailable
     );
+    assert!(activity.away.swap(false, SeqCst));
     assert_eq!(
         activity.opened.load(SeqCst),
         before,
@@ -181,7 +200,6 @@ async fn contract(db: Database) -> Test {
         let mut peer = Issue::require(1).await?;
         peer.note = "Only the private text changed".into();
         peer.save().await?;
-        assert!(matches!(edit.save().await, Err(Error::Conflict)));
         let same = HOME.scope(edit.compare(&grant, |i| i.title)).await??;
         assert_eq!(
             same,
@@ -191,10 +209,8 @@ async fn contract(db: Database) -> Test {
             }
         );
         assert!(!format!("{same:?}").contains("Original"));
-        assert!(
-            matches!(edit.save().await, Err(Error::Conflict)),
-            "comparison refreshed the edit"
-        );
+        assert_eq!(edit.note, "Internal", "comparison refreshed the edit");
+        assert_eq!(Issue::require(1).await?.note, peer.note);
 
         edit.title = "My edit".into();
         peer.title = "Published".into();
@@ -210,6 +226,11 @@ async fn contract(db: Database) -> Test {
             Conflict::Unavailable,
             "proposal ignored membership"
         );
+        assert_eq!(
+            activity.opened.load(SeqCst),
+            before,
+            "an ineligible proposal reached the store"
+        );
         edit.assigned = true;
         edit.id = 2;
         assert_eq!(
@@ -217,11 +238,7 @@ async fn contract(db: Database) -> Test {
             Conflict::Unavailable
         );
         edit.id = 1;
-        assert_eq!(
-            activity.opened.load(SeqCst),
-            before,
-            "an ineligible proposal reached the store"
-        );
+        let before = activity.opened.load(SeqCst);
 
         let compare = || edit.compare(&grant, |i| i.title);
         let pending = compare();
@@ -274,9 +291,11 @@ async fn contract(db: Database) -> Test {
                 current: "Replacement".into()
             }
         );
-        assert!(matches!(edit.save().await, Err(Error::Conflict)));
         assert_eq!(edit.title, "My edit");
         assert_eq!(edit.note, "Internal");
+        assert_eq!(Issue::require(1).await?.title, "Replacement");
+        edit.save().await?;
+        assert_eq!(Issue::require(1).await?.title, "My edit");
         Test::Ok(())
     })
     .with(Branch("east"))

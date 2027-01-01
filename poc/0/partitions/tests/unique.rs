@@ -47,7 +47,7 @@ async fn contract(db: Database) -> Test {
         id: 1,
         email: "jo@example.org".into(),
     };
-    app.scope(first.duplicate().save())
+    app.scope(first.save())
         .with(Account("A".into()))
         .with(east)
         .await??;

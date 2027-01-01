@@ -1,7 +1,7 @@
 //! Methods local to this consumer. All three paths call the same value operations.
 
 use super::{Brief, Check, Print, timed};
-use kor_data::{Record, Tracked};
+use kor_data::Record;
 use kor_media::{Image, library::Picture};
 use p7_marketing::Campaign;
 use p7_poster::Poster;
@@ -41,8 +41,8 @@ pub async fn generate_print(id: i64, artist: &impl kor_ai::Answer, title: &str) 
     save_print(&page, title).await
 }
 
-// Optional forwarding. No blanket conversion of an Option or a tracked edit.
-pub trait Design: Future<Output = Result<Tracked<Brief>, kor_data::Error>> + Sized {
+// Optional forwarding for a required brief.
+pub trait Design: Future<Output = Result<Brief, kor_data::Error>> + Sized {
     async fn poster(self, picture: Picture) -> Check<Poster> {
         Ok(timed("read", self).await?.poster(picture))
     }
@@ -52,7 +52,7 @@ pub trait Design: Future<Output = Result<Tracked<Brief>, kor_data::Error>> + Siz
     }
 }
 
-impl<F> Design for F where F: Future<Output = Result<Tracked<Brief>, kor_data::Error>> {}
+impl<F> Design for F where F: Future<Output = Result<Brief, kor_data::Error>> {}
 
 pub trait Render: Future<Output = Check<Poster>> + Sized {
     async fn render(self) -> Check<Image> {

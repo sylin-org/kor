@@ -152,7 +152,6 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
         }
         "change" => {
             new_default.scope(change(proof, &reads)).await??;
-            assert_eq!(catalog()?.reclaim().await?, 1);
             assert_eq!(catalog()?.reclaim().await?, 0);
         }
         "verify" => {
@@ -161,7 +160,11 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
             assert_eq!(only[0].image.open().await?, Image::new_rgba8(2, 1));
             let works = new_default.scope(Artwork::records().all()).await??;
             for work in works {
-                let width = if work.image.title == "Revised" { 3 } else { 2 };
+                let width = if work.image.title == "Replacement" {
+                    3
+                } else {
+                    2
+                };
                 assert_eq!(work.image.open().await?, Image::new_rgba8(width, 1));
             }
         }
@@ -246,7 +249,7 @@ async fn create(host: &App, other: &App, local: Gallery, proof: Gallery) -> Test
     assert_eq!(replay.proposal.id, id);
     assert!(matches!(replay.reason, Error::Conflict));
     replay.proposal.id = ArtworkId::fresh();
-    local.scope(replay.proposal.save()).await??;
+    local.scope(replay.proposal.insert()).await??;
     Ok(())
 }
 
@@ -327,19 +330,21 @@ async fn change(proof: Gallery, reads: &observe::Payloads) -> Test {
     reads.expect(1);
 
     original.image.title = "Revised".into();
-    assert!(matches!(
-        proof.scope(original.save()).await?,
-        Err(Error::RouteChanged)
-    ));
+    let refused = proof.scope(original.save()).await?.err().unwrap();
+    assert!(matches!(refused.reason, Error::RouteChanged));
     original.save().await?;
     assert_eq!(Artwork::require(original.id).await?.image.title, "Revised");
     reads.expect(1);
-    original.image = Picture::encode("Revised", &Image::new_rgba8(3, 1))?;
-    assert!(matches!(
-        proof.scope(original.save()).await?,
-        Err(Error::RouteChanged)
-    ));
-    original.save().await?;
+    let replacement = Picture::encode("Replacement", &Image::new_rgba8(3, 1))?
+        .save()
+        .await?;
+    assert_ne!(replacement.id, original.id);
+    assert_ne!(
+        replacement.image.bytes.version(),
+        original.image.bytes.version()
+    );
+    let prior = Artwork::require(original.id).await?;
+    assert_eq!(prior.image.open().await?, Image::new_rgba8(2, 1));
     picture("New default")?.save().await?;
     Ok(())
 }
@@ -399,7 +404,11 @@ async fn routes(db: &Database, local: u128, proof: u128, phase: &str) -> Test {
     if phase == "save" {
         expected.push(("Original", local));
     } else {
-        expected.extend([("Revised", local), ("New default", proof)]);
+        expected.extend([
+            ("Revised", local),
+            ("Replacement", proof),
+            ("New default", proof),
+        ]);
     }
     actual.sort_unstable();
     expected.sort_unstable();

@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, WatchError, prelude::*, watch::Change::Entered};
-use kor_data::{Conflict, Error, Manage, Record, WatchQuery};
+use kor_data::{Conflict, Manage, Record, WatchQuery};
 use kor_data_relational::Database;
 use linqr::{
     Under,
@@ -80,7 +80,6 @@ async fn contract(db: Database) -> Test {
         peer.description = "Private update".into();
         peer.save().await?;
         ticket.subject = "Account locked after reset".into();
-        assert!(matches!(ticket.save().await, Err(Error::Conflict)));
         let Conflict::Compared { proposed, current } =
             ticket.compare(&supervisor, AttentionItem::project).await?
         else {

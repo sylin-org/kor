@@ -1,6 +1,6 @@
 # Contributor sovereignty and composability in KoR
 
-[Study index](2026-12-29-preliminary/README.md) · [The Lego lens](composability.md) · [Independent Pass 1](2026-12-29-preliminary/kor-lego-composability-review.md) · [Resume Pass 2](2026-12-29-preliminary/kor-lego-composability-pass-2-prompt.md)
+[Study index](2026-12-29-preliminary/README.md) · [The Lego lens](composability.md) · [Independent Pass 1](2026-12-29-preliminary/kor-lego-composability-review.md) · [Follow-up question](2026-12-29-preliminary/kor-lego-composability-pass-2-prompt.md)
 
 ```rust
 let poster = campaign.poster().generate().await?;
@@ -11,7 +11,7 @@ The application wants to keep a poster. The Poster author wants to keep an image
 
 **A framework contributor is an application developer of other frameworks.** Poster should be able to use Storage to provide persistence, just as the application uses Poster to produce campaign artwork. A Marketing package could offer `campaign.publish().await?` using both. Its caller should only need to choose a destination if that choice matters to the business.
 
-These Rust expressions illustrate a proposed experience. This study applies [developer sovereignty](../../VISION.md#developer-sovereignty-in-practice) to framework authors and raises questions for review. It leaves the seven laws and [decision ledger](../architecture/decisions.md#6-revision-8-decision-ledger) unchanged.
+These Rust expressions illustrate a proposed experience. This study applies [developer sovereignty](../../VISION.md#developer-sovereignty-in-practice) to framework authors and raises questions for review. See [who decides](../architecture/ownership.md) for current guidance.
 
 ## Who gets to build the next piece?
 

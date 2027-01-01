@@ -1,6 +1,7 @@
 //! Execute a scoped LinqR question against the mapped table in one data read.
 
 use crate::mapping::{Layout, REVISION, TENANT, quote};
+use crate::transaction::Operation;
 use crate::{Dialect, Error, Table, Value, read};
 #[cfg(feature = "blob")]
 use kor_data::provider::Partition;
@@ -12,6 +13,10 @@ use linqr_store::{PhysicalTemplate, TerminalDemand};
 use std::collections::HashSet;
 
 impl<T: HasKey> Read<T> for Table<T> {
+    fn supports_transactions(&self) -> bool {
+        self.can_enlist()
+    }
+
     #[cfg(feature = "watch")]
     fn observe(
         &self,
@@ -30,7 +35,7 @@ impl<T: HasKey> Read<T> for Table<T> {
         scope: &ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
-        tracked: bool,
+        whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
         let partition = scope.partition;
         let retained = scope.rows.is_some();
@@ -49,19 +54,19 @@ impl<T: HasKey> Read<T> for Table<T> {
             scope.visible,
             question,
             fetch,
-            tracked,
+            whole,
         );
         Box::pin(async move {
             let (plan, params) = lowered?;
-            let statement = compile::<T>(&layout, &plan, &params, dialect, tracked, &keys)?;
+            let statement = compile::<T>(&layout, &plan, &params, dialect, whole, &keys)?;
             let rows = db
-                .session(crate::Access::ReadOnly, move |session| {
+                .managed(Operation::Read, move |session, _| {
                     layout.verify(session)?;
                     session.query(&statement.sql, &statement.params)
                 })
                 .await?;
             rows.into_iter()
-                .map(|row| observe(row, &statement.outputs, dialect, tracked, retained))
+                .map(|row| observe(row, &statement.outputs, dialect))
                 .collect()
         })
     }
@@ -106,7 +111,7 @@ impl<T: HasKey> Read<T> for Table<T> {
         Box::pin(async move {
             let statements = statements?;
             let rows = db
-                .snapshot(move |session| {
+                .managed(Operation::Snapshot, move |session, _| {
                     layout.verify(session)?;
                     let mut rows = Vec::new();
                     for statement in statements {
@@ -121,7 +126,7 @@ impl<T: HasKey> Read<T> for Table<T> {
             let mut answer = Vec::new();
             for (outputs, part) in rows {
                 for row in part {
-                    answer.push(observe(row, &outputs, dialect, true, retained)?);
+                    answer.push(observe(row, &outputs, dialect)?);
                 }
             }
             Ok(answer)
@@ -140,7 +145,7 @@ fn compile<T: HasKey>(
     plan: &PhysicalTemplate,
     params: &[Scalar],
     dialect: Dialect,
-    tracked: bool,
+    whole: bool,
     keys: &[(&'static str, String)],
 ) -> Result<Statement, Error> {
     let compiled = compile_relational(plan, dialect, false).map_err(|_| Error::Unsupported)?;
@@ -159,15 +164,8 @@ fn compile<T: HasKey>(
     }) {
         return Err(Error::Unsupported);
     }
-    if tracked {
-        let stamp = [
-            ValueType::of(ValueKind::I64, false),
-            ValueType::of(ValueKind::Bool, false),
-        ];
-        let width = if layout.retained() { 2 } else { 1 };
-        if compiled.outputs.get(T::LEAVES..) != Some(&stamp[..width]) {
-            return Err(Error::Schema);
-        }
+    if whole && compiled.outputs.len() != T::LEAVES {
+        return Err(Error::Schema);
     }
     let alias = if layout.name.eq_ignore_ascii_case("__kor_source") {
         "__kor_source_2"
@@ -177,7 +175,7 @@ fn compile<T: HasKey>(
     let body = compiled
         .render_sql_with_tables(dialect.capabilities().placeholder_style, &[alias])
         .map_err(|_| Error::Unsupported)?;
-    let fields = inputs::<T>(layout, plan, tracked, keys.len())?;
+    let fields = inputs::<T>(layout, plan, keys.len())?;
     let mut params = bind_relational_params(&compiled.binds, params, dialect)
         .map_err(|_| Error::InvalidValue)?;
     // The source relation is already partitioned when LinqR applies the
@@ -216,7 +214,6 @@ fn compile<T: HasKey>(
 fn inputs<T: HasKey>(
     layout: &Layout,
     plan: &PhysicalTemplate,
-    tracked: bool,
     keys: usize,
 ) -> Result<String, Error> {
     let inputs = plan.map_inputs(|_, _, _| ());
@@ -229,7 +226,7 @@ fn inputs<T: HasKey>(
         .map(|&i| column_name(&input.schema.columns[i]))
         .collect();
     let (meta, model) = read::fields::<T>()?;
-    let [tenant, revision, membership] = meta.as_slice() else {
+    let [tenant, membership] = meta.as_slice() else {
         return Err(Error::Schema);
     };
     if !layout.has_tenant() && needed.contains(tenant) {
@@ -252,13 +249,9 @@ fn inputs<T: HasKey>(
         .has_tenant()
         .then_some(tenant)
         .into_iter()
-        .chain([revision])
         .chain(&model);
-    for (field, alias) in layout.columns.iter().zip(aliases) {
+    for (field, alias) in layout.columns.iter().filter(|c| c.name != REVISION).zip(aliases) {
         let source = if field.name == TENANT || needed.contains(alias) {
-            if !tracked && field.name == REVISION {
-                return Err(Error::Unsupported);
-            }
             quote(&field.name)
         } else if nested {
             "NULL".into()
@@ -287,46 +280,20 @@ fn inputs<T: HasKey>(
 }
 
 fn observe(
-    mut row: Vec<Value>,
+    row: Vec<Value>,
     outputs: &[ValueType],
     dialect: Dialect,
-    tracked: bool,
-    retained: bool,
 ) -> Result<Observation, kor_data::Error> {
     use kor_data::Error::Decode;
     if row.len() != outputs.len() {
         return Err(Decode);
     }
-    let archived = if tracked && retained {
-        match scalar(
-            row.pop().ok_or(Decode)?,
-            *outputs.last().ok_or(Decode)?,
-            dialect,
-        )? {
-            Scalar::Bool(value) => value,
-            _ => return Err(Decode),
-        }
-    } else {
-        false
-    };
-    let revision = if tracked {
-        match row.pop() {
-            Some(Value::I64(n)) if n > 0 => Some(n),
-            _ => return Err(Decode),
-        }
-    } else {
-        None
-    };
     let values = row
         .into_iter()
         .zip(outputs)
         .map(|(value, ty)| scalar(value, *ty, dialect))
         .collect::<Result<_, _>>()?;
-    Ok(Observation {
-        values,
-        revision,
-        archived,
-    })
+    Ok(Observation {values})
 }
 
 pub(crate) fn scalar(
@@ -408,19 +375,11 @@ mod tests {
     }
 
     #[test]
-    fn a_tracked_row_needs_every_value_and_one_positive_revision() {
-        let outputs = [ValueType::BOOL, ValueType::of(ValueKind::I64, false)];
-        let decode = |row| observe(row, &outputs, Dialect::SqliteHeadless, true, false);
-        let valid = decode(vec![Value::I64(0), Value::I64(3)]).unwrap();
-        assert_eq!(valid.values, [Scalar::Bool(false)]);
-        assert_eq!(valid.revision, Some(3));
-        for row in [
-            vec![Value::I64(0)],
-            vec![Value::Null, Value::I64(3)],
-            vec![Value::I64(2), Value::I64(3)],
-            vec![Value::I64(0), Value::I64(0)],
-            vec![Value::I64(1), Value::I64(-1)],
-        ] {
+    fn a_row_needs_only_the_requested_values() {
+        let outputs = [ValueType::BOOL];
+        let decode = |row| observe(row, &outputs, Dialect::SqliteHeadless);
+        assert_eq!(decode(vec![Value::I64(0)]).unwrap().values, [Scalar::Bool(false)]);
+        for row in [vec![],vec![Value::Null],vec![Value::I64(2)],vec![Value::I64(1),Value::I64(3)]] {
             assert!(matches!(decode(row), Err(kor_data::Error::Decode)));
         }
     }
@@ -434,9 +393,8 @@ mod tests {
             (Dialect::SqliteHeadless, bytes),
             (Dialect::Postgres, Value::Uuid(id)),
         ] {
-            let data = observe(vec![value, Value::Null], &[ty, ty], dialect, false, false).unwrap();
+            let data = observe(vec![value, Value::Null], &[ty, ty], dialect).unwrap();
             assert_eq!(data.values, [Scalar::Uuid(id), Scalar::Null]);
-            assert_eq!(data.revision, None);
         }
         assert!(scalar(Value::Bytes(vec![0; 15]), ty, Dialect::SqliteHeadless).is_err());
         assert!(scalar(Value::Bytes(vec![0; 16]), ty, Dialect::Postgres).is_err());

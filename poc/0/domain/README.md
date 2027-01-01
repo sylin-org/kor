@@ -50,7 +50,7 @@ let original = new!(Todo { title: "First".into(), done: false });
 let copy = new!(Todo { title: "Copy".into(), ..original });
 ```
 
-Each conventional identity belongs to its own model.
+Each conventional identity belongs to its own model. In [Data](../../../pillars/kor-data/README.md#choose-a-partition), a key identifies a record within the chosen partition.
 
 ```compile_fail,E0308
 use kor::prelude::*;

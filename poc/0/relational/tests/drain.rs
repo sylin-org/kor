@@ -63,7 +63,7 @@ async fn drain(source: Database, destination: Database) -> Test {
         (writer, row)
     });
 
-    // UPDATE has returned revision two, but an independent reader still sees one.
+    // The upsert returned revision two, but an independent reader still sees one.
     let release = ready.recv_timeout(WAIT)?;
     assert_eq!(old.scope(Todo::require(id)).await??.title, "Original");
     let statement = match source.dialect() {
@@ -93,14 +93,14 @@ async fn drain(source: Database, destination: Database) -> Test {
 
     edited.title = "Too late".into();
     assert!(matches!(
-        writer.scope(edited.save()).await?,
-        Err(SaveError::Incompatible)
+        writer.scope(edited.save()).await?.err().unwrap().reason,
+        SaveError::Incompatible
     ));
     let mut reread = old.scope(Todo::require(id)).await??;
     reread.done = false;
     assert!(matches!(
-        old.scope(reread.save()).await?,
-        Err(SaveError::Incompatible)
+        old.scope(reread.save()).await?.err().unwrap().reason,
+        SaveError::Incompatible
     ));
     Ok(())
 }
@@ -119,10 +119,10 @@ impl Session for Observed {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error> {
         let rows = self.real.query(sql, params)?;
         if let Checkpoint::Edit(updated) = &self.point
-            && sql.starts_with("UPDATE \"drain_todos\" ")
-            && sql.contains(" RETURNING ")
+            && sql.starts_with("INSERT INTO \"drain_todos\" ")
+            && sql.contains(" ON CONFLICT ")
+            && rows == [vec![Value::I64(2)]]
         {
-            assert_eq!(rows, [vec![Value::I64(2)]]);
             let (release, wait) = mpsc::channel();
             updated.send(release).unwrap();
             wait.recv_timeout(WAIT).unwrap();

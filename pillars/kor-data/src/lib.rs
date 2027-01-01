@@ -12,24 +12,25 @@ mod reaction;
 mod record;
 mod retention;
 mod route;
+mod transaction;
+pub use transaction::{Outcome, Transaction, rollback, transaction};
 #[cfg(feature = "watch")]
 mod watch;
 
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
-pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers};
+pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers, with};
 pub use databases::{Database, DatabaseLocation, Databases, Model, manage, module};
-pub use kor::{Entity, scope_keys};
-pub use limit::{CountLimit, LimitError};
+pub use kor::Entity;
+pub use limit::{CountLimit, LimitError, Reference};
 pub use query::Records;
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
 #[cfg(feature = "guard")]
 pub use record::Conflict;
-pub use record::{Edit, save_together};
-pub use record::{Error, FindMany, Record, Refused, Tenant, Tracked};
+pub use record::{Error, FindMany, Record, Refused, Tenant};
 use record::{Row, fetch};
 pub use retention::{Retention, RetentionAction, retains};
-pub use route::{Placement, Route, Store, Stores, uses_named_stores};
+pub use route::{Placement, Store, Stores, uses_named_stores};
 #[cfg(feature = "watch")]
 pub use watch::WatchQuery;
 
@@ -37,41 +38,9 @@ use std::any::type_name;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use kor::{AppBuilder, Contribution, Module, Provider, Scope, ScopeError, assemble, provide};
+use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
 use linqr::HasKey;
 use linqr::policy::{Policy, RuleError};
-
-/// Declare that an operation saves `T`. The host checks that all eligible
-/// bindings support writes without running the operation or opening a connection.
-/// Pass the function item itself so errors can name the operation.
-#[track_caller]
-pub fn writes<T: HasKey>(operation: impl Copy + Send + Sync + 'static) -> Module {
-    #[track_caller]
-    fn declare<T: HasKey, F: Copy + Send + Sync + 'static>(operation: F) -> Module {
-        #[derive(Clone, Copy)]
-        struct Operation<F>(F);
-        Module::new()
-            .local(requires_writer::<T>(Operation(operation)))
-            .require::<Operation<F>>()
-    }
-    declare::<T, _>(operation)
-}
-
-/// Offer a choice that needs a writable store when selected. For example,
-/// use `requires_writer::<Photo>(Edition::Original)` for one named alternative.
-/// [`writes`] makes the requirement unconditional when its module participates.
-pub fn requires_writer<T: HasKey>(choice: impl Copy + Send + Sync + 'static) -> Provider {
-    provide(move |_: &Writer<T>| choice)
-}
-
-// Only Data registrations that can write through every choice may promise this.
-struct Writer<T: HasKey>(std::marker::PhantomData<fn() -> T>);
-
-impl<T: HasKey> Writer<T> {
-    fn new() -> Self {
-        Self(std::marker::PhantomData)
-    }
-}
 
 /// Choose the models managed by this application.
 pub trait Manage {
@@ -129,6 +98,7 @@ impl Manage for AppBuilder {
     fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self {
         self.manage::<T>()
             .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
+                database: None,
                 create: None,
                 read: Arc::new(source),
                 write: None,
@@ -147,17 +117,17 @@ impl Manage for AppBuilder {
     ) -> Self {
         self.manage::<T>()
             .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
+                database: None,
                 create: None,
                 read: store.clone(),
                 write: Some(store),
             })))
-            .with(Writer::<T>::new())
     }
 
     #[track_caller]
     fn manage<T: Entity>(self) -> Self {
         let binding = Arc::new(OnceLock::new());
-        retention::install::<T>(container::install::<T>(self.use_scope_keys::<T>()))
+        retention::install::<T>(container::install::<T>(self))
             .context(Binding::<T>(binding.clone()))
             .with(assemble(move |parts: &[Contribution<'_, Policy<T>>]| {
                 let combined = parts

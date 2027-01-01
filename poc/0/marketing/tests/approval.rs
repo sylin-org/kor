@@ -42,10 +42,7 @@ async fn approval(db: Database, root: &Path) -> Test {
         )
     };
     let approved = Arc::new(catalog(press)?);
-    let app = App::builder()
-        .with(p7_marketing::module())
-        .store_shared(approved.clone())
-        .build()?;
+    let app = App::builder().store_shared(approved.clone()).build()?;
     let rules = app.run(kor_data::rules::<Artwork>)??;
     // SQLite starts without a file. PostgreSQL starts with an empty database.
     let missing = match db.dialect() {

@@ -1,6 +1,6 @@
 # PoC 0 / P2 · One document, two places for the bytes
 
-The [document](src/lib.rs) has a title and a binary field. A writer can replace the bytes, edit the title independently and open the version it read. The host chooses where the bytes live.
+The [document](src/lib.rs) has a title and a binary field. A writer can edit the title and open the bytes by their immutable object ID. Replacement associates a new object with the same document. The host chooses where the bytes live.
 
 ```rust
 use kor::{App, prelude::*};
@@ -41,9 +41,9 @@ let documents = db.table::<Document>()?.external(|d| d.content, library)?;
 # }
 ```
 
-The [tests](tests/placement.rs) restart the application between creation, a title edit, a content replacement and the final read. The [observers](tests/observe/mod.rs) delegate to real database sessions and files. They check that a title query and edit leave the payload alone. An explicit `content.open()` reads the observed version.
+The [tests](tests/placement.rs) restart the application between creation, a title edit, a content replacement and the final read. The [observers](tests/observe/mod.rs) delegate to real database sessions and files. They check that a title query and edit leave the payload alone. An explicit `content.open()` reads the bytes for the current reference. Inline writes can join a caller transaction. A table with external files refuses that transaction before it writes a file.
 
-A projected title is an ordinary string. Only a complete observation can save an edit.
+A complete read returns a `Document`. A later `save()` writes that value in the running scope, replacing the row with the same ID if one exists. Use `insert()` to refuse an occupied ID. A projected title is an ordinary string without record operations.
 
 ```compile_fail,E0599
 use kor::prelude::*;
@@ -60,7 +60,7 @@ async fn edit_projection() -> Result<(), kor_data::Error> {
 
 ## What the host supplies
 
-Both placements use `kor` with `entity`, LinqR, and `kor-data` and `kor-data-relational` with `blob`. Choose the [SQLite](../../../adapters/kor-data-sqlite/README.md) or [PostgreSQL](../../../adapters/kor-data-postgres/README.md) adapter. The database records the document's title, identity and revision, the tenant and an immutable content version.
+Both placements use `kor` with `entity`, LinqR, and `kor-data` and `kor-data-relational` with `blob`. Choose the [SQLite](../../../adapters/kor-data-sqlite/README.md) or [PostgreSQL](../../../adapters/kor-data-postgres/README.md) adapter. The database records the document’s key, title and a reference to its immutable bytes.
 
 | Host choice | Where the bytes live | Additional dependencies |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --all-features
 ```
 
-Run each test command with `cargo +1.89.0 test` as well. [Reused IDs](tests/versions.rs) exercise equal-length content collisions, duplicate creates and a change of tenant.
+Run each test command with `cargo +1.89.0 test` as well. [Reused IDs](tests/versions.rs) exercise equal-length content collisions, duplicate inserts and a reference from another partition in the compatibility fixture.
 
 ## Interrupt the save or move
 
@@ -100,8 +100,8 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 ```
 
 - [Interrupted saves](tests/interruption.rs) exit in the native transaction, after preparing a file and after a committed write. Another case loses the commit reply without exiting.
-- [Damaged files](tests/integrity.rs) replace a version with different bytes of the same length. Another case deletes the file and retries the same version with a new owner. Both attempts must leave the original reference unable to return the wrong bytes.
-- [Competing owners](tests/reclaim.rs) share one version and remove the owner rows directly through native SQL. This isolates the cleanup test. Managed deletion is still open. The test also pauses an actual writer and checks a second tenant, a second table and a public file with the same version number.
+- [Damaged files](tests/integrity.rs) substitute different bytes of the same length. Another case deletes the file and retries the same object ID with a new owner. Both attempts must leave the original reference unable to return the wrong bytes.
+- [Competing owners](tests/reclaim.rs) share one object and remove the owner rows directly through native SQL. This isolates the cleanup test. Managed deletion is still open. The test also pauses an actual writer and checks another partition, a second table and a public file with the same object ID.
 - [Final PostgreSQL commit](tests/drain.rs) uses three sessions. One holds the last write after its file guard is gone. A third session observes cleanup waiting for the writer. The newly committed owner still opens its bytes.
 - [Relocation](tests/relocate.rs) kills a process before, during and after the switch in both directions. A concurrent title edit changes no bytes. It must still invalidate the captured inventory.
 

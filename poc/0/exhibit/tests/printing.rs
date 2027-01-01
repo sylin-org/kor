@@ -7,7 +7,7 @@ mod steps;
 use futures_executor::block_on;
 use kor::{App, LinqSource, Scope, entity};
 use kor_ai_ollama::ollama;
-use kor_data::{Error, Manage, Record, Refused, Tracked};
+use kor_data::{Error, Manage, Record, Refused};
 use kor_media::{
     GenericImageView, Image, RgbaImage,
     library::{Artwork, Picture},
@@ -22,7 +22,7 @@ use std::{
 use steps::{Design, PrintPage, Render};
 
 type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
-type Print = Tracked<Artwork>;
+type Print = Artwork;
 
 // The campaign's gallery preference is a host choice. Store only the design input.
 #[entity]
@@ -304,7 +304,7 @@ fn local_artist() -> Check {
         assert!(matches!(refused.reason, Error::ReadOnly));
         let id = refused.proposal.id;
         assert!(reader.scope(Artwork::find(id)).await??.is_none());
-        let retry = app.scope(refused.proposal.save()).await??;
+        let retry = app.scope(refused.proposal.insert()).await??;
         assert_eq!(retry.id, id);
         trace.expect(&[]);
         drop(reader);
@@ -349,7 +349,7 @@ fn borrow_a_layout_and_retry_only_the_refused_write() -> Check {
         let key = refusal.proposal.id;
         let bytes = refusal.proposal.image.bytes.open().await?;
         assert!(reader.scope(Artwork::find(key)).await??.is_none());
-        let kept = app.scope(refusal.proposal.save()).await??;
+        let kept = app.scope(refusal.proposal.insert()).await??;
         assert_eq!(kept.id, key);
         assert_eq!(kept.image.bytes.open().await?, bytes);
         trace.expect(&[]);

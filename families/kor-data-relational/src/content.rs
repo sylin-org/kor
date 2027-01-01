@@ -50,6 +50,10 @@ impl Placement {
         }
     }
 
+    pub(crate) fn external_io(&self) -> bool {
+        !self.library_id().is_empty() || self.accepts_names()
+    }
+
     fn accepts_names(&self) -> bool {
         #[cfg(feature = "storage")]
         {
@@ -302,11 +306,10 @@ impl<T: HasKey> Table<T> {
         // A model-wide choice targets named fields. Fixed siblings keep
         // their placement. With no named fields the request cannot be met.
         let requested = match intent {
-            Intent::Archive(_) | Intent::Restore(_) | Intent::Delete(_) => {
+            Intent::Archive | Intent::Restore | Intent::Delete => {
                 return Err(Refusal::Incompatible);
             }
             Intent::Create | Intent::Replace => Destination::<T>::preferred(),
-            Intent::Edit(_) => Destination::<T>::scoped(),
         };
         if let Some(name) = requested
             && !self.placements.iter().any(Placement::accepts_names)
@@ -321,6 +324,8 @@ impl<T: HasKey> Table<T> {
             pins: Vec::new(),
             #[cfg(feature = "storage")]
             requested,
+            #[cfg(feature = "storage")]
+            explicit: Destination::<T>::scoped(),
         }))
     }
 }
@@ -339,6 +344,8 @@ pub(crate) struct Content {
     pins: Vec<Library>,
     #[cfg(feature = "storage")]
     requested: Option<&'static str>,
+    #[cfg(feature = "storage")]
+    explicit: Option<&'static str>,
 }
 
 /// Finish external I/O before beginning the native write transaction.
@@ -346,14 +353,12 @@ pub(crate) async fn prepare(
     content: Option<Content>,
     tenant: Tenant,
     _db: &Database,
-    _intent: Intent,
-    _params: &[Value],
 ) -> Result<Option<Content>, Refusal> {
     let Some(mut content) = content else {
         return Ok(None);
     };
     #[cfg(feature = "storage")]
-    content.choose(_db, _intent, _params).await?;
+    content.choose(_db, tenant).await?;
     for Field {
         place,
         value,

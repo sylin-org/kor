@@ -2,8 +2,8 @@
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
-use kor::{App, new};
-use kor_data::{Manage, Record, Tenant};
+use kor::{App, new, prelude::Queryable};
+use kor_data::{Manage, Record, Tenant, transaction};
 use kor_data_relational::{Column, Database, Dialect, Error, Session, Value};
 use p1_staffing::{Agent, AgentId, Ticket, staffing};
 use std::sync::mpsc;
@@ -116,6 +116,82 @@ async fn contract(db: Database) -> Test {
         jo.capacity = 1;
         jo.save().await?;
         one_count(jo.id);
+
+        ticket.reporter = Some(sam);
+        jo.name = "Jo".into();
+        transaction(async {
+            ticket.save().await?;
+            jo.save().await?;
+            Ok(())
+        })
+        .await?;
+        assert!(
+            counts.try_recv().is_err(),
+            "reporter edit counted assignments"
+        );
+
+        ticket.assignee = Some(sam);
+        transaction(async {
+            jo.save().await?;
+            ticket.save().await?;
+            Ok(())
+        })
+        .await?;
+        one_count(sam);
+        // Both changes affect Jo. Check her final count once.
+        ticket.assignee = Some(jo.id);
+        jo.capacity = 2;
+        transaction(async {
+            ticket.save().await?;
+            jo.save().await?;
+            Ok(())
+        })
+        .await?;
+        one_count(jo.id);
+
+        // Each agent is full. Neither half of a swap would work alone.
+        let mut other = ticket.duplicate();
+        other.id = p1_domain::TicketId::fresh();
+        other.assignee = Some(sam);
+        let mut other = other.save().await?;
+        let mut member = Agent::require(sam).await?;
+        member.capacity = 1;
+        jo.capacity = 1;
+        transaction(async {
+            member.save().await?;
+            jo.save().await?;
+            Ok(())
+        })
+        .await?;
+        counts.try_iter().for_each(drop);
+        std::mem::swap(&mut ticket.assignee, &mut other.assignee);
+        transaction(async {
+            ticket.save().await?;
+            other.save().await?;
+            Ok(())
+        })
+        .await?;
+        assert_eq!(
+            counts.try_iter().count(),
+            2,
+            "collapsed different assignees"
+        );
+        assert_eq!(Ticket::require(ticket.id).await?.assignee, Some(sam));
+        assert_eq!(Ticket::require(other.id).await?.assignee, Some(jo.id));
+
+        member.capacity = 2;
+        jo.capacity = 0;
+        let result = transaction(async {
+            member.save().await?;
+            jo.save().await?;
+            Ok(())
+        })
+        .await;
+        assert!(
+            matches!(result, Err(kor_data::Error::Rejected(codes)) if codes == ["over_limit"]),
+            "only checked the first parent"
+        );
+        assert_eq!(Agent::require(member.id).await?.capacity, 1);
         Test::Ok(())
     })
     .with(tenant)

@@ -10,7 +10,7 @@ use linqr_store::sql::{ChunkList, SqlChunk};
 pub(crate) struct Compiled<T: HasKey> {
     when: linqr::Rule<T>,
     name: String,
-    transition: Transition,
+    pub(crate) transition: Transition,
     predicate: ChunkList,
     args: Vec<Value>,
 }
@@ -221,7 +221,7 @@ impl Changes {
             changes: self,
             was,
             start,
-            deleted: matches!(intent, Intent::Delete(_)),
+            deleted: matches!(intent, Intent::Delete),
         })
     }
 }

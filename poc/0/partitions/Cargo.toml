@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 default = ["sqlite", "files"]
-files = ["dep:p1-library", "dep:kor-storage", "dep:kor-storage-file"]
+files = ["p1-branches/files", "dep:p1-library", "dep:kor-storage", "dep:kor-storage-file"]
 sqlite = ["p1-relational/sqlite"]
 postgres = ["p1-relational/postgres"]
 

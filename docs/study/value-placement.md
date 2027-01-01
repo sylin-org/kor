@@ -1,6 +1,6 @@
 # What does it mean to save artwork?
 
-[Study index](2026-12-29-preliminary/README.md) · [Contributor sovereignty](contributor-sovereignty.md) · [Prototype epic](../plans/prototype.md) · [Revision 8 save contract](../architecture/decisions.md#saving-a-value)
+[Study index](2026-12-29-preliminary/README.md) · [Contributor sovereignty](contributor-sovereignty.md) · [Prototype epic](../plans/prototype.md) · [Current save semantics](../architecture/ownership.md#who-asked-for-this-behavior)
 
 ```rust
 let artwork = ai::imagine("A lighthouse at sunset").await?;
@@ -9,7 +9,7 @@ let artwork = artwork.save().await?;
 
 An illustrator expects to find that artwork again tomorrow, by its identity or by searching its name and characteristics. A file left somewhere in a bucket would answer only half the request. Saving the artwork should preserve the content and enough structured information to recognize, query and reopen it.
 
-This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. No change to the [seven laws](../../VISION.md#nine-founding-laws) or decision ledger is implied.
+This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. See the [founding laws](../../VISION.md#ten-founding-laws) for the design standard.
 
 ## One verb, a choice of destination
 
@@ -53,9 +53,9 @@ Resolve the choice when the operation executes and keep it stable across retries
 | `artwork.save()` on a fresh, independently saved image | A media library records the content and searchable metadata and returns a result that can reopen this asset. |
 | `poster.save()` with an owned image | Data persists the poster and its owned state. The application can retrieve the image through the poster. No separate catalog entry is implied. |
 | `poster.save()` with a reference to an existing artwork | Persist the relationship. The referenced artwork has its own lifecycle. |
-| `tracked.save()` after editing a loaded entity | Match that observation's identity, route, scope and revision. A destination override cannot turn an edit into a move, copy or upsert. |
+| `poster.save()` after reading the poster | Save by key in the current scope. Choosing a different partition leaves the original record in place. |
 
-A contributor can make a plain image independently saveable without requiring every transient image to carry an entity ID. An independent save of a poster's image should not silently edit the poster. Whether the returned asset is itself a managed entity or a smaller library reference is a prototype question. An entity follows [ADR-004](../architecture/decisions.md#saving-a-value). A low-level object receipt alone cannot represent a tracked entity.
+A transient image needs no entity ID. On independent persistence, Storage identifies immutable bytes and Media identifies the picture and its metadata. Editing the pixels produces a new image. The poster’s reference changes only when the application chooses the replacement. See [who owns the change](../architecture/ownership.md#what-changed).
 
 The verb belongs to the subject. Media can define what persists for an image. Data owns the write for a managed entity. Storage should not install a competing `.save()` on every value that can yield bytes. Adding a crate must leave an existing call unambiguous.
 
@@ -116,17 +116,17 @@ The application still calls `poster.save().await?`. The same choice applies to a
 
 For example, a publisher can bind `Poster.artwork` to the library and keep `Poster.approval_scan` inline. The Media author knows how to expose an image's bytes, format and dimensions. The publisher knows which field should go to the library. Data knows which poster version will own the result. No participant needs to know all three facts. A named library can itself use a database today and an object store tomorrow.
 
-A query for landscape posters should read dimensions without downloading every image. A complete editable read must preserve the content, even if it opens the bytes lazily. A projection of titles is still a projection. A persisted field, a queryable characteristic and a permitted response remain [distinct decisions](../architecture/decisions.md#persisted-queryable-and-permitted-state).
+A query for landscape posters should read dimensions without downloading every image. A complete editable read must preserve the content, even if it opens the bytes lazily. A projection of titles is still a projection. A persisted field, a queryable characteristic and a permitted response remain [distinct decisions](../architecture/developer-sovereignty.md#all-18-decisions).
 
 ### What happens when the default changes?
 
 Save a poster to a local library on Monday. On Tuesday, change the default to a cloud library. A new poster follows Tuesday's default. Monday's asset must still open from its recorded library. A read cannot guess where the bytes went from today's configuration.
 
-Changing the physical layout **within** Monday's library is a separate operation. A cutover can copy content, verify it, switch its locator conditionally and retire the old copy when safe. A concurrent edit wins over a stale maintenance copy. Moving identical bytes should not publish a new poster or trigger another critique. A change of entity route still follows the tracked write rules.
+Changing physical layout within Monday’s library is a separate operation. A storage migration can copy identical content, verify it, update the locator and retire the old copy when safe. The picture keeps its identity. The application has published no new poster.
 
 ### What happens when a save fails?
 
-Inline storage can sometimes share one database transaction. An external object service and a database have different commit owners. [ADR-013](../architecture/decisions.md#6-revision-8-decision-ledger) still applies. The host must explicitly choose a workflow for this combination. The prototype should test one possible composition.
+Inline storage can sometimes share one database transaction. A [database transaction](../architecture/work-and-outcomes.md) cannot undo an external write. Explain how the selected storage contribution handles partial completion. The prototype can test one possible combination.
 
 1. Prepare immutable, independently addressable content before publishing the new reference. Keep external I/O outside the database write lock.
 2. Inside the owning transaction, recheck the observation, apply the invariants and record the new reference and any required cleanup work. The previously committed reference remains usable on failure.
@@ -142,7 +142,7 @@ This can make a complete version visible through KoR while an unreferenced objec
 | Choose a destination | Explicit binding and scoped defaults for that operation | Repeated routing logic or context leaking between independent operations |
 | Describe a value | Its existing type, Media's facts and LinqR field metadata | A projection or complete save loses an essential fact |
 | Store and reopen content | Data's native binary mapping or Storage's public content operations | The same logical field cannot move between supported layouts without domain edits |
-| Coordinate consequences | Data's existing transaction boundary and durable reconciliation where needed | A stale edit, crash or shared reference causes content loss |
+| Coordinate consequences | Data's existing transaction boundary and durable reconciliation where needed | An interrupted transfer or shared reference causes content loss |
 
 Data may ask Storage to hold a field. A Storage adapter may itself use a database. Keep the dependency direction explicit. A database-backed object writer can use a native binary operation without re-entering the managed entity save that requested it. [Capability families](../architecture/capability-families.md) can share the stream-copy behavior across stores while leaving physical execution to an adapter. Sharing a verb or a client confers no transaction guarantee.
 

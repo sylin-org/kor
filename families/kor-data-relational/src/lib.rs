@@ -13,6 +13,7 @@ mod outbox;
 mod ownership;
 mod reaction;
 mod read;
+mod transaction;
 #[cfg(feature = "watch")]
 mod watch;
 mod write;
@@ -68,6 +69,12 @@ pub trait Session {
     /// The ordered columns of each non-primary unique index. Refuse
     /// filtered indexes or equality semantics that cannot be represented.
     fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, Error>;
+
+    /// Abort a managed transaction that has not committed. An engine that
+    /// already cancelled it may confirm that fact from its native state.
+    fn rollback(&mut self) -> Result<(), Error> {
+        self.execute("ROLLBACK", &[]).map(|_| ())
+    }
 }
 
 /// A snapshot can inspect existing storage without creating it.
@@ -195,6 +202,11 @@ impl Database {
         access: Access,
         operation: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
     ) -> Result<R, Error> {
+        // A raw operation can issue its own COMMIT. Neither expose the
+        // managed session to it nor let it open an independent connection.
+        if kor_data::provider::in_transaction() {
+            return Err(Error::Unsupported);
+        }
         let open = self.open.clone();
         let owner = self.owner.clone();
         blocking::unblock(move || operation(open(owner.as_deref(), access)?.as_mut())).await
@@ -208,7 +220,7 @@ impl std::fmt::Display for Error {
             Self::Conflict => "The observed row changed. Read it again before retrying.",
             Self::Incompatible => "The store requires a different write contract. Check the installed rules.",
             Self::Mismatch => "The transferred values differ. The destination remains inactive.",
-            Self::MissingParent => "A referenced parent is absent from this tenant.",
+            Self::MissingParent => "A referenced parent is absent from its declared scope.",
             Self::OverLimit => "The matching records exceed their parent's limit.",
             Self::Unique => "An existing row has this key.",
             Self::Busy => "A competing transaction prevented the operation. Retry the whole operation.",
@@ -262,12 +274,15 @@ impl Database {
         access: Access,
         work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
     ) -> Result<R, Error> {
-        let begin = match self.dialect {
-            Dialect::SqliteHeadless => "BEGIN IMMEDIATE",
-            Dialect::Postgres => "BEGIN ISOLATION LEVEL SERIALIZABLE",
-            _ => return Err(Error::Unsupported),
-        };
-        self.in_transaction(begin, access, work).await
+        self.in_transaction(self.begin()?, access, work).await
+    }
+
+    fn begin(&self) -> Result<&'static str, Error> {
+        match self.dialect {
+            Dialect::SqliteHeadless => Ok("BEGIN IMMEDIATE"),
+            Dialect::Postgres => Ok("BEGIN ISOLATION LEVEL SERIALIZABLE"),
+            _ => Err(Error::Unsupported),
+        }
     }
 
     async fn snapshot<R: Send + 'static>(
@@ -291,11 +306,7 @@ impl Database {
         self.session(access, move |session| {
             session.execute(begin, &[])?;
             match work(session) {
-                Ok(value) => match session.execute("COMMIT", &[]) {
-                    Ok(_) => Ok(value),
-                    Err(error @ (Error::Busy | Error::Unique | Error::InvalidValue)) => Err(error),
-                    Err(_) => Err(Error::UnknownCommit),
-                },
+                Ok(value) => commit(session).map(|()| value),
                 Err(cause) => {
                     session.execute("ROLLBACK", &[])?;
                     Err(cause)
@@ -303,6 +314,14 @@ impl Database {
             }
         })
         .await
+    }
+}
+
+fn commit(session: &mut dyn Session) -> Result<(), Error> {
+    match session.execute("COMMIT", &[]) {
+        Ok(_) => Ok(()),
+        Err(error @ (Error::Busy | Error::Unique | Error::InvalidValue)) => Err(error),
+        Err(_) => Err(Error::UnknownCommit),
     }
 }
 

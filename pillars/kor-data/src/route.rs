@@ -1,6 +1,6 @@
 //! Resolve a model's source once, before a provider prepares any work.
 use crate::{
-    Error, Manage, Writer,
+    Error, Manage,
     provider::{Partition, Read, Write},
     record::Source,
 };
@@ -27,8 +27,8 @@ impl Store {
 
     /// Choose this store for nested work in the current host. The outer
     /// choice returns when the work ends, including on cancellation.
-    pub async fn scope<F: Future>(self, work: F) -> Result<F::Output, kor::ScopeError> {
-        Scope::current()?.carry(work).with(self).await
+    pub async fn scope<F: IntoFuture>(self, work: F) -> Result<F::Output, kor::ScopeError> {
+        Scope::current()?.carry(work.into_future()).with(self).await
     }
 }
 
@@ -39,35 +39,6 @@ pub enum Placement {
     Prefer(Store),
     Require(Store),
     Deny,
-}
-
-/// The winning choice, without membership or connection data.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Route {
-    Fixed,
-    Only(Store),
-    /// The provider won the conventional election.
-    Elected(Store),
-    Host(Store),
-    Model(Store),
-    Preferred(Store),
-    Required(Store),
-    Explicit(Store),
-}
-
-impl Route {
-    pub fn store(&self) -> Option<Store> {
-        match self {
-            Self::Fixed => None,
-            Self::Only(s)
-            | Self::Elected(s)
-            | Self::Host(s)
-            | Self::Model(s)
-            | Self::Preferred(s)
-            | Self::Required(s)
-            | Self::Explicit(s) => Some(s.clone()),
-        }
-    }
 }
 
 pub(crate) type Choose = dyn Fn(&Partition) -> Placement + Send + Sync;
@@ -102,6 +73,7 @@ impl<T: HasKey> Stores<T> {
         self.entries.push((
             name,
             Arc::new(Source {
+                database: None,
                 create: None,
                 read: store.clone(),
                 write: Some(store),
@@ -110,11 +82,12 @@ impl<T: HasKey> Stores<T> {
         self
     }
 
-    /// A set with a read-only option cannot promise an unconditional writer.
+    /// A save routed here returns [`Error::ReadOnly`] without trying another store.
     pub fn read_only(mut self, name: Store, source: Arc<impl Read<T>>) -> Self {
         self.entries.push((
             name,
             Arc::new(Source {
+                database: None,
                 create: None,
                 read: source,
                 write: None,
@@ -149,7 +122,7 @@ impl<T: HasKey> Stores<T> {
     fn check(
         &self,
         defaults: &[Contribution<'_, crate::Database>],
-    ) -> Result<Option<Route>, Error> {
+    ) -> Result<Option<Store>, Error> {
         let default = crate::databases::host_default(defaults)?;
         if self.repeated {
             return Err(Error::AmbiguousStore);
@@ -162,12 +135,12 @@ impl<T: HasKey> Stores<T> {
         let first = self.entries.first().ok_or(Error::NoSource)?;
         if let Some(name) = self.model.clone() {
             self.source(&name)?;
-            Ok(Some(Route::Model(name)))
+            Ok(Some(name))
         } else if let Some(name) = default {
             self.source(&name)?;
-            Ok(Some(Route::Host(name)))
+            Ok(Some(name))
         } else if self.entries.len() == 1 {
-            Ok(Some(Route::Only(first.0.clone())))
+            Ok(Some(first.0.clone()))
         } else if self.place.is_some() {
             Ok(None)
         } else {
@@ -180,18 +153,10 @@ impl<T: HasKey> Stores<T> {
     where
         T: Entity,
     {
-        let mut builder = builder.manage::<T>();
-        if !self.entries.is_empty()
-            && self
-                .entries
-                .iter()
-                .all(|(_, source)| source.write.is_some())
-        {
-            builder = builder.with(Writer::<T>::new());
-        }
         let stores = Arc::new(self);
         let slot = Arc::new(OnceLock::new());
         builder
+            .manage::<T>()
             .context(Sources::<T>::Named(slot.clone()))
             .with(assemble(
                 move |defaults: &[Contribution<'_, crate::Database>]| {
@@ -211,7 +176,7 @@ impl<T: HasKey> Stores<T> {
 
 pub(super) struct Bindings<T: HasKey> {
     stores: Arc<Stores<T>>,
-    fallback: Option<Route>,
+    fallback: Option<Store>,
 }
 
 pub(super) enum Sources<T: HasKey> {
@@ -224,7 +189,7 @@ impl<T: HasKey> Sources<T> {
     pub(super) fn select(
         &self,
         partition: &mut Partition,
-    ) -> Result<(Arc<Source<T>>, Route), Error> {
+    ) -> Result<Arc<Source<T>>, Error> {
         let requested = Scope::get::<Store>().ok().map(|s| (*s).clone());
         let bindings = match self {
             Self::Configured(model) => return model.select(partition, requested),
@@ -233,15 +198,14 @@ impl<T: HasKey> Sources<T> {
                 if let Some(name) = requested {
                     return Err(Error::UnknownStore(name));
                 }
-                return Ok((source.clone(), Route::Fixed));
+                return Ok(source.clone());
             }
         };
         let stores = &bindings.stores;
-        let route = decide(stores.place.as_deref(), partition, requested)?
+        let name = decide(stores.place.as_deref(), partition, requested)?
             .or_else(|| bindings.fallback.clone())
             .ok_or(Error::AmbiguousStore)?;
-        let name = route.store().ok_or(Error::NoSource)?;
-        Ok((stores.source(&name)?, route))
+        stores.source(&name)
     }
 }
 
@@ -249,16 +213,16 @@ pub(crate) fn decide(
     choose: Option<&Choose>,
     partition: &Partition,
     requested: Option<Store>,
-) -> Result<Option<Route>, Error> {
+) -> Result<Option<Store>, Error> {
     let placement = choose.map_or(Placement::Default, |choose| choose(partition));
     Ok(Some(match (placement, requested) {
         (Placement::Deny, _) => return Err(Error::StoreDenied),
         (Placement::Require(store), Some(other)) if store != other => {
             return Err(Error::StoreDenied);
         }
-        (Placement::Require(store), _) => Route::Required(store),
-        (_, Some(store)) => Route::Explicit(store),
-        (Placement::Prefer(store), None) => Route::Preferred(store),
+        (Placement::Require(store), _) => store,
+        (_, Some(store)) => store,
+        (Placement::Prefer(store), None) => store,
         (Placement::Default, None) => return Ok(None),
     }))
 }

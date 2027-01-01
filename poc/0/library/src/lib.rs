@@ -7,10 +7,11 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::{error, fmt};
 
-use kor::{AppBuilder, Scope, ScopeError, scope_keys};
-use kor_storage::{Library, Version};
+use kor::{AppBuilder, Scope, ScopeError};
+pub use kor_storage::Library;
+use kor_storage::Version;
 
-type Address = Vec<(&'static str, String)>;
+type Address = Vec<String>;
 
 #[derive(Default)]
 struct Index {
@@ -21,25 +22,43 @@ struct Index {
 struct Binding<T: Send + Sync + 'static> {
     subject: PhantomData<fn() -> T>,
     library: Library,
+    namespace: Box<dyn Fn() -> Result<Address, ScopeError> + Send + Sync>,
     index: Mutex<Index>,
 }
 
 /// Install a name index for a subject and a library for its bytes.
 pub trait Attach {
-    fn attachments<T: Send + Sync + 'static>(self, library: Library) -> Self;
+    /// Give all callers one shared directory, independent of any Data mapping.
+    fn shared_attachments<T: Send + Sync + 'static>(self, library: Library) -> Self
+    where
+        Self: Sized,
+    {
+        self.attachments_in::<T>(library, || Ok(vec![]))
+    }
+
+    /// Resolve the complete directory before opening a file or publishing a name.
+    fn attachments_in<T: Send + Sync + 'static>(
+        self,
+        library: Library,
+        namespace: impl Fn() -> Result<Vec<String>, ScopeError> + Send + Sync + 'static,
+    ) -> Self;
 }
 
 impl Attach for AppBuilder {
     #[track_caller]
-    fn attachments<T: Send + Sync + 'static>(self, library: Library) -> Self {
-        self.use_scope_keys::<T>()
-            .context(Binding::<T> {
-                subject: PhantomData,
-                library,
-                index: Mutex::default(),
-            })
-            .with(Attachments::<T>(PhantomData))
-            .require::<Attachments<T>>()
+    fn attachments_in<T: Send + Sync + 'static>(
+        self,
+        library: Library,
+        namespace: impl Fn() -> Result<Vec<String>, ScopeError> + Send + Sync + 'static,
+    ) -> Self {
+        self.context(Binding::<T> {
+            subject: PhantomData,
+            library,
+            namespace: Box::new(namespace),
+            index: Mutex::default(),
+        })
+        .with(Attachments::<T>(PhantomData))
+        .require::<Attachments<T>>()
     }
 }
 
@@ -53,8 +72,7 @@ impl<T: Send + Sync + 'static> Attachments<T> {
             return Err(Error::Scope(ScopeError::Closed));
         }
         let binding = Scope::get::<Binding<T>>().map_err(|_| Error::Unbound)?;
-        let keys = scope_keys::<T>().map_err(Error::Scope)?;
-        let address = keys.current().map_err(Error::Scope)?;
+        let address = (binding.namespace)().map_err(Error::Scope)?;
         Ok((binding, address))
     }
 
@@ -128,7 +146,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Scope(e) => e.fmt(f),
-            Self::Unbound => f.write_str("Install a library for this subject with attachments()."),
+            Self::Unbound => {
+                f.write_str("Install a shared or scoped attachment library for this subject.")
+            }
             Self::ScopeChanged => f.write_str("The attachment scope changed during the operation."),
             Self::NotFound => f.write_str("No attachment has this name in the current scope."),
             Self::Storage(e) => e.fmt(f),

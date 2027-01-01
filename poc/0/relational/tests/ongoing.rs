@@ -71,7 +71,9 @@ async fn contract(open: impl Fn() -> Database) -> Test {
                 current.save().await?;
             }
             stale.done = true;
-            assert!(matches!(stale.save().await, Err(Refusal::Conflict)));
+            let refused = stale.insert().await.err().unwrap();
+            assert!(matches!(refused.reason, Refusal::Conflict));
+            assert_eq!(Todo::require(id).await?.title, "Pack 16");
             Test::Ok(())
         })
         .with(Tenant(3))
@@ -114,8 +116,9 @@ async fn contract(open: impl Fn() -> Database) -> Test {
                 let mut task = Todo::require(id).await?;
                 task.title = "Ship".into();
                 task.done = done;
-                assert!(matches!(task.save().await, Err(Refusal::Provider(e))
-                if e.downcast_ref::<Error>() == Some(&INTERRUPTED)));
+                let refused = task.save().await.err().unwrap();
+                assert!(matches!(refused.reason, Refusal::Provider(e)
+                    if e.downcast_ref::<Error>() == Some(&INTERRUPTED)));
                 assert_eq!(Todo::require(id).await?.title, "Pack 16");
                 Test::Ok(())
             })
@@ -172,12 +175,10 @@ async fn contract(open: impl Fn() -> Database) -> Test {
 
     app.scope(async {
         let old = Todo::require(id).await?;
-        let mut edit = Todo::require(id).await?;
         Todo::require(id).await?.delete().await?;
         assert!(Todo::find(id).await?.is_none());
         let stale = old.delete().await.unwrap_err();
         assert!(matches!(stale.reason, Refusal::Conflict));
-        assert!(matches!(edit.save().await, Err(Refusal::Conflict)));
         assert_eq!(
             work.pending().await?,
             [
@@ -193,9 +194,10 @@ async fn contract(open: impl Fn() -> Database) -> Test {
 
         // Reusing the key must leave the old exit intact. Even an identical
         // value represents a fresh entry with its own current request.
-        todo(id).save().await?;
-        let refused = stale.proposal.delete().await.unwrap_err();
-        assert!(matches!(refused.reason, Refusal::Conflict));
+        stale.proposal.save().await?;
+        let restored = Todo::require(id).await?;
+        assert_eq!(restored.title, "Pack");
+        assert!(!restored.done);
         Test::Ok(())
     })
     .with(Tenant(3))

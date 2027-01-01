@@ -72,11 +72,12 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
         let ticket = tickets.iter_mut().find(|t| t.subject == role).unwrap();
         ticket.assigned = true;
         support::ready(dir, role)?;
-        match ticket.save().await {
-            Ok(()) => support::report(dir, role, true)?,
+        match ticket.save().await.map_err(|refused| refused.reason) {
+            Ok(_) => support::report(dir, role, true)?,
             Err(SaveError::Conflict | SaveError::Rejected(_)) => {
                 support::report(dir, role, false)?;
-                assert!(matches!(ticket.save().await, Err(SaveError::Rejected(_))));
+                let refused = ticket.save().await.err().unwrap();
+                assert!(matches!(refused.reason, SaveError::Rejected(_)));
             }
             Err(error) => return Err(error.into()),
         }
@@ -105,8 +106,8 @@ async fn seed_and_fail() -> Test {
         // Whichever ticket wins later, its first committed edit must still be revision two.
         ticket.assigned = true;
         assert!(matches!(
-            ticket.save().await,
-            Err(SaveError::Provider(reason)) if reason.downcast_ref::<Error>() == Some(&INJECTED)
+            ticket.save().await.err().unwrap().reason,
+            SaveError::Provider(reason) if reason.downcast_ref::<Error>() == Some(&INJECTED)
         ));
         assert!(!Ticket::require(ticket.id).await?.assigned);
     }
@@ -124,8 +125,8 @@ struct FailEnqueue {
 impl Session for FailEnqueue {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error> {
         let rows = self.real.query(sql, params)?;
-        if sql.starts_with(r#"UPDATE "job_tickets""#) {
-            self.updated = rows.len() == 1;
+        if sql.starts_with(r#"INSERT INTO "job_tickets""#) && sql.contains("ON CONFLICT") {
+            self.updated = rows == [vec![Value::I64(2)]];
         }
         Ok(rows)
     }

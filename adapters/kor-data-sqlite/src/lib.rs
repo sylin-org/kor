@@ -90,6 +90,15 @@ fn bind(values: &[Value]) -> Result<Vec<ValueRef<'_>>, Error> {
 }
 
 impl Session for File {
+    fn rollback(&mut self) -> Result<(), Error> {
+        // SQLite can destroy the transaction and every savepoint on a
+        // statement error. A second ROLLBACK would itself be an error.
+        if !self.0.is_autocommit() {
+            self.execute("ROLLBACK", &[])?;
+        }
+        Ok(())
+    }
+
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
         let count = self
             .0

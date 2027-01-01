@@ -1,8 +1,8 @@
 # Serving a business capability in KoR
 
-[Study index](2026-12-29-preliminary/README.md) · [Independent review brief](2026-12-29-preliminary/kor-serving-business-capabilities-review-prompt.md) · [Founding laws](../../VISION.md#nine-founding-laws)
+[Study index](2026-12-29-preliminary/README.md) · [Independent review brief](2026-12-29-preliminary/kor-serving-business-capabilities-review-prompt.md) · [Founding laws](../../VISION.md#ten-founding-laws)
 
-**Design proposal.** [Revision 8](../architecture/decisions.md#6-revision-8-decision-ledger) remains the engineering baseline. The Rust below sketches the experience under review. The names, defaults and chaining are open questions. KoR has no running implementation of this surface.
+**Design proposal.** See [who owns the operation](../architecture/ownership.md). The Rust below sketches the experience under review. The names, defaults and chaining are open questions. KoR has no running implementation of this surface.
 
 ## What an application author should experience
 
@@ -22,7 +22,7 @@ Inside an application that already binds the domain, store and team access rules
 app.manage::<Todo>().web().restful();
 ```
 
-The team can list tasks, find one, create it, correct it and remove it within its authority. A stale edit preserves the proposed change and reports a conflict. The author writes no controller, repository, request schema, pagination loop or concurrency handler. Removing this line leaves local saves and their invariants intact.
+The team can list tasks, find one, create it, correct it and remove it within its authority. The author writes no controller, repository, request schema, or pagination loop. Removing this line leaves local saves and their invariants intact.
 
 **Current API check.** [Data already uses `manage::<T>()`](../../pillars/kor-data/src/lib.rs#L95-L137) to assemble the model's rules. Both `store` and `read_from` call it. Treat the chain here as a first attempt at the author's sentence. The [M1 test](../plans/delivery.md#the-entitycontroller-test) asks for one publication decision on an already bound model. Installing a store alone opens no route.
 
@@ -58,7 +58,7 @@ Two limits matter. Koan's [ordinary authorization fallback](https://github.com/s
 | --- | --- |
 | Authority | Publication chooses the offering. A caller still needs a grant. Resolve action, row and field rights for the current caller, tenant and purpose, including filters, sorts, counts, relationship traversal and direct calls. A public audience is an explicit decision. |
 | Reads | Supply typed identification, structured queries, deterministic bounded navigation, optional totals and bounded relationship expansion. Compose mandatory constraints before counts and pages. Use the provider's plan where supported. Explain or refuse unsupported work instead of silently scanning or changing meaning. |
-| Writes | Preserve create, revision-checked edit and removal semantics. Define accepted inputs separately from returned fields. Never reconstruct a writable entity from a limited view. Explicit replacement, restore and mass removal are separate decisions. |
+| Writes | Use the operation the author published. Honor any explicit condition on a write. Define accepted inputs separately from returned fields. Never reconstruct a writable entity from a limited view. Restore and mass removal are separate decisions. |
 | Change | A newly persisted field must not silently enlarge an existing public contract. A required guarantee that becomes impossible must be reported. Where an operation becomes unavailable, its documentation, client, discovery and execution must agree. |
 | Delivery | Web owns addresses, status codes, conditional requests, errors, OpenAPI and optional clients. MCP owns tool discovery, input descriptions, corrective feedback and agent-specific disclosure. Each can restrict what it delivers. Neither can expand authority. |
 

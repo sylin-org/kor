@@ -118,7 +118,7 @@ pub trait Provider: Send + Sync + 'static {
         coordinates: &[Scalar],
         intent: Intent,
         values: &[Scalar],
-    ) -> Result<i64, Error>;
+    ) -> Result<(), Error>;
 }
 
 pub struct Database<P> {
@@ -322,12 +322,12 @@ fn prepare<T: HasKey>(
     scope: &ReadScope<'_, T>,
     question: &dyn Selection<T>,
     fetch: Fetch,
-    tracked: bool,
+    whole: bool,
 ) -> Result<(DocPipeline, Vec<Scalar>), Error> {
     let tenant = layout
         .legacy_tenants
         .then_some(scope.partition.tenant.unwrap_or_default().0);
-    let (plan, mut params) = managed::lower(tenant, None, scope.visible, question, fetch, tracked)
+    let (plan, mut params) = managed::lower(tenant, None, scope.visible, question, fetch, whole)
         .map_err(|_| Error::Unsupported)?;
     // A column-only permit can supply an empty rule. Managed lowering owns
     // the row predicates and rejects invalid rules even when they have no stages.
@@ -338,7 +338,7 @@ fn prepare<T: HasKey>(
         .map_err(|_| Error::Unsupported)?;
     if compiled.relation_slots != 1
         || compiled.result != DocumentResult::Projected
-        || (tracked && compiled.outputs.len() != T::LEAVES + 1)
+        || (whole && compiled.outputs.len() != T::LEAVES)
     {
         return Err(Error::Unsupported);
     }
@@ -373,49 +373,31 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
         scope: &ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
-        tracked: bool,
+        whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
         if scope.rows.is_some() {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let prepared = self.resolve(scope.partition).and_then(|layout| {
-            let (query, params) = prepare(P::DIALECT, &layout, scope, question, fetch, tracked)?;
+            let (query, params) = prepare(P::DIALECT, &layout, scope, question, fetch, whole)?;
             Ok((layout, query, params))
         });
         let backend = self.provider.clone();
         Box::pin(async move {
             let (layout, query, params) = prepared?;
             let rows = blocking::unblock(move || backend.query(&layout, &query, &params)).await?;
-            rows.into_iter()
-                .map(|mut values| {
-                    let revision = if tracked {
-                        match values.pop() {
-                            Some(Scalar::I64(n)) if n > 0 && values.len() == T::LEAVES => Some(n),
-                            _ => return Err(kor_data::Error::Decode),
-                        }
-                    } else {
-                        None
-                    };
-                    Ok(Observation {
-                        values,
-                        revision,
-                        archived: false,
-                    })
-                })
-                .collect()
+            Ok(rows.into_iter().map(|values| Observation { values }).collect())
         })
     }
 }
 
 impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
-    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, kor_data::Error>> {
+    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<(), kor_data::Error>> {
         if proposal.retained() {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let (partition, values, intent, policy) = proposal.into_parts();
-        // Deleting without a durable revision floor could let an old handle
-        // overwrite the next document created under the same key.
-        if !matches!(intent, Intent::Create | Intent::Replace | Intent::Edit(_)) {
+        if !matches!(intent, Intent::Create | Intent::Replace) {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let layout = self.resolve(&partition);
@@ -436,19 +418,8 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
                 )
                 .collect();
             layout.validate(&values)?;
-            if matches!(intent,Intent::Edit(n) if !(1..i64::MAX).contains(&n)) {
-                return Err(kor_data::Error::InvalidValue);
-            }
-            let stamp = blocking::unblock(move || {
-                backend.write(&layout, &required, &coordinates, intent, &values)
-            })
-            .await?;
-            match intent {
-                Intent::Edit(n) if stamp == n + 1 => Ok(stamp),
-                Intent::Create if stamp == 1 => Ok(stamp),
-                Intent::Replace if stamp > 0 => Ok(stamp),
-                _ => Err(kor_data::Error::UnknownCommit),
-            }
+            blocking::unblock(move || backend.write(&layout, &required, &coordinates, intent, &values)).await?;
+            Ok(())
         })
     }
 }

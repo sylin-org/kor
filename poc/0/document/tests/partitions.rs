@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use kor::{App, ScopeKey, prelude::*};
+use kor::{App, Scope, prelude::*};
 use kor_data::{
     Container, Database, Databases, Error, Manage, Record, Store, Tenant, manage, partition,
     unpartitioned,
@@ -99,10 +99,25 @@ fn a_partition_changes_only_the_collection_name() -> Test {
 
     block_on(app.scope(async {
         let mut original = page("Current").save().await?;
+        original.title = "Snapshot".into();
+        kor_data::with(partition("copy"), original.save()).await?;
+        assert_eq!(
+            kor_data::with(partition("copy"), Page::require(1))
+                .await?
+                .title,
+            "Snapshot"
+        );
+        let unsupported = kor_data::transaction(async {
+            original.save().await?;
+            Ok(())
+        })
+        .await;
+        assert!(matches!(unsupported, Err(Error::SplitTransaction)));
+        assert_eq!(Page::require(1).await?.title, "Current");
         partition("archive")
             .scope(async {
                 page("Old").save().await?;
-                assert!(matches!(original.save().await, Err(Error::RouteChanged)));
+                assert!(matches!(original.save().await, Err(Error::Conflict)));
                 partition("2026").scope(page("Older").save()).await??;
                 assert_eq!(
                     partition("2026").scope(Page::require(1)).await??.title,
@@ -176,7 +191,10 @@ fn a_partition_changes_only_the_collection_name() -> Test {
         titles.push(title.to_owned());
     }
     titles.sort();
-    assert_eq!(titles, ["Blue", "Current", "Old", "Old blue", "Older"]);
+    assert_eq!(
+        titles,
+        ["Blue", "Current", "Old", "Old blue", "Older", "Snapshot"]
+    );
     Ok(())
 }
 
@@ -229,7 +247,9 @@ fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> T
                 .database("inspection")
                 .create_if_missing(),
         )
-        .with(ScopeKey::<Page>::new("tenant", |a: &Account| a.0.into()))
+        .with(Container::<Page>::discriminator("tenant", || {
+            Ok(Scope::get::<Account>()?.0.into())
+        }))
         .with(policy("Reserved")?)
         .build()?;
     let catalog = app.run(|db: &Databases| db.clone())?;
@@ -339,7 +359,9 @@ fn choosing_a_database_does_not_prove_its_exclusive_ownership() -> Test {
                 .dedicated_to("tenant", "A")
                 .create_if_missing(),
         )
-        .with(ScopeKey::<Page>::new("tenant", |a: &Account| a.0.into()))
+        .with(Container::<Page>::discriminator("tenant", || {
+            Ok(Scope::get::<Account>()?.0.into())
+        }))
         .build()?;
     incompatible(block_on(app.scope(Page::find(1)).with(Account("A")))?);
     Ok(())
@@ -355,8 +377,12 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
     };
     let app = kor::app!(using = [manage::<Page>()])?
         .with(store())
-        .with(ScopeKey::<Page>::new("tenant", |a: &Account| a.0.into()))
-        .with(ScopeKey::<Page>::new("branch", |b: &Branch| b.0.into()))
+        .with(Container::<Page>::discriminator("tenant", || {
+            Ok(Scope::get::<Account>()?.0.into())
+        }))
+        .with(Container::<Page>::discriminator("branch", || {
+            Ok(Scope::get::<Branch>()?.0.into())
+        }))
         .with(Container::<Page>::by_key("tenant", |p| {
             p.get("tenant") == Some("C")
         }))
@@ -430,8 +456,12 @@ fn a_unique_claim_covers_both_branches_and_cannot_be_split_by_a_name() -> Test {
                     .database("logins")
                     .create_if_missing(),
             )
-            .with(ScopeKey::<Login>::new("tenant", |a: &Account| a.0.into()))
-            .with(ScopeKey::<Login>::new("branch", |b: &Branch| b.0.into())))
+            .with(Container::<Login>::discriminator("tenant", || {
+                Ok(Scope::get::<Account>()?.0.into())
+            }))
+            .with(Container::<Login>::discriminator("branch", || {
+                Ok(Scope::get::<Branch>()?.0.into())
+            })))
     };
     let login = |id| Login {
         id,

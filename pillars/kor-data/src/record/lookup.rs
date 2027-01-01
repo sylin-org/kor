@@ -12,10 +12,10 @@ pub struct FindMany<T: Record> {
     model: std::marker::PhantomData<fn() -> T>,
 }
 
-type Answer<T> = Vec<Option<Tracked<T>>>;
+type Answer<T> = Vec<Option<T>>;
 
 // Reuse find's typed field mapping after taking ownership of a borrowed key.
-struct Encoded<'a>(&'a [Scalar]);
+pub(super) struct Encoded<'a>(pub(super) &'a [Scalar]);
 
 impl<K> KeyArg<K> for Encoded<'_> {
     fn push_key_scalars(self, out: &mut Vec<Scalar>) {
@@ -61,27 +61,16 @@ impl<T: Record> FindMany<T> {
             .collect()
     }
 
-    fn arrange(mut self, rows: Vec<Tracked<T>>) -> Result<Answer<T>, Error> {
+    fn arrange(mut self, rows: Vec<T>) -> Result<Answer<T>, Error> {
         let mut ordered = std::iter::repeat_with(|| None)
             .take(self.len)
             .collect::<Vec<_>>();
         for row in rows {
-            let receipt = &row.receipt;
-            let key = match &receipt.stamp.baseline {
-                Baseline::Key(key) => key,
-                Baseline::Retained { values, .. } => &key::<T>(values).ok_or(Error::Decode)?,
-            };
+            let key = &identity(&row)?;
             let indices = self.positions.remove(key).ok_or(Error::Decode)?;
             let (&first, rest) = indices.split_first().ok_or(Error::Decode)?;
             for &index in rest {
-                ordered[index] = Some(Tracked {
-                    value: row.value.duplicate(),
-                    receipt: Receipt {
-                        stamp: receipt.stamp.clone(),
-                        source: receipt.source.clone(),
-                        partition: receipt.partition.clone(),
-                    },
-                });
+                ordered[index] = Some(row.duplicate());
             }
             ordered[first] = Some(row);
         }

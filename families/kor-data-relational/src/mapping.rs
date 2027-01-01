@@ -434,7 +434,15 @@ impl<T: HasKey> Table<T> {
         Ok(layout)
     }
 
-    fn has_auxiliary(&self) -> bool {
+    pub(crate) fn can_enlist(&self) -> bool {
+        #[cfg(feature="blob")]
+        if self.placements.iter().any(crate::content::Placement::external_io) {
+            return false;
+        }
+        self.reactions.iter().all(|reaction| reaction.transition == kor_data::Transition::WhileMatching)
+    }
+
+    pub(crate) fn has_auxiliary(&self) -> bool {
         !self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty()
     }
 
@@ -538,7 +546,8 @@ impl<T: HasKey> Table<T> {
 
     /// Install the initial writer requirements or confirm they are unchanged.
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
-        self.install(self.effective_layout()?, policy).await
+        let install = self.install(self.effective_layout()?, policy)?;
+        self.db.provision(install).await
     }
 
     /// Provision this table with the running host's declared keys and checks.
@@ -554,23 +563,27 @@ impl<T: HasKey> Table<T> {
     ) -> Result<SchemaChange, kor_data::Error> {
         let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
         let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
-        Ok(self.install(layout, &policy).await?)
+        let install = self.install(layout, &policy)?;
+        self.db
+            .managed(
+                crate::transaction::Operation::Provision,
+                move |session, _| install(session),
+            )
+            .await
     }
 
-    async fn install(
+    fn install(
         &self,
         layout: Arc<Layout>,
         policy: &Policy<T>,
-    ) -> Result<SchemaChange, Error> {
+    ) -> Result<impl FnOnce(&mut dyn Session) -> Result<SchemaChange, Error> + use<T>, Error> {
         let dialect = self.db.dialect;
         if self.limit.is_some() {
             return Err(Error::Incompatible);
         }
         let required = self.local_requirements(policy)?;
         let work = self.auxiliary()?;
-        self.db
-            .provision(move |session| layout.ensure(session, dialect, required, work))
-            .await
+        Ok(move |session: &mut dyn Session| layout.ensure(session, dialect, required, work))
     }
 
     /// Deliberately switch writer requirements only if the old rules still match.

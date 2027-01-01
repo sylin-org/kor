@@ -111,10 +111,8 @@ where
 }
 
 fn tenant<T: HasKey>() -> Result<Tenant, Error> {
-    let keys = kor_data::scope_keys::<T>().map_err(|error| Error::Provider(Box::new(error)))?;
-    if keys.names().len() != 0
+    if kor_data::uses_containers::<T>().map_err(|error| Error::Provider(Box::new(error)))?
         || kor_data::uses_named_stores::<T>()
-        || kor_data::uses_containers::<T>()
     {
         return Err(Error::Unsupported);
     }

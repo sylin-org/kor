@@ -4,7 +4,7 @@
 use futures_executor::block_on;
 use futures_lite::future::zip;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Placement, Record, Route, Store, Stores};
+use kor_data::{Error, Manage, Placement, Record, Store, Stores};
 use kor_data_relational::Database;
 use p1_branches::{Account, Directory, branches};
 use p1_domain::support::{Stage, Ticket};
@@ -123,7 +123,7 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
                 && row.provider.origin.contains("routes.rs"))
     );
     assert!(providers.iter().any(|row| {
-        row.provider.rust_type.contains("ScopeKey<")
+        row.provider.rust_type.contains("Container<")
             && row
                 .provider
                 .origin
@@ -133,7 +133,7 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
     assert_eq!(calls.load(SeqCst), 0);
 
     // Populate each branch on every store through a fixed binding. A wrong
-    // route still finds the right key at the right revision.
+    // route still finds the right key.
     let id = ticket("Same key").id;
     let mut controls = Vec::new();
     for (table, site, count) in tables {
@@ -179,46 +179,43 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
         assert!(batch[1].is_none());
         for i in [0, 2] {
             let row = batch[i].as_ref().unwrap();
-            assert_eq!(row.route(), Route::Required(WEST));
             assert_eq!(row.subject, "local West");
         }
         let mut edit = batch[2].take().unwrap();
-        edit.subject = "Corrected".into();
-        assert!(matches!(
-            app.scope(edit.save()).with(east.clone()).await?,
-            Err(Error::RouteChanged)
-        ));
+        edit.subject = "Corrected East".into();
+        app.scope(edit.save()).with(east.clone()).await??;
+        assert_eq!(Ticket::require(id).await?.subject, "local West");
         assert!(matches!(
             app.scope(Ticket::require(id)).with(HOME).await?,
             Err(Error::StoreDenied)
         ));
-        assert_eq!(edit.subject, "Corrected");
 
         if can_switch {
+            edit.subject = "Corrected remote".into();
             let before = calls.load(SeqCst);
             let later = check("remote West", 3);
             let lookup = Ticket::require(id);
+            let save = edit.save();
             assert_eq!(calls.load(SeqCst), before);
             switch.store(true, SeqCst);
             later.await?;
             assert_eq!(calls.load(SeqCst), before + 2);
             let moved = lookup.await?;
             assert_eq!(moved.subject, "remote West");
-            assert_eq!(moved.route(), Route::Required(REMOTE));
             assert_eq!(calls.load(SeqCst), before + 3);
-            assert!(matches!(edit.save().await, Err(Error::RouteChanged)));
-            assert_eq!(edit.subject, "Corrected");
-            assert_eq!(edit.route(), Route::Required(WEST));
-            app.scope(check("home East", 1))
+            save.await?;
+            assert_eq!(Ticket::require(id).await?.subject, "Corrected remote");
+            app.scope(check("Corrected East", 1))
                 .with(east.clone())
                 .await??;
             switch.store(false, SeqCst);
+            assert_eq!(Ticket::require(id).await?.subject, "local West");
         }
 
+        edit.subject = "Corrected local".into();
         let before = calls.load(SeqCst);
         edit.save().await?;
         assert_eq!(calls.load(SeqCst), before + 1);
-        assert_eq!(edit.route(), Route::Required(WEST));
         Test::Ok(())
     })
     .with(west.clone())
@@ -229,8 +226,11 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
         for (branch, member) in [("East", &east), ("West", &west)] {
             let title = format!("{site} {branch}");
             let mut expected = subjects(&title, count);
-            if site == "local" && branch == "West" {
-                expected[0] = "Corrected".into();
+            match (site, branch) {
+                ("home", "East") => expected[0] = "Corrected East".into(),
+                ("local", "West") => expected[0] = "Corrected local".into(),
+                ("remote", "West") => expected[0] = "Corrected remote".into(),
+                _ => {}
             }
             fixed
                 .scope(async {

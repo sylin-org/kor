@@ -1,10 +1,9 @@
-//! Native conditional writes and writer requirements share a transaction.
+//! Native writes and writer requirements share a transaction.
 use crate::{Mongo, catalog, codec, driver};
 use kor_data::provider::Intent;
 use kor_data_document::{Error, Field, Layout, Requirement, Shape};
 use linqr::ir::Scalar;
 use mongodb::bson::{Bson, Document, doc};
-use mongodb::options::ReturnDocument;
 
 fn object(fields: &[Field], values: &[Scalar]) -> Result<Document, Error> {
     let mut object_doc = Document::new();
@@ -26,8 +25,8 @@ pub(super) fn submit(
     coordinates: &[Scalar],
     intent: Intent,
     values: &[Scalar],
-) -> Result<i64, Error> {
-    if !matches!(intent, Intent::Create | Intent::Replace | Intent::Edit(_)) {
+) -> Result<(), Error> {
+    if !matches!(intent, Intent::Create | Intent::Replace) {
         return Err(Error::Incompatible);
     }
     let right = object(&layout.fields, values)?;
@@ -45,9 +44,6 @@ pub(super) fn submit(
     for &i in &layout.keys {
         filter.insert(layout.key_path(i), codec::encode(&values[i])?);
     }
-    if let Intent::Edit(revision) = intent {
-        filter.insert("left.revision", revision);
-    }
     let client = mongo.client()?;
     let db = client.database(&mongo.name);
     catalog::verify(&db, layout)?;
@@ -64,40 +60,18 @@ pub(super) fn submit(
         if current.as_ref() != Some(&expected) {
             return Err(Error::Incompatible);
         }
+        let record = doc! {"left":left,"right":right};
         if intent == Intent::Create {
-            left.insert("revision", 1_i64);
-            let record = doc! {"left":left,"right":right};
-            records
-                .insert_one(record)
-                .session(&mut session)
-                .run()
-                .map_err(driver)?;
-            return Ok(1);
+            records.insert_one(record).session(&mut session).run().map_err(driver)?;
+        } else {
+            records.replace_one(filter,record).upsert(true).session(&mut session).run().map_err(driver)?;
         }
-        // The equality filter supplies the identity on an upsert. An edit
-        // changes the payload and revision without rewriting scope fields.
-        let update = doc! {"$set":{"right":right},"$inc":{"left.revision":1_i64}};
-        let saved = records
-            .find_one_and_update(filter, update)
-            .projection(doc! {"_id":0,"left.revision":1})
-            .upsert(intent == Intent::Replace)
-            .return_document(ReturnDocument::After)
-            .session(&mut session)
-            .run()
-            .map_err(driver)?
-            .ok_or(Error::Conflict)?;
-        saved
-            .get_document("left")
-            .and_then(|m| m.get_i64("revision"))
-            .map_err(|_| Error::Decode)
+        Ok(())
     })();
-    let stamp = match result {
-        Ok(stamp) => stamp,
-        Err(error) => {
-            let _ = session.abort_transaction().run();
-            return Err(error);
-        }
-    };
+    if let Err(error) = result {
+        let _ = session.abort_transaction().run();
+        return Err(error);
+    }
     session.commit_transaction().run().map_err(|e| {
         if e.contains_label("TransientTransactionError") {
             Error::Conflict
@@ -105,5 +79,5 @@ pub(super) fn submit(
             Error::UnknownCommit
         }
     })?;
-    Ok(stamp)
+    Ok(())
 }

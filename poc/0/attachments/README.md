@@ -14,7 +14,7 @@ file.save().await?;
 # }
 ```
 
-Use `replace` when the original changes. It clears the preview and resets `ready` together. An empty preview occupies an empty blob. Set `screenshot` to false for ordinary files. The `allowed` flag records whether this screenshot may be previewed.
+Use `replace` to attach a new image to the same file. The attachment keeps its key and refers to a new immutable object. This example stores bytes directly. A [Media catalog](../../../pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it) can give an image its own identity when independent publication matters. The method also clears the preview and resets `ready`. An empty preview occupies an empty blob. Set `screenshot` to false for ordinary files. The `allowed` flag records whether this screenshot may be previewed.
 
 The [standalone consumer](tests/standalone.rs) saves and replaces content on SQLite without Media or a worker. It checks that only permitted screenshots match and that this host creates no queue. Removing a required operation from an existing managed table is a separate change to its writer contract.
 

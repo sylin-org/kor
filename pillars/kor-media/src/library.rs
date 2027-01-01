@@ -2,7 +2,7 @@
 
 use crate::{GenericImageView, Image, ImageError, png};
 use kor::{entity, new, value};
-use kor_data::{Blob, Record, Refused, Tracked, copy_blob};
+use kor_data::{Blob, Record, Refused, copy_blob};
 use std::fmt;
 
 /// Query the title and dimensions without opening the PNG.
@@ -63,12 +63,12 @@ impl Picture {
 
 #[allow(
     clippy::result_large_err,
-    reason = "Keep Record::save's owned refusal. The tracked work already needs as much space."
+    reason = "A refused insert returns the proposed artwork and its generated identity."
 )]
 impl Picture {
     /// Save a new work without changing the source picture or re-encoding it.
     /// A refused save returns the proposal, including its generated identity.
-    pub async fn save(&self) -> Result<Tracked<Artwork>, Refused<Artwork>> {
+    pub async fn save(&self) -> Result<Artwork, Refused<Artwork>> {
         self.save_preferring(None).await
     }
 
@@ -76,18 +76,18 @@ impl Picture {
     pub async fn save_preferring(
         &self,
         gallery: impl Into<Option<Gallery>>,
-    ) -> Result<Tracked<Artwork>, Refused<Artwork>> {
+    ) -> Result<Artwork, Refused<Artwork>> {
         copy_blob!(self.original(), image.bytes, preferring gallery)
             .await?
-            .save()
+            .insert()
             .await
     }
 
     /// Choose a gallery for this work alone, leaving the surrounding default intact.
-    pub async fn save_to(&self, gallery: &Gallery) -> Result<Tracked<Artwork>, Refused<Artwork>> {
+    pub async fn save_to(&self, gallery: &Gallery) -> Result<Artwork, Refused<Artwork>> {
         copy_blob!(self.original(), image.bytes, to * gallery)
             .await?
-            .save()
+            .insert()
             .await
     }
 

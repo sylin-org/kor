@@ -26,8 +26,11 @@ fn keep_and_replace_attachments_without_a_preview_contributor() -> Test {
             private.save().await?;
             Attachment::new(3, "screen.png", b"first").save().await?;
             let mut file = Attachment::require(3).await?;
+            let first_image = file.content.clone();
             file.replace(b"second");
             file.save().await?;
+            assert_ne!(file.content.version(), first_image.version());
+            assert_eq!(&*first_image.open().await?, b"first");
             let pending = Attachment::query(Attachment::awaiting_preview().test())
                 .all()
                 .await?;

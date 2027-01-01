@@ -5,7 +5,7 @@ pub use catalog::DatabaseLocation;
 use crate::provider::{Catalog, Partition, Read, Write};
 use crate::record::Source;
 use crate::route::{Choose, Sources, decide};
-use crate::{Error, Manage, Placement, Route, Store, Writer};
+use crate::{Error, Manage, Placement, Store};
 use kor::{AppBuilder, Contribution, Entity, Module, assemble};
 use linqr::HasKey;
 use std::any::{Any, TypeId};
@@ -221,6 +221,7 @@ pub fn module() -> Module {
 }
 
 struct Instance {
+    identity: Arc<()>,
     provider: &'static str,
     priority: i32,
     handle: Box<Handle>,
@@ -246,12 +247,12 @@ impl Inventory {
             .ok_or_else(|| Error::UnknownStore(name.clone()))
     }
 
-    fn fallback(&self, preferred: Option<&Store>, partition: &Partition) -> Result<Route, Error> {
+    fn fallback(&self, preferred: Option<&Store>, partition: &Partition) -> Result<Store, Error> {
         if let Some(model) = preferred {
-            return Ok(Route::Model(model.clone()));
+            return Ok(model.clone());
         }
         if let Some(host) = &self.default {
-            return Ok(Route::Host(host.clone()));
+            return Ok(host.clone());
         }
         let eligible = self.active.iter().filter(|(_, db)| {
             db.owner
@@ -262,20 +263,10 @@ impl Inventory {
             .clone()
             .min_by_key(|(_, p)| (std::cmp::Reverse(p.priority), p.provider))
             .ok_or(Error::NoSource)?;
-        let mut only = true;
-        for (other, db) in eligible {
-            if other != name {
-                if db.provider == winner.provider {
-                    return Err(Error::AmbiguousStore);
-                }
-                only = false;
-            }
+        if eligible.into_iter().any(|(other, db)| other != name && db.provider == winner.provider) {
+            return Err(Error::AmbiguousStore);
         }
-        Ok(if only {
-            Route::Only(name.clone())
-        } else {
-            Route::Elected(name.clone())
-        })
+        Ok(name.clone())
     }
 }
 
@@ -319,6 +310,7 @@ impl Databases {
             crate::provider::ownership(axis, value)?;
         }
         let instance = Instance {
+            identity: Arc::new(()),
             provider: provider.id,
             priority: provider.priority,
             handle: (provider.configure)(&location.settings)?,
@@ -402,19 +394,22 @@ fn bind<T: Entity, D: DatabaseProvider>(
     let driver = db.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
     let binding = Arc::new(driver.bind::<T>(partition)?);
     let mut source = Source {
+        database: Some(db.identity.clone()),
         read: binding.clone(),
         write: Some(binding.clone()),
         create: None,
     };
     if db.create {
         let shape = partition.clone();
+        let provision = move || {
+            let binding = binding.clone();
+            let shape = shape.clone();
+            async move { D::provision::<T>(&binding, &shape).await }
+        };
         source.create = Some(Provision {
             ready: OnceLock::new(),
-            first: kor::Shared::new(move || {
-                let binding = binding.clone();
-                let shape = shape.clone();
-                async move { D::provision::<T>(&binding, &shape).await }
-            }),
+            first: kor::Shared::new(provision.clone()),
+            local: Box::new(move || Box::pin(provision())),
         });
     }
     Ok(Arc::new(source))
@@ -424,12 +419,18 @@ fn bind<T: Entity, D: DatabaseProvider>(
 // A failed or cancelled first attempt leaves the next request free to retry.
 pub(crate) struct Provision {
     first: kor::Shared<(), Error>,
+    local: Box<dyn Fn() -> linqr::BoxFuture<'static, Result<(), Error>> + Send + Sync>,
     ready: OnceLock<kor::Lease<(), Error>>,
 }
 
 impl Provision {
     pub(crate) async fn ensure(&self) -> Result<(), Error> {
         if self.ready.get().is_none() {
+            // A transaction may roll its DDL back. Never publish that
+            // provisional success to callers on other sessions.
+            if crate::provider::in_transaction() {
+                return (self.local)().await;
+            }
             let lease = self
                 .first
                 .lease()
@@ -486,7 +487,6 @@ impl<T: Entity> Model<T> {
             }))
             .require::<Databases>()
             .context(Sources::Configured(self))
-            .with(Writer::<T>::new())
     }
 }
 
@@ -495,17 +495,16 @@ impl<T: HasKey> Model<T> {
         &self,
         partition: &mut Partition,
         request: Option<Store>,
-    ) -> Result<(Arc<Source<T>>, Route), Error> {
+    ) -> Result<Arc<Source<T>>, Error> {
         let db = self.databases.get().ok_or(Error::NoSource)?;
         let chosen = decide(self.place.as_deref(), partition, request)?;
-        let (route, instance) = {
+        let instance = {
             let inventory = db.inventory.read().unwrap();
-            let route = chosen.map_or_else(
+            let name = chosen.map_or_else(
                 || inventory.fallback(self.preferred.as_ref(), partition),
                 Ok,
             )?;
-            let instance = inventory.get(&route.store().ok_or(Error::NoSource)?)?;
-            (route, instance)
+            inventory.get(&name)?
         };
         if partition.has_tenant() {
             return Err(Error::Incompatible);
@@ -513,7 +512,7 @@ impl<T: HasKey> Model<T> {
         if let Some((axis, value)) = &instance.owner {
             partition.dedicate(axis, value)?;
         }
-        Ok((self.source(&instance, partition)?, route))
+        self.source(&instance, partition)
     }
 
     fn source(&self, instance: &Instance, partition: &Partition) -> Result<Arc<Source<T>>, Error> {

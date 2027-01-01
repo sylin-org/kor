@@ -11,12 +11,12 @@ sqlite = ["p1-relational/sqlite"]
 postgres = ["p1-relational/postgres"]
 
 [dependencies]
-kor.workspace = true
 kor-data.workspace = true
 kor-media = { path = "../../../pillars/kor-media", features = ["library"] }
 p7-poster = { path = "../poster" }
 
 [dev-dependencies]
+kor.workspace = true
 futures-executor = "0.3"
 kor-data-relational = { path = "../../../families/kor-data-relational", features = ["storage"] }
 kor-storage-file = { path = "../../../adapters/kor-storage-file" }

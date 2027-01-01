@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record};
+use kor_data::{Error, Manage, Record, transaction};
 use kor_data_relational::{Database, Error as SqlError, SchemaChange};
 use p1_branches::{Account, Directory, branches};
 use p1_staffing::{Agent, Ticket, staffing};
@@ -66,30 +66,43 @@ async fn contract(db: Database) -> Test {
             reporter: None
         })
     };
+    // Use identical keys on both sides of the branch boundary.
+    let ticket = assignment();
+    let id = ticket.id;
     app.scope(async {
-        agent.duplicate().save().await?;
-        assignment().save().await?;
+        agent.save().await?;
+        ticket.save().await?;
         Test::Ok(())
     })
     .with(account.clone())
     .with(east.clone())
     .await??;
     app.scope(async {
-        let Err(missing) = assignment().save().await else {
+        let Err(missing) = ticket.save().await else {
             panic!("borrowed a parent from East")
         };
         assert!(matches!(missing.reason, Error::Rejected(_)));
-        let mut local = agent.duplicate().save().await?;
+        let mut local = agent.save().await?;
         let mut assigned = missing.proposal.save().await?;
         local.capacity = 0;
-        // This group would need the final-state relationship check. A plain
-        // grouped UPDATE must never get around the staffing limit.
-        assert!(matches!(
-            kor_data::save_together([&mut local, &mut assigned]).await,
-            Err(Error::Incompatible)
-        ));
+        assigned.subject = "Resolved".into();
+        // Renaming the ticket releases no slot. Only the capacity changed.
+        let refused = transaction(async {
+            local.save().await?;
+            assigned.save().await?;
+            Ok(())
+        })
+        .await;
+        assert!(
+            matches!(refused,
+                Err(Error::Rejected(codes)) if codes == ["over_limit"]),
+            "group bypassed West's capacity"
+        );
+        assert_eq!(local.capacity, 0);
+        assert_eq!(assigned.subject, "Resolved");
         assert_eq!(Agent::require(local.id).await?.capacity, 1);
-        assert!(matches!(local.save().await, Err(Error::Rejected(_))));
+        assert_eq!(Ticket::require(id).await?.subject, "Access");
+        assert!(matches!(local.save().await, Err(e) if matches!(e.reason, Error::Rejected(_))));
         let Err(full) = assignment().save().await else {
             panic!("ignored West's capacity")
         };
@@ -99,12 +112,57 @@ async fn contract(db: Database) -> Test {
             matches!(refusal.reason, Error::Rejected(codes) if codes == ["missing_parent"]),
             "deleted a parent with a live assignment"
         );
+
+        // Retry the same proposals. Neither intermediate state
+        // (removing the slot first or reassigning first) is valid alone.
+        assigned.assigned = false;
+        transaction(async {
+            local.save().await?;
+            assigned.save().await?;
+            Ok(())
+        })
+        .await
+        .expect("checked capacity before releasing the assignment");
+        assert_eq!(Agent::require(local.id).await?.capacity, 0);
+        assert!(!Ticket::require(id).await?.assigned);
+        assigned.assigned = true;
+        local.capacity = 1;
+        transaction(async {
+            assigned.save().await?;
+            local.save().await?;
+            Ok(())
+        })
+        .await
+        .expect("checked assignment before adding the slot");
+        assert!(Ticket::require(id).await?.assigned);
+        assert_eq!(Agent::require(local.id).await?.capacity, 1);
+
+        assigned.assigned = false;
+        local.capacity = 0;
+        transaction(async {
+            assigned.save().await?;
+            local.save().await?;
+            Ok(())
+        })
+        .await?;
+        let resolved = Ticket::require(id).await?;
+        assert_eq!(resolved.subject, "Resolved");
+        assert!(!resolved.assigned);
+        assert_eq!(resolved.assignee, Some(local.id));
+        assert_eq!(Agent::require(local.id).await?.capacity, 0);
+        let refusal = Agent::require(local.id).await?.delete().await.unwrap_err();
+        assert!(
+            matches!(refusal.reason, Error::Rejected(codes) if codes == ["missing_parent"]),
+            "an inactive assignment still references its owner"
+        );
         assigned.delete().await?;
         refusal.proposal.delete().await?;
         assert!(Agent::find(local.id).await?.is_none());
-        let replacement = agent.duplicate().save().await?;
-        assert!(matches!(local.save().await, Err(Error::Conflict)));
+        let replacement = agent.save().await?;
         assert_eq!(Agent::require(replacement.id).await?.capacity, 1);
+        // Ordinary saves target the current record, even after key reuse.
+        local.save().await?;
+        assert_eq!(Agent::require(replacement.id).await?.capacity, 0);
         Test::Ok(())
     })
     .with(account.clone())
@@ -120,11 +178,17 @@ async fn contract(db: Database) -> Test {
         explicit.scope(agents.ensure_related(&tickets)).await??,
         SchemaChange::Unchanged
     );
-    let total = explicit
-        .scope(Ticket::records().count())
+    explicit
+        .scope(async {
+            let original = Ticket::require(id).await?;
+            assert!(original.assigned);
+            assert_eq!(original.subject, "Access");
+            assert_eq!(Agent::require(agent.id).await?.capacity, 1);
+            assert_eq!(Ticket::records().count().await?, 1);
+            Test::Ok(())
+        })
         .with(account)
         .with(east)
         .await??;
-    assert_eq!(total, 1);
     Ok(())
 }

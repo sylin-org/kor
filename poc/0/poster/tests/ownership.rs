@@ -60,14 +60,22 @@ async fn exercise(path: &Path) -> Test {
     let app = gallery(path).await?;
     let mut edit = app.scope(Poster::require(id)).await??;
     assert!(edit.artwork.bytes.pending().is_none());
-    let second = app.scope(edit.artwork.save()).await??;
+    // This host may create artwork, but has no authority to write a poster.
+    let db = p1_relational::sqlite(path);
+    let catalog = App::builder()
+        .read_from(db.table::<Poster>()?)
+        .store(db.table::<Artwork>()?)
+        .build()?;
+    let second = catalog.scope(edit.artwork.save()).await??;
+    drop(catalog);
     assert_ne!(first.id, second.id);
     assert_ne!(second.image.bytes.version(), first.image.bytes.version());
     assert_ne!(second.image.bytes.version(), version);
     assert!(edit.render().await?.as_bytes() == original.as_bytes());
 
-    // Equal-width titles keep the artwork in place. An unexpected poster
-    // write during the independent save would make this observation stale.
+    let stored = app.scope(Poster::require(id)).await??;
+    assert_eq!(stored.title, "River");
+    assert_eq!(stored.artwork.bytes.version(), version);
     edit.title = "Diver".into();
     let revised = edit.render().await?;
     let split = 800 * 864 * 4;

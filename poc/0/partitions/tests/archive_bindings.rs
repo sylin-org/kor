@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tracked, rules, save_together};
+use kor_data::{Error, Manage, Record, Refused, rules, transaction};
 use kor_data_relational::{Audit, Database, Error as SqlError, SchemaChange};
 use linqr::{Under, guard::Permit, policy::Policy};
 use p1_archive::{Archive, ArchiveRecord, InspectArchive, Restore, archive};
@@ -43,7 +43,7 @@ async fn contract(db: Database) -> Test {
     parent_only_writer(&db).await?;
 
     let db = db.keys_per_query(NonZeroUsize::MIN);
-    group_contract(&db).await?;
+    transaction_contract(&db).await?;
     for (name, scoped, retained) in [
         ("ordinary", false, false),
         ("branches", true, false),
@@ -150,10 +150,11 @@ async fn exercise(db: &Database, name: &str, scoped: bool, retained: bool) -> Te
     // The old host must fail even for an edit that satisfies the new rule.
     app.scope(async {
         edit.subject = "Allowed".into();
-        assert!(matches!(edit.save().await, Err(Error::Incompatible)));
+        assert!(matches!(edit.save().await, Err(e) if matches!(e.reason, Error::Incompatible)));
         if let Some(filed) = pending {
-            let refusal = filed.restore().await.unwrap_err();
-            assert!(matches!(refusal.reason, Error::Incompatible));
+            assert!(
+                matches!(filed.restore().await, Err(e) if matches!(e.reason, Error::Incompatible))
+            );
         }
         Test::Ok(())
     })
@@ -172,13 +173,14 @@ async fn exercise(db: &Database, name: &str, scoped: bool, retained: bool) -> Te
             let mut current = Ticket::require(edit.id).await?;
             assert_eq!(current.subject, "Edited");
             current.subject = "Reserved".into();
-            assert!(
-                matches!(current.save().await, Err(Error::Rejected(codes)) if codes == ["reserved"])
-            );
+            assert!(matches!(
+                current.save().await,
+                Err(Refused { reason: Error::Rejected(codes), .. }) if codes == ["reserved"]
+            ));
             if let Some(id) = filed_id {
                 let archived = Ticket::archived().find(id).await?.unwrap();
-                let restored = archived.restore().await?;
-                assert!(!restored.is_archived());
+                archived.restore().await?;
+                assert!(Ticket::archived().find(id).await?.is_none());
                 assert_eq!(Ticket::require(id).await?.subject, "B filed");
             }
             Test::Ok(())
@@ -192,10 +194,7 @@ async fn exercise(db: &Database, name: &str, scoped: bool, retained: bool) -> Te
     Ok(())
 }
 
-async fn serve(
-    west_id: Id<Ticket>,
-    retained: bool,
-) -> Test<(Tracked<Ticket>, Option<Tracked<Ticket>>)> {
+async fn serve(west_id: Id<Ticket>, retained: bool) -> Test<(Ticket, Option<Ticket>)> {
     let mut agent = new!(Agent {
         name: "Sam".into(),
         capacity: 2
@@ -262,24 +261,45 @@ async fn serve(
     );
 
     // The hidden assignment still counts. No partial edit may escape a
-    // group that needs a final-state relationship check.
+    // transaction that needs a final-state relationship check.
     agent.capacity = 1;
-    assert!(matches!(agent.save().await, Err(Error::Rejected(codes)) if codes == ["over_limit"]));
+    assert!(matches!(
+        agent.save().await,
+        Err(Refused { reason: Error::Rejected(codes), .. }) if codes == ["over_limit"]
+    ));
     edit.subject = "Edited".into();
     edit.assigned = false;
-    assert!(matches!(
-        save_together([&mut agent, &mut edit]).await,
-        Err(Error::Incompatible)
-    ));
+    agent.capacity = 0;
+    let refused = transaction(async {
+        agent.save().await?;
+        edit.save().await?;
+        Ok(())
+    })
+    .await;
+    assert!(
+        matches!(refused,
+            Err(Error::Rejected(codes)) if codes == ["over_limit"]),
+        "a transaction ignored the private assignment"
+    );
     assert_eq!(Agent::require(agent.id).await?.capacity, 2);
     assert_eq!(Ticket::require(edit.id).await?.subject, "D visible");
-    edit.save().await?;
+    agent.capacity = 1;
+    transaction(async {
+        agent.save().await?;
+        edit.save().await?;
+        Ok(())
+    })
+    .await?;
+    assert_eq!(Agent::require(agent.id).await?.capacity, 1);
+    // Leave space for restoring the archived ticket after the rule change.
+    agent.capacity = 2;
+    agent.save().await?;
     Ok((edit, pending))
 }
 
 // These two models have no relationship. The second writer's contract
 // changes after verification and the first update must roll back with it.
-async fn group_contract(db: &Database) -> Test {
+async fn transaction_contract(db: &Database) -> Test {
     let agents = Arc::new(db.named_table::<Agent>("group_people")?);
     let tickets = Arc::new(db.named_table::<Ticket>("group_requests")?);
     let app = App::builder()
@@ -319,7 +339,12 @@ async fn group_contract(db: &Database) -> Test {
     app.scope(async {
         assert!(
             matches!(
-                save_together([&mut member, &mut request]).await,
+                transaction(async {
+                    member.save().await?;
+                    request.save().await?;
+                    Ok(())
+                })
+                .await,
                 Err(Error::Incompatible)
             ),
             "group accepted an obsolete writer"
@@ -333,7 +358,12 @@ async fn group_contract(db: &Database) -> Test {
     .await??;
     app.scope(tickets.change_rules(&next, &old)).await??;
     app.scope(async {
-        save_together([&mut member, &mut request]).await?;
+        transaction(async {
+            member.save().await?;
+            request.save().await?;
+            Ok(())
+        })
+        .await?;
         assert_eq!(Agent::require(member.id).await?.capacity, 2);
         assert_eq!(Ticket::require(request.id).await?.subject, "Pending");
         Test::Ok(())
@@ -400,9 +430,10 @@ async fn parent_only_writer(db: &Database) -> Test {
     editor.scope(agent.save()).await??;
     desk.scope(filed.restore()).with(Restore).await??;
     agent.capacity = 0;
-    assert!(
-        matches!(editor.scope(agent.save()).await?, Err(Error::Rejected(codes)) if codes == ["over_limit"])
-    );
+    assert!(matches!(
+        editor.scope(agent.save()).await?,
+        Err(Refused { reason: Error::Rejected(codes), .. }) if codes == ["over_limit"]
+    ));
     assert_eq!(editor.scope(Agent::require(agent.id)).await??.capacity, 1);
     Ok(())
 }

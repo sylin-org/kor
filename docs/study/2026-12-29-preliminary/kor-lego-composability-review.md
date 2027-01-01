@@ -70,14 +70,8 @@ In `GardenCoop` Chapter 4 ([GardenCoopC04GoldenPathSpec.cs](https://github.com/s
 - **Assemblies becoming bricks:** [IdentityTenancyModule.cs](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Identity.Tenancy/Initialization/IdentityTenancyModule.cs#L24-L26) (`[ProvidesCapability("koan.identity.tenancy")]`, `[ActivatesWhen("koan.identity", "koan.tenancy")]`) proves that an integration of two independent frameworks can publish a new capability token that higher-level frameworks depend on or extend.
 - **Can a third party invent a brand-new vocabulary without editing Koan?** Partially. Through `SemanticContributionPlans.Schedule<TTarget, TPlan>` and `IEntityFacet`, an external author *can* define a new contribution target `TTarget` (say, `LedgerContributionTarget` or `SlaPolicyTarget`) that downstream packages populate via `IContributeTo<TTarget>` and inspect via `descriptor.Facet<SlaFacet>()`. Where they get blocked today is **field- and operation-level annotation carriage** (because `FieldPolicy` / `Egress` is a closed struct in `Koan.Data.Abstractions` rather than open `(owner, key, value)` notes preserved across projections) and **compile-time source generation** (closed inside `RegistrySourceGenerator`).
 
-### 5. Designing for Rust from scratch: keep, discard, and smallest conventions
+### 5. Questions for a Rust author
 
-- **Keep:** `EntityFacet` once-per-type compiled views; two-phase `Contribute -> Freeze` target compilation (`SemanticContributionPlans`); cross-pillar `Scope` dimensions; cardinality lifting across one, batch, and stream; `KoanMagic` vs. `DevelopmentOnly` posture gates; and `ProvenanceRegistry` runtime facts.
-- **Discard or simplify:** Forbid privileged `InternalsVisibleTo` shortcuts (first-party pillars must eat their own public dogfood); split 7-way mega-bridges like `Koan.Data.AI` into narrow zero-bloat trait implementations; replace closed enums (`Egress.Agent`) and `FullName` string checks with open `Note` lineage and typed facets; replace MSBuild/Roslyn assembly scanning with explicit `app.with(...)` composition and deterministic bridge promotion at `app.build()`.
-- **Smallest shared conventions needed before choosing mechanisms:**
-  1. Open schema and field metadata with projection lineage (`Queryable`, `Note`, `ColumnOrigin`).
-  2. Entity identity, observation provenance (`Id<T>`, `Tracked<T>`), and directional edges (`Edge<P, C>`).
-  3. Closed Boolean rule and bounded question algebra (`Rule<T>`, `Question<T, K>`, `Permit`).
-  4. Transport-neutral operations and committed occurrences (`Operation`, `Delta` / `Occurrence`).
-  5. Cross-pillar circumstance (`ScopeDimension`) and posture-classified behavior facts (`Posture`, `BehaviorDescriptor`).
-  6. Open `TypeId`-keyed entity facets, builder contributions, and cardinality (`One`, `Batch`, `Stream`).
+Which public contracts would let a third party reproduce the trace? Could a new contributor add its own vocabulary, consume another contributor’s answer and offer a result to an unrelated caller? Which operations already compose as ordinary functions?
+
+The [original interpretation](https://github.com/sylin-org/kor/blob/54586ae2d500a560992a6a087a055b313c6fb91e/docs/study/2026-12-29-preliminary/kor-lego-composability-review.md) proposed specific shared types. The trace alone establishes no need for those types.

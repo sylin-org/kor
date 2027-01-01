@@ -420,14 +420,14 @@ impl AppBuilder {
     }
 
     /// Run a future in this host, inheriting only facts from the same host.
-    pub fn scope<F: Future>(&self, future: F) -> Scoped<F> {
-        self.operation().carry(future)
+    pub fn scope<F: IntoFuture>(&self, future: F) -> Scoped<F::IntoFuture> {
+        self.operation().carry(future.into_future())
     }
 }
 
 impl App {
     /// Run a future in this host. Dropping it cancels this operation alone.
-    pub fn scope<F: Future>(&self, future: F) -> Scoped<F> {
+    pub fn scope<F: IntoFuture>(&self, future: F) -> Scoped<F::IntoFuture> {
         self.app().scope(future)
     }
 }

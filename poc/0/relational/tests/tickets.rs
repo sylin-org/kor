@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Refused, Tracked, rules};
+use kor_data::{Error, Manage, Record, Refused, rules};
 use kor_data_relational::{Database, Error as SqlError, SchemaChange};
 use linqr::policy::Policy;
 use p1_domain::support::{Agent, Stage, Ticket};
@@ -32,8 +32,8 @@ struct AttentionItem {
     priority: u8,
 }
 
-async fn create<T: Record>(value: T) -> Result<Tracked<T>, Refused<T>> {
-    value.save().await
+async fn create<T: Record>(value: T) -> Result<T, Refused<T>> {
+    value.insert().await
 }
 
 async fn contract(db: Database) -> Test {
@@ -45,45 +45,55 @@ async fn contract(db: Database) -> Test {
         on_shift: true,
         capacity: 1
     });
-    let id = host.scope(async {
-        let draft = new!(Ticket {
-            subject: "Login failure".into(),
-            description: "Cannot sign in".into(),
-            priority: 9,
-            stage: Stage::Assigned,
-            assignee: None
-        });
-        let id = draft.id;
-        let Err(refusal) = create(draft).await else {
-            panic!("an assignment without an owner reached storage")
-        };
-        assert!(matches!(refusal.reason, Error::Rejected(codes) if codes == ["assigned_has_owner"]));
-        let mut proposal = refusal.proposal;
-        assert_eq!(proposal.id, id);
-        proposal.stage = Stage::Triage;
-        assert!(proposal.needs_attention());
-        let saved = create(proposal).await?;
-        assert_eq!(saved.id, id);
+    let id = host
+        .scope(async {
+            let draft = new!(Ticket {
+                subject: "Login failure".into(),
+                description: "Cannot sign in".into(),
+                priority: 9,
+                stage: Stage::Assigned,
+                assignee: None
+            });
+            let id = draft.id;
+            let Err(refusal) = create(draft).await else {
+                panic!("an assignment without an owner reached storage")
+            };
+            assert!(
+                matches!(refusal.reason, Error::Rejected(codes) if codes == ["assigned_has_owner"])
+            );
+            let mut proposal = refusal.proposal;
+            assert_eq!(proposal.id, id);
+            proposal.stage = Stage::Triage;
+            assert!(proposal.needs_attention());
+            let saved = create(proposal).await?;
+            assert_eq!(saved.id, id);
 
-        let rows = Ticket::query(|t| t.needs_attention()).all().await?;
-        let [mut edit]: [Tracked<Ticket>; 1] = rows.try_into().expect("one urgent ticket");
-        assert_eq!(edit.id, id);
-        let urgent = || Ticket::query(|t| t.needs_attention()).select(AttentionItem::project);
-        let cards: Vec<AttentionItem> = urgent().all().await?;
-        assert_eq!(cards.len(), 1);
-        assert_eq!(cards[0].id, id);
-        assert_eq!(cards[0].subject, "Login failure");
-        assert_eq!(cards[0].priority, 9);
+            let rows = Ticket::query(|t| t.needs_attention()).all().await?;
+            let Ok([mut edit]): Result<[Ticket; 1], _> = rows.try_into() else {
+                panic!("expected one urgent ticket")
+            };
+            assert_eq!(edit.id, id);
+            let urgent = || Ticket::query(|t| t.needs_attention()).select(AttentionItem::project);
+            let cards: Vec<AttentionItem> = urgent().all().await?;
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].id, id);
+            assert_eq!(cards[0].subject, "Login failure");
+            assert_eq!(cards[0].priority, 9);
 
-        edit.stage = Stage::Assigned;
-        assert!(matches!(edit.save().await, Err(Error::Rejected(codes)) if codes == ["assigned_has_owner"]));
-        assert_eq!(edit.stage, Stage::Assigned);
-        assert_eq!(urgent().all().await?.len(), 1);
-        edit.assign(&sam);
-        edit.save().await?;
-        assert!(urgent().all().await?.is_empty());
-        Ok::<_, Box<dyn std::error::Error>>(id)
-    }).await??;
+            edit.stage = Stage::Assigned;
+            let refused = edit.save().await.err().unwrap();
+            assert!(
+                matches!(refused.reason, Error::Rejected(codes) if codes == ["assigned_has_owner"])
+            );
+            assert_eq!(refused.proposal.id, id);
+            assert_eq!(edit.stage, Stage::Assigned);
+            assert_eq!(urgent().all().await?.len(), 1);
+            edit.assign(&sam);
+            edit.save().await?;
+            assert!(urgent().all().await?.is_empty());
+            Ok::<_, Box<dyn std::error::Error>>(id)
+        })
+        .await??;
     drop(host);
     contributed(&db).await?;
 
@@ -99,8 +109,11 @@ async fn contract(db: Database) -> Test {
         assert_eq!(edit.assignee, Some(sam.id));
         assert!(edit.assigned());
         edit.assignee = None;
-        assert!(rules::<Ticket>()?.validate(&*edit).is_err());
-        assert!(matches!(edit.save().await, Err(Error::Rejected(_))));
+        assert!(rules::<Ticket>()?.validate(&edit).is_err());
+        assert!(matches!(
+            edit.save().await.err().unwrap().reason,
+            Error::Rejected(_)
+        ));
         assert_eq!(Ticket::require(id).await?.assignee, Some(sam.id));
         Test::Ok(())
     })
@@ -117,7 +130,8 @@ async fn contributed(db: &Database) -> Test {
         .build()?;
     let combined = host.run(rules::<Ticket>)??;
     assert_eq!(combined.len(), 2);
-    table.ensure_with(&combined).await?;
+    assert_eq!(host.scope(table.ensure()).await??, SchemaChange::Created);
+    table.verify_with(&combined).await?;
     assert_eq!(table.ensure().await, Err(SqlError::Incompatible));
     host.scope(async {
         let mut draft = new!(Ticket {

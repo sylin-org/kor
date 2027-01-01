@@ -1,13 +1,15 @@
 # Two outside experiments with ordinary futures
 
-[Design review](async-pipelines.md) \u00b7 [P7.1](../../plans/prototype.md#p71-write-the-first-attempt)
+**Historical results.** The sketch below uses the current plain entity result. It has not been rerun in that form. The measured results concern the [original experiment](https://github.com/sylin-org/kor/blob/54586ae2d500a560992a6a087a055b313c6fb91e/docs/study/2026-12-31-intent/pipeline-probe.md).
+
+[Design review](async-pipelines.md) · [P7.1](../../plans/prototype.md#p71-write-the-first-attempt)
 
 **31 December 2026.** A temporary package called `paper` provided three extension traits. An integration test imported them through public APIs. Both tests ran with real file-backed SQLite, real PNGs and a file library on Windows with Rust 1.89.0 and 1.100.1. Stable Clippy checked all targets of the package. The traits below exist only in this experiment. No KoR API, model, adapter or macro changed.
 
 | Question | Observation |
 | --- | --- |
-| Can a caller compose before an application is running? | The test builds a preview outside the execution scope before the poster row exists, saves the poster and then polls the preview in that host. It sees the row. The 256 \u00d7 320 result matches the bytes from the explicit render and resize. |
-| Does a new producer need to know about the extension? | `reprint` returns an opaque future. An unrelated PNG decoder borrows bytes and a local `Cell`. Both accept `.thumbnail`. Dropping the unpolled decoder performed zero reads. The awaited one ran once. A successful 24 \u00d7 16 input gave a 12 \u00d7 8 result. |
+| Can a caller compose before an application is running? | The test builds a preview outside the execution scope before the poster row exists, saves the poster and then polls the preview in that host. It sees the row. The 256 × 320 result matches the bytes from the explicit render and resize. |
+| Does a new producer need to know about the extension? | `reprint` returns an opaque future. An unrelated PNG decoder borrows bytes and a local `Cell`. Both accept `.thumbnail`. Dropping the unpolled decoder performed zero reads. The awaited one ran once. A successful 24 × 16 input gave a 12 × 8 result. |
 | Which failure wins? | A missing record, an empty title and an invalid PNG each preserve the earlier error even with a zero limit. A valid PNG with a zero limit yields the resize error. |
 | Does the idea transfer outside Media? | The file library directory was absent after constructing the read. An independent publisher wrote the object. Polling the read recovered the bytes. Asking for an absent version returned `NotFound`. |
 
@@ -78,12 +80,12 @@ The library owns its traits. The operations they call belong to [Poster](../../.
 #![forbid(unsafe_code)]
 
 use art::{Poster, RenderError};
-use kor_data::{Error, Tracked};
+use kor_data::Error;
 use kor_media::{Image, ImageError, thumbnail};
 use kor_storage::{Library, Version};
 use std::io;
 
-type Loaded = Result<Tracked<Poster>, Error>;
+type Loaded = Result<Poster, Error>;
 
 #[derive(Debug)]
 pub enum PrintError {

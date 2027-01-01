@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record};
+use kor_data::{Manage, Record};
 use kor_data_relational::{Database, SchemaChange};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -79,15 +79,15 @@ async fn contract(db: Database) -> Test {
         assert!(matching().first().await?.is_none());
 
         stale.change_email("other@example.org".into());
-        assert!(matches!(stale.save().await, Err(Error::Conflict)));
-        assert_eq!(stale.email, "other@example.org");
-
         let mut current = Contact::query(|c| c.email == "…@example.org")
             .first()
             .await?
             .expect("masked email");
         assert_eq!(current.handle, "alex");
         assert_eq!(current.email, "…@example.org");
+        // Both proposals are ordinary values. The last save wins.
+        stale.save().await?;
+        assert_eq!(Contact::require("alex").await?.email, "other@example.org");
         current.change_email(ORIGINAL.into());
         current.save().await?;
         Test::Ok(())

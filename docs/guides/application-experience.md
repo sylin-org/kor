@@ -1,8 +1,8 @@
 # The complete application experience at 1 km
 
-[Vision](../../VISION.md) · [First ticket](../../README.md) · [Review brief](../study/2026-12-29-preliminary/kor-application-experience-1km-review-prompt.md)
+[Vision](../../VISION.md) · [First ticket](../../README.md) · [Who decides?](../architecture/ownership.md)
 
-This is a product hypothesis for KoR. The [Revision 8 ledger](../architecture/decisions.md#6-revision-8-decision-ledger) remains the current architecture specification. The capabilities below span the [roadmap](../plans/delivery.md). The examples illustrate the experience we want to test.
+This is a product hypothesis for KoR, a general-purpose Rust meta-framework. The capabilities below span the [roadmap](../plans/delivery.md). The examples illustrate the experience we want to test.
 
 ## The test of a meta-framework
 
@@ -18,14 +18,13 @@ Those three questions test reuse, understanding and authority together. The firs
 
 An association keeps track of subscriptions. A volunteer needs to enter one, correct a renewal date and see which subscriptions are due. The first author needs a short route from an empty project to a working local application, including choosing a store, starting it, finding its data and reopening it tomorrow.
 
-The [first foundation exercise](../plans/f0-root-scope.md) installs one definition directly in one app and inside a larger composition in another. Each `App` establishes its own root scope. The [first save](support.md#save-a-todo) assumes a configured store. The exact first-run experience for choosing and opening that store is still open.
+The [first foundation exercise](../plans/f0-root-scope.md) installs one definition directly in one app and inside a larger composition in another. Each `App` establishes its own root scope. The [first save](support.md#save-a-todo) assumes a configured store. The goal is a useful first run with zero configuration wherever the application's intent is clear. Count every explicit step while that path is still being built.
 
 ### The first business decision
 
 People ask two different questions. “Whose subscription is due?” drives a staff list. “Which subscriptions may we renew automatically?” also depends on consent. Keep those decisions connected and separately named.
 
 ```rust
-#[entity]
 impl Subscription {
     pub fn due(&self, day: i32) -> bool {
         self.active && self.renewal_day <= day
@@ -47,13 +46,13 @@ Read down the table as one application changing over time. At each step a develo
 
 | New request | What the author decides | What a good experience preserves |
 | --- | --- | --- |
-| “Give me tomorrow's list on my laptop.” | Choose a business day and a local store. | The same due rule works in a unit test and a stored query. |
+| “Give me tomorrow's list on my laptop.” | Choose a business day and use the local store. | The same due rule works in a unit test and a stored query. |
 | “Let staff work from a shared dashboard.” | Choose the visible fields, scope and who can watch. | The staff list and live updates use the same membership rule. Revoked access stops delivery. |
 | “Run eligible renewals overnight.” | Define the operation, schedule, recovery expectations and payment provider. | Interactive and scheduled execution honor the same automatic eligibility check. A restart cannot silently turn an uncertain charge into another charge. |
-| “Send confirmation and keep a copy of the receipt.” | Decide which committed event authorizes a notification, what to retain and who may download it. | Receipt storage, delivery and retries refer to the same renewal. A cached copy respects the same access boundary. |
+| “Send payment confirmation and keep a copy.” | Decide which committed event authorizes a notification, what to retain and who may download it. | The stored payment confirmation, delivery and retries refer to the same renewal. A cached copy respects the same access boundary. |
 | “Help staff answer renewal questions.” | Approve inputs, model routes and human review of drafts. | A draft is separate from sending it. An unavailable model leaves staff able to work. |
 | “Give partners and their agents access.” | Publish a view and selected actions with explicit grants through HTTP or MCP. | An agent can preview an authorized action. The application checks permission again when applying it. |
-| “A second association wants to join.” | Choose tenant ownership, classify private records and migrate existing data. | Jobs, views, audit records, caches and tools all honor scope. A model or database change cannot waive it. |
+| “A second association wants to join.” | The solution owner chooses [Tenancy](../architecture/tenancy.md), allocates resources and arranges any transfer of existing data. | Sign-in establishes the session's settings. Jobs, views, caches and tools inherit applicable choices. The application code stays unchanged. |
 | “Move from a laptop to shared infrastructure.” | Choose providers, migration checks, operational limits and a rollback plan. | The application can explain an incompatible provider before relying on it. Existing business tests still apply. |
 | “Use local services where available.” | Opt into discovery and select trusted services for specific purposes. | Discovery can offer another route. Removing the optional integration leaves independent work usable. |
 | “Our support team needs a new report.” | Choose audience, grouping, time basis and acceptable freshness. | A later contributor can consume an existing question. If the report needs historical facts, it must establish that they were retained. |
@@ -96,8 +95,8 @@ The table describes possible uses by installed capabilities. Each use needs a su
 | --- | --- | --- | --- | --- |
 | Entity | Save a subscription and follow permitted changes | Identify the subject of work | Supply a chosen representation | Inspect fields and identity |
 | Rule | Query or watch who qualifies | Select and recheck candidates | Constrain a published query or approved context | Compare supported predicates and show a counterexample |
-| Invariant | Enforce a legal state on every managed write | Refuse an invalid result | Apply the same checks to every authorized entry point | Audit supported rules and test failures |
-| Command | Apply an indivisible local change | Submit, retry or coordinate explicit steps | Offer an authorized action and preview | Exercise the same operation on disposable state |
+| Invariant | Enforce a declared rule on the writes it covers | Refuse a result that violates that rule | Apply it at each entry point that requests the operation | Audit supported rules and test failures |
+| Command | Request a transaction when the change must be indivisible | Submit, retry or coordinate explicit steps | Offer an authorized action and preview | Exercise the same operation on disposable state |
 | View | Limit the answer and its visible changes | Bound a payload | Choose exactly what leaves the application | Test disclosure when permissions change |
 | Event | Record an occurrence with the change | Initiate a consequence | Feed an explicitly chosen integration | Trace delivery, replay and duplicate handling |
 
@@ -109,7 +108,7 @@ The [sixth law](../../VISION.md#developer-sovereignty-in-practice) asks who make
 
 Take the reporting example. A contributor should need to understand a supported question, its authorized source, grouping and freshness. They should be able to test it against an unrelated support queue. They should never need to teach KoR core what a chapter, renewal or ticket means.
 
-The contributor owns how reports are prepared, how much work they may consume, what happens when a source cannot answer and how a user can investigate an incomplete report. The application owns which report is wanted. The provider owns the facts it can establish. The host decides what is installed and configured. Exposing the report requires permission.
+The contributor owns how reports are prepared, how much work they may consume, what happens when a source cannot answer and how a user can investigate an incomplete report. The application owns which report is wanted. The framework resolves the applicable names and settings for each use. The provider supplies native operations and validates its constraints. The host decides what is installed and configured. Exposing the report requires permission.
 
 A useful deletion test is to remove reporting. The nightly renewal job and the staff list must continue to work. If the business explicitly requires an audit report before a run, the missing guarantee must block that run with an explanation. The application chooses whether that dependency exists.
 

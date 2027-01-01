@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use kor_data::{Refused, Tracked};
+use kor_data::Refused;
 use kor_media::Image;
 use kor_media::library::{Artwork, Gallery};
 use p7_poster::{Picture, Poster, RenderError};
@@ -17,7 +17,7 @@ pub struct Campaign {
 pub struct Release {
     pub poster: Poster,
     pub page: Image,
-    pub work: Tracked<Artwork>,
+    pub work: Artwork,
 }
 
 impl Campaign {
@@ -62,11 +62,6 @@ impl Campaign {
             .map_err(|refused| ReleaseError::Save(Box::new(refused)))?;
         Ok(Release { poster, page, work })
     }
-}
-
-/// Opt in to saving campaign originals. Making a layout needs no module.
-pub fn module() -> kor::Module {
-    kor_data::writes::<Artwork>(Campaign::render_and_save_original).package(kor::package!())
 }
 
 /// Recover the proposed layout on a rendering error, or the exact artwork

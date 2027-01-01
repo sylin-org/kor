@@ -1,6 +1,6 @@
 //! Keep a managed LinqR question open in its declaring scope.
 
-use crate::{Record, Records, Tracked, record};
+use crate::{Record, Records, record};
 use futures_lite::future::block_on;
 use kor::watch::{Source, Watch, WatchError};
 use linqr::{LinqSource, Rule, query::Query};
@@ -48,7 +48,7 @@ fn failed(error: impl std::fmt::Display) -> WatchError {
 }
 
 fn live<T: Record>(
-    read: impl Fn() -> Result<Vec<Tracked<T>>, WatchError> + Send + Sync + 'static,
+    read: impl Fn() -> Result<Vec<T>, WatchError> + Send + Sync + 'static,
 ) -> Watch<T, T::Key> {
     let read = Arc::new(read);
     Source::connect(T::key, move |signal| {
@@ -66,7 +66,7 @@ fn live<T: Record>(
             if !now.same_binding(&original) {
                 return Err(failed(crate::Error::RouteChanged));
             }
-            Ok(rows.into_iter().map(Tracked::into_value).collect())
+            Ok(rows)
         })
     })
     .matching(Rule::empty())

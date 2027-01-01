@@ -3,7 +3,7 @@
 use futures_executor::block_on;
 use kor::{linqr::guard::Permit, prelude::*};
 use kor_data::{
-    Conflict, Database, Databases, Error, Manage, Placement, Record, Route, Store, manage,
+    Conflict, Database, Databases, Error, Manage, Placement, Record, Store, manage,
 };
 use std::path::Path;
 
@@ -50,8 +50,6 @@ fn one_configured_database_needs_no_registration_or_selection() -> Test {
     let only = Store::named("sqlite");
     assert_eq!(app.run(Databases::stores)?, std::slice::from_ref(&only));
     block_on(async {
-        let route = app.scope(async { Todo::route() }).await??;
-        assert_eq!(route, Route::Only(only));
         let refused = app
             .scope(todo("Wrong place").save())
             .with(AWAY)
@@ -72,6 +70,71 @@ fn one_configured_database_needs_no_registration_or_selection() -> Test {
         );
         Ok(())
     })
+}
+
+#[test]
+fn a_split_transaction_leaves_both_drafts_for_retry() -> Test {
+    use kor_data::{Outcome, transaction};
+    #[entity]
+    struct Reminder {
+        message: String,
+    }
+    let dir = p1_relational::scratch()?;
+    let home = dir.path().join("home.sqlite");
+    let away = dir.path().join("away.sqlite");
+    let app = kor::app!(
+        using = [
+            manage::<Todo>().prefer(HOME),
+            manage::<Reminder>().prefer(AWAY)
+        ]
+    )?
+    .with(sqlite(&home).named(HOME))
+    .with(sqlite(&away).named(AWAY))
+    .build()?;
+    block_on(app.scope(async {
+        let task = todo("Call Sam");
+        let reminder = new!(Reminder {
+            message: "At noon".into()
+        });
+        let (task_id, reminder_id) = (task.id, reminder.id);
+        let failed = transaction(async {
+            task.save().await?;
+            reminder.save().await?;
+            Ok(())
+        })
+        .await;
+        assert!(matches!(failed, Err(Error::SplitTransaction)));
+        assert!(!away.exists(), "opened a second database");
+        assert_eq!((task.id, reminder.id), (task_id, reminder_id));
+
+        // The first write can open the file. The transaction must undo the
+        // insert so the same proposals can be saved under their original IDs.
+        let Outcome::Committed((mut task, mut reminder)) = HOME
+            .scope(transaction(async {
+                Ok((task.save().await?, reminder.save().await?))
+            }))
+            .await??
+        else {
+            panic!("retry rolled back")
+        };
+        assert_eq!((task.id, reminder.id), (task_id, reminder_id));
+        assert!(home.is_file() && !away.exists());
+        task.title = "Call Jo".into();
+        reminder.message = "Tomorrow".into();
+        HOME.scope(transaction(async {
+            task.save().await?;
+            reminder.save().await?;
+            Ok(())
+        }))
+        .await??;
+        assert_eq!(Todo::require(task.id).await?.title, "Call Jo");
+        assert_eq!(
+            HOME.scope(Reminder::require(reminder.id)).await??.message,
+            "Tomorrow"
+        );
+        assert!(!away.exists());
+        Test::Ok(())
+    }))?
 }
 
 #[test]
@@ -110,7 +173,7 @@ fn two_files_need_a_choice_before_the_first_write() -> Test {
             .with(second)
             .build()?;
         assert!(matches!(
-            block_on(app.scope(async { Todo::route() }))?,
+            block_on(app.scope(Todo::find(TodoId::fresh())))?,
             Err(Error::AmbiguousStore)
         ));
         let rejected = block_on(app.scope(todo("Keep me").save()))?.err().unwrap();
@@ -153,7 +216,7 @@ fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
         assert_eq!(app.run(Databases::stores)?.len(), 2);
         assert!(!preview.exists());
 
-        // Both files now hold the same key at the same revision.
+        // Both files now hold the same key.
         let other = Todo {
             id,
             title: "Preview".into(),
@@ -167,18 +230,15 @@ fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
             Err(Error::StoreDenied)
         ));
         original.title = "Revised".into();
-        assert!(matches!(
-            app.scope(original.save()).await?,
-            Err(Error::RouteChanged)
-        ));
-        assert_eq!(app.scope(Todo::require(id)).await??.title, "Preview");
+        app.scope(original.save()).await??;
+        assert_eq!(app.scope(Todo::require(id)).await??.title, "Revised");
         assert_eq!(
             app.scope(Todo::require(id)).with(HOME).await??.title,
             "Original"
         );
         let grant = Permit::from(Todo::rule(|t| t.title != "Private"));
         let compare = || original.compare(&grant, |t| t.title);
-        assert_eq!(app.scope(compare()).await??, Conflict::Unavailable);
+        assert_eq!(app.scope(compare()).await??, Conflict::Compared { proposed: "Revised".into(), current: "Revised".into() });
         assert_eq!(
             app.scope(compare()).with(HOME).await??,
             Conflict::Compared {

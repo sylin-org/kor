@@ -1,6 +1,6 @@
 # KoR PostgreSQL adapter
 
-`kor_data_postgres::postgres(config)` returns a relational database. It opens a fresh PostgreSQL connection for each operation on the relational family's worker. The family owns mapping, SQL, transactions and rollback.
+`kor_data_postgres::postgres(config)` returns a relational database. A standalone operation opens a fresh PostgreSQL connection on a worker. Operations in one [Data transaction](../../pillars/kor-data/README.md#save-edits-together) share one session. The adapter executes the native statements and handles driver failures. Prelude currently shares SQL transaction sequencing in the [relational family](../../families/kor-data-relational/README.md#use-one-session-for-the-operation).
 
 This Prelude adapter uses `postgres::NoTls`. Use a trusted local test server. The adapter reports connection failure without including the configuration string or server error text.
 

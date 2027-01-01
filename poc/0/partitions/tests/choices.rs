@@ -3,8 +3,8 @@
 
 mod observe;
 use futures_executor::block_on;
-use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Placement, Record, Route, Store, Stores, writes};
+use kor::{App, linqr::guard::Permit, prelude::*};
+use kor_data::{Conflict, Error, Manage, Placement, Record, Store, Stores};
 use kor_data_relational::Database;
 use p1_branches::{Account, Directory, branches};
 use p1_domain::Todo;
@@ -68,7 +68,6 @@ async fn choices(one: Database, two: Database) -> Test {
     let a = table(one)?;
     let b = table(two)?;
     let both = || Stores::new().at(MAIN, a.clone()).at(BACKUP, b.clone());
-    let edit = || writes::<Todo>(task);
     for host in [
         App::builder().stores(Stores::<Todo>::new()),
         App::builder().stores(both()),
@@ -83,24 +82,18 @@ async fn choices(one: Database, two: Database) -> Test {
         App::builder()
             .stores(both().prefer(MAIN))
             .store_shared(b.clone()),
-        App::builder()
-            .stores(both().prefer(MAIN).read_only(VIEW, b.clone()))
-            .with(edit()),
     ] {
         assert!(host.build().is_err(), "invalid binding accepted");
     }
-    let fixed = App::builder().store_shared(a.clone()).build()?;
-    assert_eq!(fixed.run(Todo::route)??, Route::Fixed);
+    let fixed = App::builder().store_shared(plain.clone()).build()?;
     assert!(matches!(
         fixed.scope(Todo::records().count()).with(MAIN).await?,
         Err(Error::UnknownStore(name)) if name == MAIN
     ));
     let single = App::builder()
-        .stores(Stores::new().at(MAIN, a.clone()))
+        .stores(Stores::new().at(MAIN, plain.clone()))
         .build()?;
-    assert_eq!(single.run(Todo::route)??, Route::Only(MAIN));
     let fallback = App::builder()
-        .with(edit())
         .stores(
             Stores::new()
                 .at(MAIN, plain.clone())
@@ -108,7 +101,6 @@ async fn choices(one: Database, two: Database) -> Test {
         )
         .default_store(MAIN)
         .build()?;
-    assert_eq!(fallback.run(Todo::route)??, Route::Host(MAIN));
 
     let app =
         App::builder()
@@ -127,15 +119,21 @@ async fn choices(one: Database, two: Database) -> Test {
     assert_eq!(sessions.load(SeqCst), 0);
     plain.ensure().await?;
     archive.ensure().await?;
-    fallback
-        .scope(async {
-            let row = task("Default").save().await?;
-            assert_eq!(row.route(), Route::Host(MAIN));
-            assert!(BACKUP.scope(Todo::find(row.id)).await??.is_none());
-            assert_eq!(Todo::require(row.id).await?.title, "Default");
-            Test::Ok(())
-        })
-        .await??;
+    let mut row = fallback.scope(task("Default").save()).await??;
+    assert!(
+        fallback
+            .scope(Todo::find(row.id))
+            .with(BACKUP)
+            .await??
+            .is_none()
+    );
+    assert_eq!(fixed.scope(Todo::require(row.id)).await??.title, "Default");
+    row.title = "Edited in another host".into();
+    single.scope(row.save()).await??;
+    assert_eq!(
+        fallback.scope(Todo::require(row.id)).await??.title,
+        row.title
+    );
     app.scope(a.ensure_managed()).await??;
     app.scope(b.ensure_managed()).await??;
     let directory = Directory::new([
@@ -147,7 +145,6 @@ async fn choices(one: Database, two: Database) -> Test {
     let member = |branch| directory.membership("Sam", branch).unwrap();
     app.scope(async {
         let before = sessions.load(SeqCst);
-        assert_eq!(Todo::route()?, Route::Model(BACKUP));
         assert!(matches!(
             app.scope(Todo::find(task("none").id)).with(UNKNOWN).await?,
             Err(Error::UnknownStore(name)) if name == UNKNOWN
@@ -175,53 +172,53 @@ async fn choices(one: Database, two: Database) -> Test {
         );
 
         let draft = refusal.proposal.save().await?;
-        assert_eq!(draft.route(), Route::Model(BACKUP));
         let id = draft.id;
+        assert!(MAIN.scope(Todo::find(id)).await??.is_none());
         let view = app.scope(Todo::require(id)).with(VIEW).await??;
-        assert_eq!(view.route(), Route::Explicit(VIEW));
         assert_eq!(view.title, "proposal");
         Test::Ok(())
     })
     .with(member("Desk"))
     .await??;
 
-    // Two actual stores, same account, branch, key and revision. Only
-    // retaining the selected binding can prevent this wrong-file save.
+    // An explicit store wins over a preference, including for edits
+    // to a value read from the preferred store.
     app.scope(async {
         let mut first = task("first").save().await?;
         let id = first.id;
-        assert_eq!(first.route(), Route::Preferred(MAIN));
-        let other = app
-            .scope(
-                Todo {
-                    id,
-                    ..task("second")
-                }
-                .save(),
-            )
-            .with(BACKUP)
-            .await??;
-        assert_eq!(other.route(), Route::Explicit(BACKUP));
-        first.title = "changed".into();
-        let before = sessions.load(SeqCst);
-        assert!(
-            matches!(BACKUP.scope(first.save()).await?, Err(Error::RouteChanged)),
-            "same partition let B take A's edit"
-        );
-        assert_eq!(sessions.load(SeqCst), before);
-        assert_eq!(first.title, "changed");
-        assert_eq!(Todo::require(id).await?.title, "first");
+        assert_eq!(MAIN.scope(Todo::require(id)).await??.title, "first");
+        app.scope(
+            Todo {
+                id,
+                ..task("second")
+            }
+            .insert(),
+        )
+        .with(BACKUP)
+        .await??;
+        assert_eq!(BACKUP.scope(Todo::require(id)).await??.title, "second");
+        first.title = "edited backup".into();
         assert_eq!(
-            app.scope(Todo::require(id)).with(BACKUP).await??.title,
-            "second"
+            BACKUP
+                .scope(first.compare(&Permit::unrestricted(), |t| t.title))
+                .await??,
+            Conflict::Compared {
+                proposed: "edited backup".into(),
+                current: "second".into(),
+            }
         );
-        // A different reason for using the same binding is harmless.
+        BACKUP.scope(first.save()).await??;
+        assert_eq!(
+            Todo::require(id).await?.title,
+            "first",
+            "save ignored the explicit store"
+        );
+        first.title = "changed".into();
         MAIN.scope(first.save()).await??;
-        assert_eq!(first.route(), Route::Explicit(MAIN));
         assert_eq!(Todo::require(id).await?.title, "changed");
         assert_eq!(
             app.scope(Todo::require(id)).with(BACKUP).await??.title,
-            "second"
+            "edited backup"
         );
         Test::Ok(())
     })

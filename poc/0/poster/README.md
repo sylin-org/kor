@@ -27,7 +27,7 @@ The author used `#[entity]` and `kor::new!` for identity, Media's public `Pictur
 
 ## Check the ownership boundary
 
-The [SQLite test](tests/ownership.rs) renders before and after saving the picture. Fresh artwork shares the original encoded allocation while receiving its own content version. A reopened picture must read its bytes for the independent save. That operation leaves the poster's original observation valid for a subsequent title edit. A fresh host reopens both works and the edited poster.
+The [SQLite test](tests/ownership.rs) renders before and after saving the picture. Fresh artwork shares the original encoded allocation while receiving a fresh artwork ID and a separate ID for the saved bytes. A reopened picture must read its bytes for the independent save. A second host can save it even with read-only access to posters. Before editing the title, the test checks the poster’s title and original object ID. A fresh host reopens both works and the edited poster.
 
 ```sh
 cargo test --frozen --manifest-path poc/0/Cargo.toml -p p7-poster

@@ -13,9 +13,9 @@ cargo run --locked -p p0-thumbnail -- input.png preview.png 320
 
 ## A titled document
 
-The [caller](document/src/main.rs) supplies a database path, a business key, a title and the bytes to keep. `create` prints the first revision. `read` writes the bytes to a new file and prints the revision and title from the same row. `rename` accepts the revision the caller saw and prints the next one. Running the example a second time against the same database will reject both the duplicate create and the stale edit.
+The [caller](document/src/main.rs) supplies a database path, a business key, a title and the bytes to keep. This stand-alone program chooses a conditional rename. The first number printed by `read` identifies the state the caller wants to rename. The command refuses a change if another writer has already renamed the document.
 
-The [test](document/tests/document.rs) launches a fresh process for every operation. Two readers get revision 1. Two writer processes get the same expected revision. One update succeeds. The other sees a conflict. A fresh read checks the exact title, revision 2 and the original bytes. This tests a conditional update against one SQLite file. It does not require the operating system to schedule the writers at the same instant.
+The [test](document/tests/document.rs) launches a fresh process for each step. Two readers obtain the same number. Two writers use it, one succeeds and one reports a conflict. A fresh read checks the winning title and original bytes. This is a choice made by this SQLite program. KoR’s [ordinary save](../../../pillars/kor-data/README.md#read-and-edit-a-record) replaces the value in the selected partition.
 
 ## A smaller copy
 

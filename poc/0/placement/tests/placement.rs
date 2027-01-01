@@ -5,7 +5,7 @@ mod observe;
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant};
+use kor_data::{Error, Manage, Record, Tenant, transaction};
 use kor_data_relational::{Database, Table};
 use linqr::FirstRow;
 use observe::Reads;
@@ -72,6 +72,23 @@ async fn run(phase: &str, db: Database, _directory: &Path) -> Test {
             .external(|d| d.content, files.clone())?;
         exercise(phase, table, &activity).await?;
         if phase == "verify" {
+            let external = db
+                .named_table::<Document>("file_docs")?
+                .external(|d| d.content, files.clone())?;
+            let app = App::builder().store(external).build()?;
+            let row = app
+                .scope(Document::records().first())
+                .with(TENANT)
+                .await??
+                .unwrap();
+            let refused = app
+                .scope(transaction(async {
+                    row.save().await?;
+                    Ok(())
+                }))
+                .with(TENANT)
+                .await?;
+            assert!(matches!(refused, Err(Error::SplitTransaction)));
             let other = kor_storage_file::open(_directory.join("other")).await?;
             wrong_binding(
                 db.named_table::<Document>("file_docs")?
@@ -129,7 +146,7 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
                     title: "Collision".into(),
                     content: REPLACEMENT.into(),
                 };
-                let refused = duplicate.save().await.err().unwrap();
+                let refused = duplicate.insert().await.err().unwrap();
                 assert!(matches!(refused.reason, Error::Conflict));
                 assert_eq!(&*refused.proposal.content.open().await?, REPLACEMENT);
             }
@@ -161,17 +178,19 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
                     .await?
                     .unwrap();
                 let mut rows = Document::find_many([row.id, DocumentId::fresh(), row.id]).await?;
-                let [Some(first), None, Some(stale)] = rows.as_mut_slice() else {
-                    panic!("expected two independent observations and one missing key");
+                let [Some(first), None, Some(second)] = rows.as_mut_slice() else {
+                    panic!("expected two independent values and one missing key");
                 };
                 reads.expect(0);
-                first.content = REPLACEMENT.into();
+                first.content = b"proposal".as_slice().into();
                 first.save().await?;
-                // A content-only write invalidates the other observation of the same title.
-                assert_eq!(first.title, stale.title);
-                stale.content = b"proposal".as_slice().into();
-                assert!(matches!(stale.save().await, Err(Error::Conflict)));
-                assert_eq!(&*stale.content.open().await?, b"proposal");
+                let saved = Document::require(row.id).await?;
+                assert_eq!(saved.content.version(), first.content.version());
+                assert_eq!(second.content.version(), row.content.version());
+                // A later save replaces the row. Both earlier versions remain readable.
+                second.content = REPLACEMENT.into();
+                second.save().await?;
+                assert_eq!(&*saved.content.open().await?, b"proposal");
                 assert_eq!(&*row.content.open().await?, ORIGINAL);
             }
             "verify" => {
@@ -215,16 +234,19 @@ async fn scoped_copy(db: &Database) -> Test {
     let reads = Reads::default();
     let original = reads.database(db).named_table::<Document>("inline_docs")?;
     let source = App::builder().store(original).build()?;
-    let mut row = source
+    let row = source
         .scope(Document::records().first())
         .with(TENANT)
         .await??
         .unwrap();
-    let grouped = source
-        .scope(kor_data::save_together([&mut row]))
+    let saved = source
+        .scope(transaction(async {
+            row.save().await?;
+            Ok(())
+        }))
         .with(TENANT)
-        .await?;
-    assert!(matches!(grouped, Err(Error::Incompatible)));
+        .await??;
+    assert_eq!(saved, kor_data::Outcome::Committed(()));
     reads.expect(0);
     // A record store called "archive" does not declare a blob placement
     // by the same name. Changing the catalog cannot reinterpret that request.
@@ -252,9 +274,13 @@ async fn scoped_copy(db: &Database) -> Test {
     assert!(matches!(refused, Err(f) if matches!(f.reason,Error::UnknownStore(_))));
     reads.expect(0);
     let destination = App::builder()
-        .with(kor::ScopeKey::<Document>::new("region", |_: &Region| {
-            "North".into()
-        }))
+        .with(kor_data::Container::<Document>::discriminator(
+            "region",
+            || {
+                kor::Scope::get::<Region>()?;
+                Ok("North".into())
+            },
+        ))
         .store(db.named_table::<Document>("region_docs")?)
         .build()?;
     let copy = row.content.copy_for::<Document>(|d| d.content, None);

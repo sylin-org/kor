@@ -7,18 +7,18 @@ publish.workspace = true
 
 [features]
 default = ["sqlite"]
-originals = ["dep:kor-marketing"]
+originals = ["dep:p7-marketing"]
 sqlite = ["originals", "p1-relational/sqlite", "dep:relational"]
 postgres = ["originals", "p1-relational/postgres", "dep:relational"]
 
 [dependencies]
-kor = { workspace = true, features = ["discovery"] }
-kor-marketing = { package = "p7-marketing", path = "../marketing", default-features = false, optional = true }
+p7-marketing = { path = "../marketing", default-features = false, optional = true }
 p7-poster = { path = "../poster" }
 p1-relational = { path = "../relational", default-features = false, optional = true }
 relational = { package = "kor-data-relational", path = "../../../families/kor-data-relational", features = ["blob"], optional = true }
 
 [dev-dependencies]
+kor.workspace = true
 futures-executor = "0.3"
 futures-lite = { version = "2", default-features = false }
 kor-media = { path = "../../../pillars/kor-media", features = ["library"] }

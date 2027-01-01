@@ -1,9 +1,9 @@
 use super::*;
 use futures_lite::future::zip;
-use kor::{App, AppBuilder, LinqSource};
+use kor::{App, LinqSource};
 use kor_data::{Manage, Record, rules};
-use kor_marketing::Campaign;
 use kor_media::library::{Artwork, ArtworkId};
+use p7_marketing::{Campaign, ReleaseError};
 use relational::{Column, Database, Dialect, Error, SchemaChange, Session, Value};
 use std::sync::{
     Arc,
@@ -40,24 +40,15 @@ fn postgres() -> Test {
 }
 
 async fn studios(left: Database, right: Database) -> Test {
-    let explicit = App::builder().with(kor_marketing::module());
-    let discovered = kor::app!()?;
-    let mut a = prepare(choice::choices(explicit)?, &left, "studio_a", None).await?;
-    let selected = choice::choose(&a, "original")?;
-    let mut b = prepare(discovered, &right, "studio_b", Some("kor-marketing")).await?;
+    let mut a = prepare(&left, "studio_a").await?;
+    let mut b = prepare(&right, "studio_b").await?;
 
     let input = original()?;
     let expected = proof(input.clone()).await?;
     let campaign = Campaign::new(HEADLINE);
     let (one, two) = zip(
-        release(&mut a, selected, &campaign, input.clone(), &expected),
-        release(
-            &mut b,
-            choice::Edition::SaveOriginal,
-            &campaign,
-            input.clone(),
-            &expected,
-        ),
+        release(&mut a, &campaign, input.clone(), &expected),
+        release(&mut b, &campaign, input.clone(), &expected),
     )
     .await;
     let (one, two) = (one?, two?);
@@ -74,6 +65,13 @@ async fn studios(left: Database, right: Database) -> Test {
         let work = reader.scope(Artwork::require(own)).await??;
         assert_eq!(work.image.bytes.open().await?, input.bytes.open().await?);
         assert!(reader.scope(Artwork::find(foreign)).await??.is_none());
+        let Err(ReleaseError::Save(refused)) = reader
+            .scope(campaign.render_and_save_original(input.clone()))
+            .await?
+        else {
+            panic!("a read-only catalog must refuse the save")
+        };
+        assert!(matches!(refused.reason, kor_data::Error::ReadOnly));
         assert_eq!(reader.scope(Artwork::records().all()).await??.len(), 1);
     }
     Ok(())
@@ -81,28 +79,22 @@ async fn studios(left: Database, right: Database) -> Test {
 
 async fn release(
     host: &mut App,
-    edition: choice::Edition,
     campaign: &Campaign,
     input: Picture,
     expected: &Image,
 ) -> Test<ArtworkId> {
     let mut id = None;
     host.launch(async |_| {
-        let (page, saved) = edition.prepare(campaign, input).await?;
-        assert!(page.as_bytes() == expected.as_bytes());
-        id = saved;
+        let saved = campaign.render_and_save_original(input).await?;
+        assert!(saved.page.as_bytes() == expected.as_bytes());
+        id = Some(saved.work.id);
         Test::Ok(())
     })
     .await?;
     id.ok_or_else(|| "the host did not run its campaign".into())
 }
 
-async fn prepare(
-    builder: AppBuilder,
-    db: &Database,
-    name: &'static str,
-    dependency: Option<&str>,
-) -> Test<App> {
+async fn prepare(db: &Database, name: &'static str) -> Test<App> {
     let opens = Arc::new(AtomicUsize::new(0));
     let count = opens.clone();
     let observed = db.clone().wrap_sessions(move |session| {
@@ -110,25 +102,14 @@ async fn prepare(
         Observed(session)
     });
     let catalog = Arc::new(observed.named_table::<Artwork>(name)?);
-    let app = builder.store_shared(catalog.clone()).build()?;
-    let facts = app.explain();
-    let [module] = facts.modules().as_slice() else {
-        panic!("expected one participating contributor")
-    };
-    assert_eq!(module.package.as_deref(), Some("p7-marketing"));
-    assert_eq!(module.dependency.as_deref(), dependency);
-    let need = facts
-        .edges()
-        .iter()
-        .find(|edge| edge.consumer.contains("render_and_save_original"))
-        .expect("the campaign must declare its writer");
-    assert!(need.input.contains("Writer") && need.input.contains("Artwork"));
-    assert!(need.resolved);
-    assert_eq!(need.providers.len(), 1);
+    let app = App::builder().store_shared(catalog.clone()).build()?;
+    assert!(app.explain().modules().is_empty());
+    let preview = Campaign::new(HEADLINE).poster(original()?);
+    app.scope(preview.render()).await??;
+    let rules = app.run(rules::<Artwork>)??;
     assert_eq!(opens.load(Ordering::Relaxed), 0);
 
     // This host explicitly approves creation. A normal open only verifies.
-    let rules = app.run(rules::<Artwork>)??;
     // SQLite starts without a file. PostgreSQL starts with an empty database.
     let missing = match db.dialect() {
         Dialect::SqliteHeadless => Error::Unavailable,

@@ -70,12 +70,13 @@ async fn collision(table: Table<Document>) -> Test {
                 title: "same create".into(),
                 content: first,
             };
-            let duplicate = again.save().await.err().unwrap();
+            let duplicate = again.insert().await.err().unwrap();
             assert!(matches!(duplicate.reason, Error::Conflict));
 
             saved.content = changed;
             saved.title = "invalid".into();
-            assert!(matches!(saved.save().await, Err(Error::Conflict)));
+            let refused = saved.save().await.err().unwrap();
+            assert!(matches!(refused.reason, Error::Conflict));
             assert_eq!(&*saved.content.open().await?, b"diff");
             let observed = Document::require(saved.id).await?;
             assert_eq!(observed.title, "original");
@@ -91,7 +92,7 @@ async fn collision(table: Table<Document>) -> Test {
                 &*Document::require(other.id).await?.content.open().await?,
                 b"same"
             );
-            Ok::<_, Box<dyn std::error::Error>>(observed.content.clone())
+            Ok::<_, Box<dyn std::error::Error>>(observed.content)
         })
         .await??;
     let refused = app

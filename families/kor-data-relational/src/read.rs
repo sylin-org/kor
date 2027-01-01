@@ -48,11 +48,11 @@ pub(crate) fn lower<T: HasKey>(
     visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
     fetch: Fetch,
-    tracked: bool,
+    whole: bool,
 ) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
     check_aliases::<T>()?;
     let (plan, params) =
-        managed::lower(tenant, rows, visible, question, fetch, tracked).map_err(refusal)?;
+        managed::lower(tenant, rows, visible, question, fetch, whole).map_err(refusal)?;
     if plan.is_multi_relation() {
         return Err(Error::Unsupported);
     }
@@ -81,9 +81,9 @@ mod tests {
     }
 
     #[test]
-    fn tenant_precedes_the_window_and_only_whole_rows_get_a_stamp() {
+    fn tenant_precedes_the_window_and_only_model_fields_are_projected() {
         let (meta, value) = fields::<Task>().unwrap();
-        assert_eq!(meta, ["left_tenant", "left_revision", "left_archived"]);
+        assert_eq!(meta, ["left_tenant", "left_archived"]);
         assert_eq!(value, ["right_id", "right_title", "right_done"]);
         let open = Task::plan().query(|t| !t.done).order_by(|t| t.id).take(3);
         let rows = lower(42, None, None, &open.all(), Fetch::All, true).unwrap();
@@ -99,7 +99,7 @@ mod tests {
         for ((template, params), projection) in [
             (
                 rows,
-                r#"_q0."right_id", _q0."right_title", _q0."right_done", _q0."left_revision""#,
+                r#"_q0."right_id", _q0."right_title", _q0."right_done""#,
             ),
             (titles, r#"_q0."right_title""#),
         ] {
@@ -201,7 +201,7 @@ mod tests {
             .render_sql_with_tables(dialect.capabilities().placeholder_style, &["countries"])
             .unwrap();
         assert!(sql.starts_with(
-            r#"SELECT _q0."right_code", _q0."right_name", _q0."left_revision" FROM "#
+            r#"SELECT _q0."right_code", _q0."right_name" FROM "#
         ));
         assert!(sql.contains(r#"_q0."right_code" COLLATE "C") = $2"#));
         assert_eq!(

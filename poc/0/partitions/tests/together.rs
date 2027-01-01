@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, linqr::guard::Permit, prelude::*};
-use kor_data::{Conflict, Error, Manage, Record, Route, Store, Stores, save_together};
+use kor_data::{Conflict, Error, Manage, Record, Store, Stores, transaction};
 use kor_data_relational::{Column, Database, Error as SqlError, Session, Value};
 use p1_branches::{Account, Directory, branches};
 use p1_domain::{Agent, Ticket};
@@ -78,8 +78,8 @@ async fn contract(main: Database, other: Database) -> Test {
         .unwrap();
     let (member, request) = app
         .scope(async {
-            // Both edits belong to East and have valid receipts. The chosen
-            // stores use the same adapter but cannot share one transaction.
+            // Both edits belong to East. The chosen stores use the same
+            // adapter but cannot share one transaction.
             let mut remote = new!(Agent {
                 name: "Jo".into(),
                 capacity: 1
@@ -100,14 +100,21 @@ async fn contract(main: Database, other: Database) -> Test {
             events.try_iter().for_each(drop);
             assert!(
                 matches!(
-                    save_together([&mut remote, &mut ticket]).await,
+                    transaction(async {
+                        remote.save().await?;
+                        ticket.save().await?;
+                        Ok(())
+                    })
+                    .await,
                     Err(Error::SplitTransaction)
                 ),
                 "accepted two transaction owners"
             );
-            assert!(
-                events.try_iter().next().is_none(),
-                "opened a session for a split command"
+            // The first save is real. The second must refuse before it
+            // opens another database, and the first update must roll back.
+            assert_eq!(
+                events.try_iter().collect::<Vec<_>>(),
+                [Opened("other"), Begin, Wrote(1), Rollback]
             );
             assert_eq!(remote.capacity, 3);
             assert_eq!(ticket.subject, "Approved");
@@ -115,20 +122,19 @@ async fn contract(main: Database, other: Database) -> Test {
             assert_eq!(Ticket::require(id).await?.subject, "Draft");
 
             app.scope(async {
-                // A common destination does not authorize moving an observed edit.
-                let mut agent = Agent {
-                    id: remote.id,
-                    name: "Sam".into(),
-                    capacity: 2,
-                }
-                .save()
+                // Choose one store for both proposals. The member exists
+                // only in the other store, so a strict insert can succeed.
+                remote.name = "Sam".into();
+                remote.capacity = 2;
+                transaction(async {
+                    remote.insert().await?;
+                    ticket.save().await?;
+                    Ok(())
+                })
                 .await?;
-                events.try_iter().for_each(drop);
-                assert!(matches!(
-                    save_together([&mut remote, &mut ticket]).await,
-                    Err(Error::RouteChanged)
-                ));
-                assert!(events.try_iter().next().is_none());
+                let mut agent = Agent::require(remote.id).await?;
+                assert_eq!(agent.name, "Sam");
+                assert_eq!(Ticket::require(id).await?.subject, "Approved");
 
                 let mut rival = Ticket::require(id).await?;
                 rival.subject = "Revised".into();
@@ -136,22 +142,22 @@ async fn contract(main: Database, other: Database) -> Test {
                 agent.capacity = 4;
                 events.try_iter().for_each(drop);
                 assert!(matches!(
-                    save_together([&mut agent, &mut ticket]).await,
+                    transaction(async {
+                        agent.save().await?;
+                        ticket.insert().await?;
+                        Ok(())
+                    })
+                    .await,
                     Err(Error::Conflict)
                 ));
                 // The first update actually landed on the session before the
-                // second one lost its revision check. Neither may escape.
+                // duplicate insert failed. Neither may escape.
                 assert_eq!(
                     events.try_iter().collect::<Vec<_>>(),
-                    [Opened("main"), Begin, Updated(1), Updated(0), Rollback]
+                    [Opened("main"), Begin, Wrote(1), Wrote(0), Rollback]
                 );
                 assert_eq!(agent.capacity, 4);
                 assert_eq!(ticket.subject, "Approved");
-                assert_eq!(
-                    ticket.route(),
-                    Route::Model(MAIN),
-                    "published before commit"
-                );
                 // Both edits survived. Each comparison uses its own reader's
                 // grant, even though the edits shared a transaction.
                 let reader = Permit::from(Ticket::rule(|t| !t.assigned));
@@ -168,23 +174,30 @@ async fn contract(main: Database, other: Database) -> Test {
                     Conflict::Unavailable
                 );
                 assert_eq!(Agent::require(agent.id).await?.capacity, 2);
-                let mut fresh = Ticket::require(id).await?;
-                assert_eq!(fresh.subject, "Revised");
+                assert_eq!(Ticket::require(id).await?.subject, "Revised");
 
-                // Reuse the first observation after rollback, then both after commit.
-                fresh.subject.clone_from(&ticket.subject);
+                // Switch from insert to save to overwrite the existing ticket.
                 events.try_iter().for_each(drop);
-                save_together([&mut agent, &mut fresh]).await?;
-                assert_eq!(fresh.route(), Route::Explicit(MAIN));
+                transaction(async {
+                    agent.save().await?;
+                    ticket.save().await?;
+                    Ok(())
+                })
+                .await?;
                 assert_eq!(
                     events.try_iter().collect::<Vec<_>>(),
-                    [Opened("main"), Begin, Updated(1), Updated(1), Commit]
+                    [Opened("main"), Begin, Wrote(1), Wrote(1), Commit]
                 );
                 assert_eq!(Agent::require(agent.id).await?.capacity, 4);
                 assert_eq!(Ticket::require(id).await?.subject, "Approved");
                 agent.capacity = 5;
-                fresh.subject = "Final".into();
-                save_together([&mut agent, &mut fresh]).await?;
+                ticket.subject = "Final".into();
+                transaction(async {
+                    agent.save().await?;
+                    ticket.save().await?;
+                    Ok(())
+                })
+                .await?;
                 assert_eq!(Agent::require(agent.id).await?.capacity, 5);
                 Test::Ok(())
             })
@@ -210,13 +223,43 @@ async fn contract(main: Database, other: Database) -> Test {
         .scope(async {
             let mut agent = Agent::require(member).await?;
             let mut ticket = Ticket::require(request).await?;
-            assert_eq!(agent.route(), ticket.route());
             events.try_iter().for_each(drop);
             assert!(matches!(
-                save_together([&mut agent, &mut ticket]).await,
+                transaction(async {
+                    agent.save().await?;
+                    ticket.save().await?;
+                    Ok(())
+                })
+                .await,
                 Err(Error::SplitTransaction)
             ));
-            assert!(events.try_iter().next().is_none());
+            assert_eq!(
+                events.try_iter().collect::<Vec<_>>(),
+                [Opened("other"), Begin, Wrote(1), Rollback]
+            );
+            // Handle a refused second save locally. The first database is
+            // still usable and the proposal can be corrected in place.
+            agent.capacity = 2;
+            ticket.subject = "Optional".into();
+            transaction(async {
+                agent.save().await?;
+                let Err(refused) = ticket.save().await else {
+                    panic!("expected another database")
+                };
+                assert!(matches!(refused.reason, Error::SplitTransaction));
+                agent.capacity = 3;
+                agent.save().await?;
+                Ok(())
+            })
+            .on_error(|_| panic!("a handled refusal escaped the body"))
+            .await?;
+            assert_eq!(
+                events.try_iter().collect::<Vec<_>>(),
+                [Opened("other"), Begin, Wrote(1), Wrote(1), Commit]
+            );
+            assert_eq!(Agent::require(member).await?.capacity, 3);
+            assert_eq!(Ticket::require(request).await?.subject, "Final");
+            assert_eq!(ticket.subject, "Optional");
             Test::Ok(())
         })
         .with(Account("Desk".into()))
@@ -233,16 +276,33 @@ async fn contract(main: Database, other: Database) -> Test {
         .scope(async {
             let mut agent = Agent::require(member).await?;
             let mut ticket = Ticket::require(request).await?;
-            assert_eq!(ticket.route(), Route::Only(MAIN));
             ticket.subject = "Signed".into();
-            MAIN.scope(save_together([&mut agent, &mut ticket]))
+            let outcome: kor_data::Outcome<()> = local
+                .scope(transaction(async {
+                    ticket.save().await?;
+                    assert_eq!(Ticket::require(request).await?.subject, "Signed");
+                    kor_data::rollback("Review first")
+                }))
+                .with(MAIN)
                 .await??;
+            assert!(matches!(outcome, kor_data::Outcome::RolledBack(_)));
             assert_eq!(
-                ticket.route(),
-                Route::Explicit(MAIN),
-                "lost the committed route"
+                Ticket::require(request).await?.subject,
+                "Final",
+                "rollback leaked the edit"
             );
-            assert_eq!(agent.route(), Route::Explicit(MAIN));
+            assert_eq!(ticket.subject, "Signed");
+            agent.capacity = 6;
+            local
+                .scope(transaction(async {
+                    agent.save().await?;
+                    ticket.save().await?;
+                    Ok(())
+                }))
+                .with(MAIN)
+                .await??;
+            assert_eq!(Ticket::require(request).await?.subject, "Signed");
+            assert_eq!(Agent::require(member).await?.capacity, 6);
             Test::Ok(())
         })
         .with(Account("Desk".into()))
@@ -255,7 +315,7 @@ async fn contract(main: Database, other: Database) -> Test {
 enum Event {
     Opened(&'static str),
     Begin,
-    Updated(usize),
+    Wrote(usize),
     Rollback,
     Commit,
 }
@@ -264,11 +324,13 @@ struct Observed(Box<dyn Session>, mpsc::Sender<Event>);
 
 impl Session for Observed {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
-        let rows = self.0.query(sql, params)?;
-        if sql.starts_with("UPDATE ") {
-            self.1.send(Event::Updated(rows.len())).unwrap();
+        let rows = self.0.query(sql, params);
+        if sql.starts_with("INSERT INTO ") {
+            self.1
+                .send(Event::Wrote(rows.as_ref().map_or(0, Vec::len)))
+                .unwrap();
         }
-        Ok(rows)
+        rows
     }
 
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {

@@ -4,7 +4,7 @@
 use futures_executor::block_on;
 use kor::App;
 use kor::prelude::*;
-use kor_data::{Error, Manage, Record, Refused, Tenant, Tracked, rules};
+use kor_data::{Error, Manage, Record, Refused, Tenant, rules};
 use kor_data_relational::{Column, Database, Error as SqlError, SchemaChange, Session, Value};
 use linqr::policy::Policy;
 use p1_domain::{Country, Todo, TodoId};
@@ -75,7 +75,7 @@ struct Draft {
     details: Option<Details>,
 }
 
-async fn save<T: Record>(value: T) -> Result<Tracked<T>, Refused<T>> {
+async fn save<T: Record>(value: &T) -> Result<T, Refused<T>> {
     value.save().await
 }
 
@@ -136,7 +136,6 @@ async fn contract(db: Database) -> Test {
         .store(db.table::<Document>()?)
         .build()?;
     let other = App::builder().store(items()?).build()?;
-    let (id, untitled) = p1_records::todos(&app, &other).await?;
     app.scope(async {
         let country = Country {
             code: "BR".into(),
@@ -148,7 +147,17 @@ async fn contract(db: Database) -> Test {
         br.name = "Brasil".into();
         br.save().await?;
         assert_eq!(Country::require("BR").await?.name, "Brasil");
+        let Err(duplicate) = country.insert().await else {
+            panic!("insert replaced an existing country")
+        };
+        assert!(matches!(duplicate.reason, Error::Conflict));
+        assert_eq!(Country::require("BR").await?.name, "Brasil");
         assert!(Country::find("PT").await?.is_none());
+        br.code = "PT".into();
+        br.name = "Portugal".into();
+        br.save().await?;
+        assert_eq!(Country::require("PT").await?.name, "Portugal");
+        assert_eq!(Country::require("BR").await?.name, "Brasil");
 
         let mut doc = Document {
             code: "q1".into(),
@@ -171,6 +180,7 @@ async fn contract(db: Database) -> Test {
     })
     .await??;
 
+    let (id, untitled) = p1_records::todos(&app, &other).await?;
     let reader = App::builder().read_from(items()?).build()?;
     reader
         .scope(async {
@@ -180,7 +190,10 @@ async fn contract(db: Database) -> Test {
                 .unwrap();
             assert_eq!(row.id, id);
             row.title = "Read only".into();
-            assert!(matches!(row.save().await, Err(Error::ReadOnly)));
+            assert!(matches!(
+                row.save().await.err().unwrap().reason,
+                Error::ReadOnly
+            ));
             assert_eq!(Todo::require(id).await?.title, "Another");
             assert!(matches!(
                 task("Never", false).save().await.err().unwrap().reason,
@@ -248,34 +261,41 @@ async fn correct(
     app: &App,
     id: TodoId,
     title: &str,
-    submit: impl AsyncFn(Todo) -> Result<Tracked<Todo>, Refused<Todo>>,
+    submit: impl AsyncFn(&Todo) -> Result<Todo, Refused<Todo>>,
 ) -> Test {
-    let proposal = Todo {
+    let mut proposal = Todo {
         id,
         title: String::new(),
         done: true,
     };
-    let Err(refused) = submit(proposal).await else {
+    let Err(refused) = submit(&proposal).await else {
         panic!("accepted an untitled completed Todo")
     };
     assert!(matches!(refused.reason, Error::Rejected(codes) if codes == ["completed_title"]));
-    let mut recovered = refused.proposal;
-    assert_eq!(recovered.id, id);
-    assert!(recovered.done && recovered.title.is_empty());
+    assert_eq!(refused.proposal.id, id);
+    assert_eq!(proposal.id, id);
+    assert!(proposal.done && proposal.title.is_empty());
     assert!(Todo::find(id).await?.is_none());
 
-    recovered.title = title.into();
-    let mut saved = submit(recovered).await?;
+    proposal.title = title.into();
+    let mut saved = submit(&proposal).await?;
     assert_eq!(saved.id, id);
     saved.title.clear();
-    assert!(matches!(saved.save().await, Err(Error::Rejected(_))));
+    assert_eq!(proposal.title, title);
+    assert!(matches!(
+        saved.save().await.err().unwrap().reason,
+        Error::Rejected(_)
+    ));
     assert!(saved.title.is_empty());
     assert_eq!(Todo::require(id).await?.title, title);
     saved.title = format!("{title} revised");
-    assert!(matches!(
-        app.scope(saved.save()).with(Tenant(0)).await?,
-        Err(Error::RouteChanged)
-    ));
+    // The same value can be saved to another scope without changing this one.
+    app.scope(saved.save()).with(Tenant(14)).await??;
+    assert_eq!(
+        app.scope(Todo::require(id)).with(Tenant(14)).await??.title,
+        saved.title
+    );
+    assert_eq!(Todo::require(id).await?.title, title);
     saved.save().await?;
     assert_eq!(Todo::require(id).await?.title, saved.title);
     Ok(())
@@ -300,19 +320,19 @@ async fn cancel_after_admission(db: Database, reader: &App, id: TodoId) -> Test 
         .with(p1_completion::rules()?)
         .build()?;
     let tenant = Tenant(13);
-    let todo = || Todo {
+    let draft = Todo {
         id,
         title: "In flight".into(),
         done: true,
     };
     app.run(|| {
-        drop(save(todo()));
-        drop(todo().save());
+        drop(save(&draft));
+        drop(draft.save());
     })?;
     assert_eq!(sessions.try_iter().count(), 0);
 
     // The worker has executed the INSERT. Drop the caller before allowing COMMIT.
-    let mut pending = Box::pin(app.scope(save(todo())).with(tenant));
+    let mut pending = Box::pin(app.scope(save(&draft)).with(tenant));
     assert!(
         pending
             .as_mut()

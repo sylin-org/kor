@@ -90,8 +90,8 @@ async fn resume(name: &str, fault: Fault) -> Test {
     );
     first.title = "Late edit".into();
     assert!(matches!(
-        old.scope(first.save()).await?,
-        Err(SaveError::Incompatible)
+        old.scope(first.save()).await?.err().unwrap().reason,
+        SaveError::Incompatible
     ));
     let inactive = host(&target)?;
     let draft = todo(TodoId::fresh(), "Too early");

@@ -1,6 +1,8 @@
 # PoC 0 / P1c · The same authors on MongoDB
 
-[SQLite and PostgreSQL](../relational/README.md) and [MongoDB](tests/records.rs) now run the same [application cases](../records/src/lib.rs). The fixtures select the store, prepare the schema and supply an executor. The cases know only the applications.
+The [application cases](../records/src/lib.rs) target [SQLite and PostgreSQL](../relational/README.md) and [MongoDB](tests/records.rs). The fixtures select the store, prepare the schema and supply an executor. The cases use the resulting applications.
+
+**Unverified during the API change.** Discovery still calls a removed method on the model. Embedded and partition tests still expect metadata that the adapter no longer writes. The following list describes what to check when the fixtures are updated.
 
 ## Run the checks
 
@@ -15,7 +17,7 @@ python -B scripts/check_mongodb.py cargo test --locked --manifest-path poc/0/Car
 - [Discovery](tests/discovery.rs) uses a direct MongoDB dependency and connection settings to save, edit and read a memo.
 - [Partitions](tests/partitions.rs) reuse one ID in nested collections, inspect native documents and indexes, and exercise shared and separate collections in one host. A branch key remains active in both.
 - [Owner inspection](tests/partitions.rs) checks fresh, scoped and archive collections without a member's identity. Missing storage stays absent. The layout can still pass after a writer contract disappears, while checks that require the contract fail.
-- [Records](tests/records.rs) use the legacy numeric tenant layout to check two independent hosts, two tenants, the same address race, stale edits and permitted key lookups. Permanent deletion returns `Error::Incompatible`. The original document survives even if the caller changed the proposed value.
+- [Records](tests/records.rs) cover independent hosts, permitted lookups and competing claims for one unique address. A save can replace a live value. An insert must refuse an occupied key. The document family currently refuses permanent deletion.
 - [Native commands](tests/native.rs) check the actual filter, sort, limit, projected fields and returned data. A denied projection sends no aggregation command.
 - [Embedded values](tests/embedded.rs) check BSON before and after an edit, missing and null values, required children and a refused partial mapping and an upsert rejected by the model. The test inspects the server replies for a query and a [comparison](../../../pillars/kor-data/README.md#compare-an-edit). Both return the permitted title and optional summary. The private note stays in MongoDB.
 - [Catalog drift](tests/catalog.rs) changes a rule argument, removes a required index and disables validation. Each change must stop the incompatible operation.

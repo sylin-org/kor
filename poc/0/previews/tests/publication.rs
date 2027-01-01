@@ -5,7 +5,9 @@
 mod support;
 
 use kor::App;
-use kor_data::{Error as SaveError, Manage, Pending, Record, Tenant};
+use kor_data::{
+    Error as SaveError, Manage, Outcome, Pending, Record, Tenant, rollback, transaction,
+};
 use kor_data_relational::{Column, Database, Error, Outbox, Session, Value};
 use kor_media::{GenericImageView, RgbaImage, png};
 use p6_attachments::Attachment;
@@ -105,9 +107,43 @@ async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
     assert!(queue.pending().await?.is_empty());
     assert_blobs(db, 0).await?;
 
-    Attachment::new(ID, "screen.png", screenshot(RED))
-        .save()
-        .await?;
+    let original = Attachment::new(ID, "screen.png", screenshot(RED));
+    original.save().await?;
+    // A matching ID and image number in a different table cannot authorize publication.
+    let copy = db.named_table::<Attachment>("other_files")?.with(work())?;
+    copy.ensure().await?;
+    let other = App::builder().store(copy).build()?;
+    other.scope(original.save()).with(TENANT).await??;
+    let preview = prepare(ID).await?.unwrap();
+    let refused = other.scope(preview.publish()).with(TENANT).await?;
+    assert!(matches!(refused, Err(SaveError::RouteChanged)));
+    assert!(
+        !other
+            .scope(Attachment::require(ID))
+            .with(TENANT)
+            .await??
+            .ready
+    );
+    // In a caller transaction the image, permission and request roll back together.
+    let cancelled: Outcome<()> = transaction(async {
+        let mut edit = Attachment::require(ID).await?;
+        edit.allowed = false;
+        edit.replace(screenshot(BLUE));
+        edit.save().await?;
+        let staged = Attachment::require(ID).await?;
+        assert!(!staged.allowed);
+        assert_eq!(staged.content.version(), edit.content.version());
+        rollback("cancel replacement")
+    })
+    .await?;
+    assert_eq!(cancelled, Outcome::RolledBack("cancel replacement".into()));
+    pending(queue, 1).await?;
+    assert_eq!(
+        Attachment::require(ID).await?.content.version(),
+        original.content.version()
+    );
+    assert_blobs(db, 2).await?;
+
     for (phase, code) in [
         ("render", LOST),
         ("publish", ROLLED_BACK),
@@ -165,8 +201,19 @@ async fn check_result(queue: &Outbox<Attachment>) -> Test {
     file.replace(screenshot(RED));
     file.save().await?;
     pending(queue, 6).await?;
-    let current = Attachment::require(ID).await?;
+    let mut current = Attachment::require(ID).await?;
     assert!(!current.ready && current.preview.open().await?.is_empty());
+
+    // Publishing a prepared image must preserve a note added while it rendered.
+    let prepared = prepare(ID).await?.unwrap();
+    current.note = "New note".into();
+    current.save().await?;
+    pending(queue, 7).await?;
+    prepared.publish().await?;
+    assert!(queue.pending().await?.is_empty());
+    let mut file = Attachment::require(ID).await?;
+    assert_eq!(file.note, "New note");
+    assert!(file.ready);
 
     // A failed decode must leave the obligation intact for a later repair.
     file.replace(b"broken");
@@ -174,7 +221,7 @@ async fn check_result(queue: &Outbox<Attachment>) -> Test {
     assert!(
         matches!(prepare(ID).await, Err(SaveError::Provider(e)) if e.is::<kor_media::ImageError>())
     );
-    pending(queue, 7).await?;
+    pending(queue, 9).await?;
     Ok(())
 }
 

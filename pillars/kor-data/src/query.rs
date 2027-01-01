@@ -1,5 +1,5 @@
 //! LinqR owns query construction, lazy dispatch and observation. Data chooses
-//! which rows carry a revision and how to read them from the current scope.
+//! which results need content readers and how to read them from the current scope.
 use linqr::scoped::{NarrowScope, OneShotSource};
 use linqr::{Rule, ScopeExt};
 use std::time::Instant;
@@ -16,7 +16,7 @@ use linqr::{
     WholeRow,
 };
 
-use crate::{Error, Record, Row, Tracked};
+use crate::{Error, Record, Row};
 
 /// A LinqR source for a managed entity. Building a question starts no work.
 pub struct Records<T: HasKey> {
@@ -85,7 +85,7 @@ impl<T: Record> NarrowScope for Records<T> {
     }
 }
 
-// The local family chooses Tracked<T> for complete answers. LinqR supplies
+// The local family chooses T for complete answers. LinqR supplies
 // dispatch and the optional reporting receiver. Rust requires foreign source
 // wrappers to cover K inside Question<T, K> in each implementation.
 macro_rules! dispatch {
@@ -131,28 +131,28 @@ mod guarded {
 }
 
 // A saved rule carries Predicate. A bound query or a sorted rule carries
-// WholeRow. Both decode the entity and its stamp from the same row.
+// WholeRow. Both decode the model and attach any content readers.
 trait ReadAs<T: HasKey, U>: ComposeMode<Projected> + 'static {
     type Row: 'static;
-    const TRACKED: bool;
+    const WHOLE: bool;
     fn decode(row: Row<T>) -> Result<Self::Row, Error>;
 }
 
 impl<T: HasKey> ReadAs<T, T> for Predicate {
-    type Row = Tracked<T>;
-    const TRACKED: bool = true;
+    type Row = T;
+    const WHOLE: bool = true;
 
     fn decode(row: Row<T>) -> Result<Self::Row, Error> {
-        row.tracked()
+        row.entity()
     }
 }
 
 impl<T: HasKey> ReadAs<T, T> for WholeRow {
-    type Row = Tracked<T>;
-    const TRACKED: bool = true;
+    type Row = T;
+    const WHOLE: bool = true;
 
     fn decode(row: Row<T>) -> Result<Self::Row, Error> {
-        row.tracked()
+        row.entity()
     }
 }
 
@@ -160,7 +160,7 @@ impl<T: HasKey> ReadAs<T, T> for WholeRow {
 // every FromRow here would silently turn that read into a detached entity.
 impl<T: HasKey, U: kor::Projection> ReadAs<T, U> for Projected {
     type Row = U;
-    const TRACKED: bool = false;
+    const WHOLE: bool = false;
 
     fn decode(row: Row<T>) -> Result<U, Error> {
         row.plain()
@@ -195,7 +195,7 @@ where
             &source,
             binding.detach(),
             Fetch::All,
-            Mode::TRACKED,
+            Mode::WHOLE,
             Mode::decode,
         );
         Self::Fut::new(rows, monitor, start, RunFacts::unknown(), Ok)
@@ -222,7 +222,7 @@ where
             &source,
             binding.detach(),
             Fetch::First,
-            Mode::TRACKED,
+            Mode::WHOLE,
             Mode::decode,
         );
         Self::Fut::new(rows, monitor, start, RunFacts::unknown(), |rows| {

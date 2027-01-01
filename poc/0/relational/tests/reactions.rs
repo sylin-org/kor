@@ -46,27 +46,32 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         let outbox = table.outbox()?;
         let app = App::builder().store(table).build()?;
 
-        app.scope(async {
-            // Starting outside the rule creates no exit.
-            todo(TodoId::fresh(), true).save().await?;
-            let mut task = todo(id, false).save().await?;
-            let mut stale = Todo::require(id).await?;
-            task.title = "Pack today".into();
-            task.save().await?;
-            stale.done = true;
-            assert!(matches!(stale.save().await, Err(Error::Conflict)));
-            assert!(!Todo::require(id).await?.done);
-            Test::Ok(())
-        })
-        .with(Tenant(3))
-        .await??;
+        let proposed = app
+            .scope(async {
+                // Starting outside the rule creates no exit.
+                todo(TodoId::fresh(), true).save().await?;
+                let mut task = todo(id, false).save().await?;
+                let mut stale = Todo::require(id).await?;
+                task.title = "Pack today".into();
+                task.save().await?;
+                stale.done = true;
+                let refused = stale.insert().await.err().unwrap();
+                assert!(matches!(refused.reason, Error::Conflict));
+                assert!(!Todo::require(id).await?.done);
+                Ok::<_, Box<dyn std::error::Error>>(refused.proposal)
+            })
+            .with(Tenant(3))
+            .await??;
         let first = outbox.pending().await?;
         assert!(matches!(first.as_slice(), [job] if job.name == "reminder" && job.revision == 1));
 
         app.scope(async {
-            let mut task = Todo::require(id).await?;
-            task.done = true;
-            task.save().await?;
+            // Saving the refused proposal replaces the current fields and
+            // generates the exit from the pending set.
+            let mut task = proposed.save().await?;
+            let stored = Todo::require(id).await?;
+            assert!(stored.done);
+            assert_eq!(stored.title, "Pack");
             task.title = "Packed".into();
             task.save().await?;
             todo(id, false).upsert().await?;

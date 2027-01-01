@@ -14,6 +14,7 @@ blob = ["kor-data/blob", "dep:sha2"]
 storage = ["blob", "dep:kor-storage"]
 
 [dependencies]
+async-channel = "2"
 kor = { path = "../../core/kor", default-features = false, features = ["watch"], optional = true }
 sha2 = { version = "0.11", default-features = false, optional = true }
 kor-storage = { path = "../../pillars/kor-storage", optional = true }

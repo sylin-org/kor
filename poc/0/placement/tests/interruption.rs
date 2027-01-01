@@ -135,15 +135,16 @@ async fn run(db: Database, directory: &Path, phase: &str) -> Test {
         "lost-reply" => {
             let app = host(external().await?)?;
             let result = app
-                .scope(draft(3, "Unconfirmed", UNCONFIRMED).save())
+                .scope(draft(3, "Unconfirmed", UNCONFIRMED).insert())
                 .await?;
-            let refused = result.expect_err("commit reply was lost");
+            let refused = result.err().expect("commit reply was lost");
             assert!(matches!(refused.reason, SaveError::UnknownCommit));
             assert_eq!(&*refused.proposal.content.open().await?, UNCONFIRMED);
             let retry = app
-                .scope(refused.proposal.save())
+                .scope(refused.proposal.insert())
                 .await?
-                .expect_err("duplicate key");
+                .err()
+                .expect("duplicate key");
             assert!(matches!(retry.reason, SaveError::Conflict));
         }
         "recover-inline" => {
@@ -209,9 +210,8 @@ impl Session for Interrupted {
         // Provisioning and reference inventory use their own transactions.
         // Arm COMMIT faults only after the actual document write returned a stamp.
         let owner = match self.fault {
-            Fault::Prepared => r#"UPDATE "interrupt_docs" AS _old "#,
-            Fault::Inline => r#"UPDATE "rollback_docs" AS _old "#,
-            Fault::Committed | Fault::LostReply => r#"INSERT INTO "interrupt_docs" AS _old "#,
+            Fault::Inline => r#"INSERT INTO "rollback_docs" "#,
+            _ => r#"INSERT INTO "interrupt_docs" "#,
         };
         if !sql.starts_with(owner) || !sql.ends_with(r#" RETURNING "__kor_revision""#) {
             return self.real.query(sql, params);

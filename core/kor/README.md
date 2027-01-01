@@ -90,7 +90,7 @@ assert_eq!(labels[0].id, 12);
 
 Use `#[entity] impl` for plain `&self` predicates that LinqR can also run as a query. Keep mutations such as [assign](../../poc/0/domain/src/support.rs) in an ordinary `impl`. The predicate works without a host. Put invariants for one model in one annotated block. `#[must]` rejects a failing proposal. `#[should]` reports advice. A bare marker uses the method name as its code and the doc comment as its description. Give an external code explicitly if it must survive renaming, as in `#[must("positive", "Weigh the parcel first.")]`.
 
-`Parcel::model_policy()?` builds the model's checks. [Data](../../pillars/kor-data/README.md#what-participates) combines them with the host's contributions. `#[view(Parcel)]` selects fields by name. For an optional embedded value, use [a dotted source path](../../poc/0/domain/README.md#choose-the-fields-in-a-view) and keep the optional output type.
+`Parcel::model_policy()?` asks LinqR for the declared checks. The [generated binding](src/declared.rs) chooses this at the concrete model. An entity without declarations supplies an empty policy. A generic host can therefore accept either model with the same `T: Entity` bound. [Data](../../pillars/kor-data/README.md#what-participates) combines them with the host's contributions. `#[view(Parcel)]` selects fields by name. For an optional embedded value, use [a dotted source path](../../poc/0/domain/README.md#choose-the-fields-in-a-view) and keep the optional output type.
 
 ### Mark a field for a delivery contributor
 
@@ -696,7 +696,7 @@ assert!(matches!(destination(), Err(ScopeError::Outside)));
 # }
 ```
 
-Use an ordinary parameter for a dependency. Use `context` for a fact that should follow an operation, such as the application's clock or ID source. A module's `context` supplies its managed resources and their descendants. An operation's `with` changes one fact for that operation. `Scope::get::<T>()` returns a shared handle to the innermost value of that type. A different app starts from its own root.
+Use an ordinary parameter for a dependency. Use `context` for a fact that should follow an operation, such as the application's clock or ID source. A module's `context` supplies its managed resources and their descendants. An operation's `with` changes one fact for that operation. `Scope::get::<T>()` returns a shared handle to the innermost value of that type. A different app starts from its own root. A scope change alone provides no transaction. Request [one commit](../../pillars/kor-data/README.md#save-edits-together) when several database operations must succeed together.
 
 `app.run(f)` and `binding.run()` enter the host for a synchronous call. If the function returns a future, wrap the work that awaits it in `app.scope(...)`. The outer result tells you whether the scope completed. The inner result, if any, belongs to your function.
 
@@ -740,29 +740,22 @@ Guards release in reverse order. A saved scope carries facts without extending a
 
 ### Share a subject’s scope
 
-A support team wants its ticket list and attachment names to follow the same branch. Someone else can introduce that requirement without editing the model or either storage provider.
+If a signed-in user has a branch, carry the user into the operation. Code that needs the branch can read it directly.
 
 ```rust
-use kor::{App, ScopeKey, scope_keys};
+use kor::{App, Scope};
 
-struct Ticket;
-struct Membership { branch: String }
+struct User { branch: &'static str }
 
-let by_branch = ScopeKey::<Ticket>::new("branch", |m: &Membership| m.branch.clone());
-let app = App::builder()
-    .with(by_branch)
-    .use_scope_keys::<Ticket>()
-    .context(Membership { branch: "East".into() })
-    .build()?;
-
-let keys = app.run(|| scope_keys::<Ticket>()?.current())??;
-assert_eq!(keys, [("branch", "East".into())]);
+let app = App::builder().context(User { branch: "East" }).build()?;
+let branch = app.run(|| Scope::get::<User>().map(|user| user.branch))??;
+assert_eq!(branch, "East");
 # Ok::<_, Box<dyn std::error::Error>>(())
 ```
 
-An application normally installs a [contributor](../../poc/0/branches/src/lib.rs) and supplies the membership on `app.scope(work)` for each request. A consumer calls `use_scope_keys::<T>()` during registration. Multiple root consumers share the same [assembled declarations](tests/scope_keys.rs). The resolver runs when a consumer asks for `current()`. Reading `names()` needs no current member.
+In a [ticket query](../../poc/0/relational/tests/branches.rs), `Ticket::query(|t| t.branch == user.branch)` selects the user's branch. The application can also ask about every branch or edit a ticket's branch. A field name grants no permissions.
 
-Choose stable names and identities. Keys are ordered by name. A duplicate or empty name fails composition. An installed consumer can receive an empty set. A missing consumer binding or missing required fact is an error. The application establishes the fact's authority. Each consumer owns its meaning, as in the [Data and Storage example](../../poc/0/partitions/README.md).
+If the deployment must isolate [records and attachments](../../poc/0/partitions/README.md), a contributor can use the same request facts to choose both a Data mapping and a directory of attachment names. A solution owner can separately choose [tenancy](../../docs/architecture/tenancy.md). Core [carries the context](../../docs/architecture/scope-and-destinations.md) for the duration of the operation.
 
 ## Share a resource
 

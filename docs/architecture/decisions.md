@@ -1,8 +1,16 @@
+# Historical ADRs and their design context
+
+The current decision is [KOR-ADR-019 · Compose decisions from ordinary Rust](contribution.md). It governs new contributor work alongside the founding laws. The ledger below preserves the earlier decisions in their original context.
+
+> **Historical record.** The statuses, examples and amendments below describe decisions at the time they were written. For present design guidance use [Who decides?](ownership.md), [the ten founding laws](../../VISION.md#ten-founding-laws) and [the capability graph](capability-graph.md). An old acceptance case does not authorize a feature.
+
+[Jump to the ADR table](#6-revision-8-decision-ledger)
+
 # KoR · Architectural constitution and decision ledger
 
 **Revision 8 with amendments.** [Irreducible declaration](capability-families.md) applies at every layer. [Developer sovereignty](developer-sovereignty.md) governs defaults and explicit choices. [Demand-driven activation](capability-graph.md) governs when work starts and who keeps it alive. [Make intent executable](../../VISION.md#make-intent-executable-in-practice) governs the words an author has to write. [Open decisions, inherited composition](#7-ninth-law-amendment) governs how independent authors can change a choice and pass the result on. [KOR-ADR-003 is deprecated](developer-sovereignty.md#adr-003-is-deprecated). The Rust examples are proposals. The [Revision 8 findings](../study/2026-12-29-preliminary/kor-revision-8-findings.md) and [Revision 7 record](../study/2026-12-29-preliminary/kor-revision-7-record.md) preserve earlier evidence and decisions.
 
-[Nine laws](#2-nine-founding-laws) · [Three responsibilities](#persisted-queryable-and-permitted-state) · [Read results](#reading-an-entity) · [Saving a value](#saving-a-value) · [Semantic concurrency](#semantic-concurrency-under-review) · [Decisions](#6-revision-8-decision-ledger) · [Acceptance cases](../plans/delivery.md#m0-acceptance-cases)
+[Ten laws](#2-ten-founding-laws) · [Three responsibilities](#persisted-queryable-and-permitted-state) · [Read results](#reading-an-entity) · [Saving a value](#saving-a-value) · [Semantic concurrency](#semantic-concurrency-under-review) · [Decisions](#6-revision-8-decision-ledger) · [Acceptance cases](../plans/delivery.md#m0-acceptance-cases)
 
 ## 1. What an application author should experience
 
@@ -20,9 +28,10 @@ A developer can read that change in one place. The person maintaining the applic
 Keeping the rule with the model should make it easier to change. Test this with a maintainer or coding agent. Can they find the predicate, its registered consumers and the place that enforces it without reconstructing the rule from handlers?
 
 <a id="2-eight-founding-laws"></a>
-## 2. Nine founding laws
+<a id="2-nine-founding-laws"></a>
+## 2. Ten founding laws
 1. **Irreducible declaration.** Application authors and contributors need only state the decisions that Rust types, signatures, active scope and existing capabilities leave open. This applies recursively. Each layer supplies the defaults it can derive so the next author only has to implement what their contribution adds.
-2. **Guarantee-driven composition.** Developers declare the guarantees their operations need. Contributors and adapters supply mechanisms. Check fixed requirements at `app.build()` and dynamic facts at the operation boundary. Refuse unsupported requests before effects.
+2. **Guarantee-driven composition.** The chosen operation states the promise. A transaction asks for one commit. Contributors and adapters supply the mechanisms. Validate fixed commitments at build time and check facts that depend on a call when the request arrives. Refuse unsupported promises before effects.
 3. **Path-independent correctness.** Keep a rule with the operation or value it governs. Direct `.save()`, domain methods, `#[command]` calls, HTTP endpoints, MCP tools and background reactions all converge on the same invariant and scope enforcement boundary.
 4. **Progressive complexity without graduation ceremony.** The framework never requires introducing an abstraction solely to satisfy framework architecture. Applications grow from field edits and `.save().await?` to domain helpers, synchronous or `async` commands and background submissions without rewriting earlier code.
 5. **Architectural sufficiency.** Every responsibility belongs to the smallest layer capable of fulfilling it. Guarantees arise from types, structure, ownership and composition wherever possible. Every additional mechanism must justify the responsibility it introduces.
@@ -30,8 +39,9 @@ Keeping the rule with the model should make it easier to change. Test this with 
 7. **Demand-driven activation.** Declaration is inexpensive. Consumption creates demand. Demand determines activation. Ownership determines lifetime.
 8. **Make intent executable.** Start with the Rust a person or coding agent would write from the purpose alone. Use their vocabulary. Inherit choices they leave open. Each extra word should express a decision, clarify an effect or carry meaning that Rust requires. Apply this test to applications, contributors, families and adapters.
 9. **Open decisions, inherited composition.** Give each decision that admits legitimate variation a natural owner, a useful default and a public way for independent contributors to participate. A capability that uses another inherits the choices that apply to that use. With no contributions, the ordinary operation stands on its own.
+10. **Operational competence and honest failure.** Make ordinary work succeed under normal operating conditions. Honor the promises of the operation the developer chose. On failure, contain the consequences, explain the cause and distinguish a known outcome from an uncertain one. Require no extra declarations to predict hypothetical failures.
 
-Apply the [first law](../../VISION.md#irreducible-declaration-in-practice) at each handoff. What can the next author omit? What machinery can KoR omit under the fifth law? Whose decision is this under the sixth? Under the [seventh](capability-graph.md), which consumer needs the work and who releases it? Under the [eighth](../../VISION.md#make-intent-executable-in-practice), could a newcomer write the call and predict its effects? Under the [ninth](#7-ninth-law-amendment), who can change the default and which consumers inherit that choice? See the [foundations](../study/2026-12-29-preliminary/Koan-for-Rust-foundations.md?plain=1#L5), [original audit](../study/2026-12-29-preliminary/kor-architectural-sufficiency.md) and [sixth-law audit](developer-sovereignty.md).
+Apply the [first law](../../VISION.md#irreducible-declaration-in-practice) at each handoff. What can the next author omit? What machinery can KoR omit under the fifth law? Whose decision is this under the sixth? Under the [seventh](capability-graph.md), which consumer needs the work and who releases it? Under the [eighth](../../VISION.md#make-intent-executable-in-practice), could a newcomer write the call and predict its effects? Under the [ninth](#7-ninth-law-amendment), who can change the default and which consumers inherit that choice? Under the [tenth](#8-operational-competence-and-honest-failure), what happened and what can the caller safely do next? See the [foundations](../study/2026-12-29-preliminary/Koan-for-Rust-foundations.md?plain=1#L5), [original audit](../study/2026-12-29-preliminary/kor-architectural-sufficiency.md) and [sixth-law audit](developer-sovereignty.md).
 
 ### How the eighth law applies to a decision
 
@@ -281,7 +291,7 @@ flowchart TD
 
 | Call | Atomic condition | Result |
 | --- | --- | --- |
-| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L375-L378). |
+| `value.save().await?` on plain `T` | Identity absent in the authorized route and scope | Create and return `Tracked<T>`. On a known collision return a conflict and return the proposed value to the caller. Prelude exposes it as [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L385-L388). |
 | `tracked.save().await?` on `Tracked<T>` | Same identity, route and scope, live record, matching observed revision | Commit the edit and advance the caller's stamp. Refuse stale, moved, missing or deleted records. |
 | `value.upsert().await?` on plain `T` | Caller explicitly requests creation or replacement without an observation and has authority for the actual operation | Create or replace an active row. Check the stored pre-image and final proposal under the same guards. Return a tracked result. |
 
@@ -298,6 +308,10 @@ After a stale write, evaluate the caller's current read permission before return
 A live enforced reference must resolve to a live parent in the target's declared business scope at commit. This applies to creation, reassignment, upsert and restore. Independent saves require the parent to exist first. One indivisible operation can create both when its final state is valid. Serialize against competing parent deletion. Use the same rules on every writer.
 
 Default to `Restrict` for soft or hard deletion while live enforced references would remain. Do not infer a cascade. A resolved ticket can still hold a live reference while using no capacity. A historical attribution that must survive removal of the referenced record needs explicit semantics. A tenant-scoped department and a shared country catalog have different scope bindings. Never search another tenant as a fallback.
+
+[M0.4c](../plans/delivery.md#m04c-evidence) binds the relationship once on both SQL writers. [A required reference](../../pillars/kor-data/README.md#refer-to-a-shared-catalogue) needs no numeric limit. A count rule also checks the referenced parent even when a child no longer counts. The current trial matches scope keys by default. The [target architecture](scope-and-destinations.md) retires the Core key mechanism while preserving the relationship's integrity. A contributor can choose one unscoped parent shared by every child scope on that transaction owner. This choice changes the requirements installed on both writers. It does not change where the child is stored.
+
+A transaction takes its owner from the first managed operation. It checks later bindings against that owner before using them. It captures the affected parents before each statement and checks their live membership and counts against the combined result before commit. A failed relationship check leaves every proposal with its author. Database constraints that run at each statement still apply.
 
 A writer registering only `Agent` cannot conclude there are no tickets. Prefer store constraints for the guarantees they actually enforce. A physical foreign key alone cannot protect capacity or a soft deletion. Cooperating writers must establish compatibility with the active version of every applicable contract inside the protected write or through a migration barrier that excludes stale writers. A session-level check can expire. Matching names can hide different predicates. Refuse a write when compatibility cannot be established. A particular catalog layout remains an adapter choice. Only storage-enforced guarantees apply to an arbitrary writer outside KoR.
 
@@ -382,13 +396,25 @@ This ledger supersedes the [Revision 7 choices](../study/2026-12-29-preliminary/
 
 ## 7. Ninth-law amendment
 
-This amendment applies the [nine founding laws](../../VISION.md#nine-founding-laws) to the active ledger. It adopts the [open decisions contract](open-decisions.md). The [review before M0.4](../plans/delivery.md#review-before-m04) separates the requirements below from the behavior demonstrated through M0.3c. ADR-003 stays retired.
+This amendment applies the [ten founding laws](../../VISION.md#ten-founding-laws) to the active ledger. It adopts the [open decisions contract](open-decisions.md). The [review before M0.4](../plans/delivery.md#review-before-m04) separates the requirements below from the behavior demonstrated through M0.3c. ADR-003 stays retired.
 
 | Decisions | What the next author inherits |
 | --- | --- |
 | 001, 005, 017, 018 | Each owner supplies a working default. A third party can contribute a provider, a selection rule or a family implementation through the same public path. The next consumer uses the resolved capability without repeating discovery, configuration or selection. An ordinary Rust function can suffice. |
 | 004, 006, 007, 013 | Presence makes an offer available. Configuration identifies usable destinations. Scope supplies the facts for this operation. Demand starts the work. A running host can learn about a new named destination without rebuilding the graph. Preserve the observed binding and transaction owner. Changing a default never moves existing records. |
-| 008, 009, 010, 011, 012 | Data owns partitioning. Tenancy is optional. A scope key identifies whose records participate. A placement selects where to work. The binding must establish the requested separation for each dimension and preserve the full business scope across every writer and retry. Refuse a placement that cannot enforce the chosen guarantees. |
+| 008, 009, 010, 011, 012 | [Scope carries context](scope-and-destinations.md). Retire `ScopeKey<T>` and per-model enrollment. Contributors decide isolation and placement. A business attribute belongs on the model. Data owns partitioning. An observation protects its source revision. A [save to another partition](scope-and-destinations.md#where-the-ticket-came-from-and-where-it-goes) uses the destination's own rules. Preserve ownership and business guarantees across writers and retries. |
 | 002, 014, 015, 016 | A view, watch or reaction inherits the applicable scope and membership rules. Each still has its own audience, authority and lifetime. Keep optional vocabulary with its contributor and preserve obligations the host accepted even with zero listeners. |
 
-The [adapter example](capability-families.md#who-chooses-the-destination) tests the amendment in both directions. Adding a configured adapter should let an application use it without new registration code. Removing tenancy from a fresh application should leave no tenant field or implicit tenant. Existing stores retain their contracts until an explicit handoff.
+[Any contributor may supply scoped settings](open-decisions.md#supply-an-ordinary-setting-in-scope). A contributor that supplies none has no extra work. The consuming capability owns the meaning and default. It reads the same setting whether the value came from deployment, a session or the current operation. [Ordinary logs explain the source](open-decisions.md#where-did-this-setting-come-from) at bootstrap or when a scoped value takes effect. Keep setting provenance out of the application API.
+
+The [adapter example](capability-families.md#who-chooses-the-destination) tests provider discovery without registration code. [Tenancy belongs to the solution](tenancy.md). Its contributor resolves the owner's control-plane data into session choices. Adding or removing it must leave the entire baseline application unchanged. Fresh standalone stores have no tenant field or implicit tenant. Existing stores retain their contracts until an explicit handoff.
+
+## 8. Operational competence and honest failure
+
+[Work, outcomes and cleanup](work-and-outcomes.md) applies the tenth law to the ledger. Each operation carries its own meaning. Retire `writes` and `requires_writer` as parallel application declarations. Keep real invariants at the writer and explicit readiness checks with the host. Report the limits of graph inspection.
+
+A [temporary environment](work-and-outcomes.md#a-scope-can-finish-work) restores itself on exit. Only the transaction has outcome handlers and `finally`. A [handled error](work-and-outcomes.md#a-handled-error-belongs-to-the-application) leaves a viable transaction free to continue. Only a failure that escapes the work or prevents settlement belongs to the transaction. Preserve explicit rollback as a normal decision. Distinguish a failed callback from a failed transaction. An unknown commit stays unknown until reconciled.
+
+[One way to ask for one commit](work-and-outcomes.md#one-way-to-ask-for-one-commit) applies to new and observed records alike. The caller owns the drafts. Data captures each proposal and the transaction decides when its revision becomes usable. A scoped edit that rolls back retains the caller’s changes and its last confirmed binding. An upfront list of future writes adds no business decision. The SQL family can still prepare both sides of an atomic partition move internally.
+
+[Inspect the installed stack](work-and-outcomes.md#ask-the-running-application) from the existing graph. Every installation can report its health. Authors without evidence need supply nothing. Keep active checks and overall service health with contributors that understand their meaning.

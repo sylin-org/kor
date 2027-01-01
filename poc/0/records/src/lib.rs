@@ -7,7 +7,7 @@ pub use p1_completion::rules as completion;
 
 use kor::App;
 use kor::prelude::*;
-use kor_data::{Error, Record, Refused, Tenant, Tracked};
+use kor_data::{Error, Record, Refused, Tenant};
 use p1_domain::{Todo, TodoId};
 use std::sync::Barrier;
 
@@ -30,44 +30,50 @@ pub async fn todos(app: &App, other: &App) -> Test<(TodoId, TodoId)> {
             let untitled = task("", true).save().await?.id;
             let todo = task("Blue", false);
             let id = todo.id;
-            let mut first = todo.save().await?;
+            let mut first: Todo = todo.save().await?;
             assert_eq!(first.id, id);
             let collision = Todo {
                 id,
                 title: "Another".into(),
                 done: true,
             }
-            .save()
+            .insert()
             .await
             .err()
             .unwrap();
             assert!(matches!(collision.reason, Error::Conflict));
             assert_eq!(collision.proposal.title, "Another");
             assert_eq!(Todo::require(id).await?.title, "Blue");
-            let mut stale = Todo::require(id).await?;
+            let mut stale: Todo = Todo::require(id).await?;
             first.done = true;
             first.save().await?;
             first.title = "Changed".into();
             first.save().await?;
-            stale.title = "Kept".into();
-            assert!(matches!(stale.save().await, Err(Error::Conflict)));
-            assert_eq!(stale.title, "Kept");
             assert_eq!(Todo::require(id).await?.title, "Changed");
+            // A second host can save an older value. Both fields come from
+            // that value, including the original completion flag.
+            assert_eq!(stale.title, "Blue");
+            stale.title = "Kept".into();
+            other.scope(stale.save()).await??;
+            let updated = Todo::require(id).await?;
+            assert_eq!(updated.title, "Kept", "an older value could not be saved");
+            assert!(!updated.done);
             collision.proposal.upsert().await?;
             assert_eq!(Todo::require(id).await?.title, "Another");
-            assert!(matches!(first.save().await, Err(Error::Conflict)));
-            let mut current = Todo::require(id).await?;
-            current.id = TodoId::fresh();
-            assert!(matches!(current.save().await, Err(Error::KeyChanged)));
-            current.id = id;
-            assert!(matches!(
-                other.scope(current.save()).await?,
-                Err(Error::RouteChanged)
-            ));
-            assert!(matches!(
-                app.scope(current.save()).with(Tenant(9)).await?,
-                Err(Error::RouteChanged)
-            ));
+
+            // A different key creates a separate row in the chosen tenant.
+            first.id = TodoId::fresh();
+            app.scope(first.save()).with(Tenant(8)).await??;
+            assert!(Todo::find(first.id).await?.is_none());
+            assert_eq!(
+                app.scope(Todo::require(first.id))
+                    .with(Tenant(8))
+                    .await??
+                    .title,
+                "Changed"
+            );
+            assert!(app.scope(Todo::find(id)).with(Tenant(8)).await??.is_none());
+            assert_eq!(Todo::require(id).await?.title, "Another");
             Test::Ok((id, untitled))
         })
         .await??;
@@ -122,7 +128,7 @@ const EMAIL: &str = "buyer@example.org";
 pub fn race(
     first: &App,
     second: &App,
-    save: impl Fn(&App, Tenant, Customer) -> Result<Tracked<Customer>, Refused<Customer>> + Sync,
+    save: impl Fn(&App, Tenant, Customer) -> Result<Customer, Refused<Customer>> + Sync,
 ) -> (CustomerId, Customer) {
     let start = Barrier::new(2);
     let create = |app: &App| {
@@ -171,7 +177,9 @@ pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
         .save()
         .await?;
         other.email = EMAIL.into();
-        assert!(matches!(other.save().await, Err(Error::Conflict)));
+        let refused = other.save().await.err().unwrap();
+        assert!(matches!(refused.reason, Error::Conflict));
+        assert_eq!(refused.proposal.email, EMAIL);
         assert_eq!(other.email, EMAIL);
         let replacement = Customer {
             id: other.id,

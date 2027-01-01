@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Conflict, Error, Manage, Record, Tenant, Tracked};
+use kor_data::{Conflict, Error, Manage, Record, Tenant};
 use kor_data_relational::Database;
 use linqr::entity::ColumnDef;
 use linqr::guard::{AccessDecision, ColumnUsage, Guard, GuardContributor, GuardedError, Permit};
@@ -124,7 +124,7 @@ async fn contract(db: Database) -> Test {
                 (3, "en"),
                 (1, "fr"),
             ];
-            let mut rows: Vec<Option<Tracked<Translation>>> =
+            let mut rows: Vec<Option<Translation>> =
                 Translation::find_many(keys).under(&published).await?;
             // Missing, unpublished and other-tenant rows each keep their slot.
             let [
@@ -142,18 +142,26 @@ async fn contract(db: Database) -> Test {
             assert_eq!(english.title, "Hello");
             first.title = "Salut".into();
             first.language = "en".into();
-            assert!(matches!(first.save().await, Err(Error::KeyChanged)));
-            assert!(matches!(
+            // The edited key addresses the English translation. A strict
+            // insert cannot replace it, and comparison uses that key too.
+            let refused = first.insert().await.err().unwrap();
+            assert!(matches!(refused.reason, Error::Conflict));
+            assert_eq!(refused.proposal.language, "en");
+            assert_eq!(
                 first.compare(&published, |t| t.title).await?,
-                Conflict::Unavailable
-            ));
+                Conflict::Compared {
+                    proposed: "Salut".into(),
+                    current: "Hello".into()
+                }
+            );
             assert_eq!(Translation::require((1, "en")).await?.title, "Hello");
             first.language = "fr".into();
             first.save().await?;
             assert_eq!(duplicate.title, "Bonjour");
             duplicate.title = "Bienvenue".into();
-            assert!(matches!(duplicate.save().await, Err(Error::Conflict)));
-            assert_eq!(duplicate.title, "Bienvenue");
+            let refused = duplicate.insert().await.err().unwrap();
+            assert!(matches!(refused.reason, Error::Conflict));
+            assert_eq!(refused.proposal.title, "Bienvenue");
             let restricted =
                 Permit::from_guard(Guard::new().with(Deny("language", ColumnUsage::Filter)), ());
             assert_eq!(
@@ -168,8 +176,10 @@ async fn contract(db: Database) -> Test {
             };
             assert_eq!(proposed, "Bienvenue");
             assert_eq!(current, "Salut", "comparison used a partial key");
-            assert!(matches!(duplicate.save().await, Err(Error::Conflict)));
             assert_eq!(Translation::require((1, "fr")).await?.title, "Salut");
+            duplicate.save().await?;
+            assert_eq!(Translation::require((1, "fr")).await?.title, "Bienvenue");
+            assert_eq!(Translation::require((1, "en")).await?.title, "Hello");
             Test::Ok(())
         })
         .await??;

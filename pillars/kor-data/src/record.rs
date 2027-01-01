@@ -3,12 +3,9 @@ mod comparison;
 #[cfg(feature = "guard")]
 pub use comparison::Conflict;
 mod lookup;
-mod together;
 pub use lookup::FindMany;
-pub use together::{Edit, save_together};
 
 use std::fmt;
-use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use kor::Scope;
@@ -18,7 +15,7 @@ use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
-use crate::{AccessError, Records, Retention, Route, Store, retention, route::Sources, rules};
+use crate::{AccessError, Records, Retention, Store, retention, route::Sources, rules};
 
 /// Compatibility coordinate for a store opened with `with_legacy_tenants()`.
 /// Fresh stores use only the required scope keys in their [`Partition`].
@@ -38,6 +35,9 @@ impl Tenant {
 }
 
 pub(crate) struct Source<T: HasKey> {
+    // A configured database can bind more than one partition. Its
+    // identity changes when a host replaces it under the same name.
+    pub database: Option<Arc<()>>,
     pub create: Option<crate::databases::Provision>,
     pub read: Arc<dyn Read<T>>,
     pub write: Option<Arc<dyn Write<T>>>,
@@ -55,7 +55,6 @@ impl<T: HasKey> Source<T> {
 pub(super) struct Selected<T: HasKey> {
     pub source: Arc<Source<T>>,
     pub partition: Partition,
-    pub route: Route,
 }
 
 #[cfg(any(feature = "watch", feature = "guard"))]
@@ -68,22 +67,18 @@ impl<T: HasKey> Selected<T> {
 pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
     let sources = Scope::get::<Sources<T>>().map_err(|_| Error::NoSource)?;
     let mut partition = crate::container::current::<T>()?;
-    let (source, route) = sources.select(&mut partition)?;
+    let source = sources.select(&mut partition)?;
+    if crate::provider::in_transaction() && !source.read.supports_transactions() {
+        return Err(Error::SplitTransaction);
+    }
     Ok(Selected {
         source,
         partition,
-        route,
     })
 }
 
 /// Operations available on a managed model.
 pub trait Record: HasKey + Send + Sync {
-    /// Explain the choice in this scope without touching a provider.
-    /// A later operation makes its own choice.
-    fn route() -> Result<Route, Error> {
-        current::<Self>().map(|selected| selected.route)
-    }
-
     fn records() -> Records<Self> {
         Records::new()
     }
@@ -100,7 +95,7 @@ pub trait Record: HasKey + Send + Sync {
     }
     fn find(
         key: impl KeyArg<Self::Key>,
-    ) -> impl Future<Output = Result<Option<Tracked<Self>>, Error>> {
+    ) -> impl Future<Output = Result<Option<Self>, Error>> {
         Self::records().find(key)
     }
 
@@ -109,9 +104,19 @@ pub trait Record: HasKey + Send + Sync {
         FindMany::new(keys)
     }
 
-    fn require(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Tracked<Self>, Error>> {
+    fn require(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Self, Error>> {
         let lookup = Self::find(key);
         async move { lookup.await?.ok_or(Error::Unavailable) }
+    }
+
+    /// Require each child to name a live parent through this key.
+    fn reference<C: Record>(
+        field: impl Fn(&C::Proxy) -> linqr::capture::Val<Self::Key>,
+    ) -> Result<crate::Reference<Self, C>, crate::LimitError>
+    where
+        Self::Key: linqr::ColumnType,
+    {
+        crate::Reference::new(field)
     }
 
     /// Limit matching children by a field on the parent they name.
@@ -126,49 +131,45 @@ pub trait Record: HasKey + Send + Sync {
         crate::CountLimit::new(rows, owner, capacity)
     }
 
-    /// Create once. A conflicting key leaves the proposed value with the caller.
-    fn save(self) -> impl Future<Output = Result<Tracked<Self>, Refused<Self>>> + Send {
-        detached(self, Intent::Create)
-    }
 
-    /// Explicitly replace a live row or create it if absent.
-    fn upsert(self) -> impl Future<Output = Result<Tracked<Self>, Refused<Self>>> + Send {
-        detached(self, Intent::Replace)
+    /// Save under this key in the current scope, creating or replacing a live value.
+    fn save(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
+        persist(self.duplicate(), Intent::Replace)
+    }
+    /// Require a new key.
+    fn insert(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
+        persist(self.duplicate(), Intent::Create)
+    }
+    fn upsert(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
+        self.save()
+    }
+    /// Remove the stored value, applying any contributed retention choice.
+    fn delete(self) -> impl Future<Output = Result<(), Box<Refused<Self>>>> + Send {
+        async move { persist(self, Intent::Delete).await.map(drop).map_err(Box::new) }
+    }
+    /// Copy these values and remove the source in one operation.
+    fn move_to(self, destination: crate::PartitionScope) -> impl Future<Output=Result<Self, Box<Refused<Self>>>> + Send {
+        async move {
+            match transfer(&self, destination).await {
+                Ok(()) => Ok(self),
+                Err(reason) => Err(Box::new(Refused { proposal: self, reason })),
+            }
+        }
+    }
+    /// Compare this proposal with the permitted fields at the current destination.
+    #[cfg(feature="guard")]
+    fn compare<P>(&self, permit: &linqr::guard::Permit<'_, Self>, select: impl Fn(&Self::Proxy) -> P)
+        -> impl Future<Output=Result<Conflict<P::Out>, Error>>
+    where P: linqr::query::IntoSelect<Self>, P::Out: kor::Projection
+    {
+        comparison::compare(self, permit, select)
     }
 }
 
 impl<T: HasKey + Send + Sync> Record for T {}
 
-/// An editable value and the full observation made by a single read.
-pub struct Tracked<T: HasKey> {
-    value: T,
-    receipt: Receipt<T>,
-}
-
-// Keep record contents, stamps and routing details out of diagnostics.
-impl<T: HasKey> fmt::Debug for Tracked<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Tracked").finish_non_exhaustive()
-    }
-}
-
-impl<T: HasKey> Deref for Tracked<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        &self.value
-    }
-}
-
-impl<T: HasKey> DerefMut for Tracked<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        &mut self.value
-    }
-}
-
 pub(crate) struct Row<T: HasKey> {
     data: Observation,
-    retained: bool,
-    route: Route,
     partition: Partition,
     source: Arc<Source<T>>,
 }
@@ -186,30 +187,13 @@ fn decode<U: FromRow>(values: Vec<Scalar>) -> Result<U, Error> {
 }
 
 impl<T: HasKey> Row<T> {
-    pub(crate) fn tracked(self) -> Result<Tracked<T>, Error> {
-        let revision = self.data.revision.filter(|n| *n > 0).ok_or(Error::Decode)?;
-        let baseline = Baseline::capture::<T>(&self.data.values, self.retained, self.data.archived)
-            .ok_or(Error::Decode)?;
+    pub(crate) fn entity(self) -> Result<T, Error> {
         let value = decode(self.data.values)?;
         self.source.read.bind(&self.partition, &value)?;
-        Ok(Tracked {
-            value,
-            receipt: Receipt {
-                stamp: Stamp {
-                    revision,
-                    route: self.route,
-                    baseline,
-                },
-                partition: self.partition,
-                source: self.source,
-            },
-        })
+        Ok(value)
     }
 
     pub(crate) fn plain<U: FromRow>(self) -> Result<U, Error> {
-        if self.data.revision.is_some() {
-            return Err(Error::Decode);
-        }
         decode(self.data.values)
     }
 }
@@ -218,14 +202,13 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
     request: &Records<T>,
     question: Question<T, K>,
     fetch: Fetch,
-    tracked: bool,
+    whole: bool,
     decode: fn(Row<T>) -> Result<R, Error>,
 ) -> BoxFuture<'static, Result<Vec<R>, Error>> {
     // LinqR's Dispatch enters here on first poll, in the caller's scope.
     let Selected {
         source,
         partition,
-        route,
     } = match rules::<T>()
         .map_err(Error::Access)
         .and_then(|_| current::<T>())
@@ -248,7 +231,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         rows,
     };
     let pending = if request.keys.is_empty() {
-        source.read.read(&scope, &question, fetch, tracked)
+        source.read.read(&scope, &question, fetch, whole)
     } else {
         source.read.read_many(&scope, &question, &request.keys)
     };
@@ -260,10 +243,8 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
             .map(|data| {
                 decode(Row {
                     data,
-                    retained: rows.is_some(),
                     partition: partition.clone(),
                     source: source.clone(),
-                    route: route.clone(),
                 })
             })
             .collect()
@@ -281,11 +262,17 @@ pub enum Error {
     AmbiguousStore,
     IncompleteCoverage,
     AtStore(Store, Box<Error>),
-    AmbiguousContainer(&'static str),
+    AmbiguousContainer(&'static str, &'static str),
     StoreDenied,
     SplitTransaction,
+    TransactionAborted,
+    NestedTransaction,
+    RollbackRequested(String),
+    RollbackFailed {
+        cause: Box<Error>,
+        rollback: Box<Error>,
+    },
     ReadOnly,
-    KeyChanged,
     RouteChanged,
     #[cfg(feature = "blob")]
     MissingDestination(&'static str),
@@ -311,14 +298,17 @@ impl fmt::Display for Error {
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
             Self::UnknownProvider(provider) => write!(f,"No direct database adapter supplies {provider:?}."),
             Self::UnknownStore(store) => write!(f, "Bind a store named {:?} for this model or choose a configured store.", store.name()),
-            Self::AmbiguousContainer(model) => write!(f,"Give each container contribution for {model} a distinct name."),
+            Self::AmbiguousContainer(model, name) => write!(f,"Invalid or duplicate container contribution {name:?} for {model}. Choose a distinct nonempty name."),
             Self::AtStore(store, reason) => write!(f, "Checking store {:?} failed. {reason}", store.name()),
             Self::IncompleteCoverage => f.write_str("This operation cannot cover every location. Select an explicit placement or supply the missing mapping."),
             Self::AmbiguousStore => f.write_str("Use distinct nonempty store names and choose one default or placement for this model."),
             Self::StoreDenied => f.write_str("The application does not allow this store for the current scope."),
+            Self::TransactionAborted => f.write_str("The transaction is no longer usable. Start again with a fresh observation."),
+            Self::NestedTransaction => f.write_str("A transaction is already active. Use the current transaction for this work."),
+            Self::RollbackRequested(reason) => write!(f, "Rollback requested. {reason}"),
+            Self::RollbackFailed { cause, rollback } => write!(f, "{cause} Rollback could not be confirmed. {rollback}"),
             Self::SplitTransaction => f.write_str("Save these edits together through one transaction owner."),
             Self::ReadOnly => f.write_str("This binding only supports reads."),
-            Self::KeyChanged => f.write_str("An observed identity cannot change on save."),
             Self::RouteChanged => {
                 f.write_str("The store or partition changed. Retry in the original scope or start a fresh read.")
             }
@@ -366,12 +356,13 @@ impl std::error::Error for Error {
             Self::Scope(e) => Some(e),
             Self::AtStore(_, reason) => Some(reason.as_ref()),
             Self::Provider(e) => Some(e.as_ref()),
+            Self::RollbackFailed { cause, .. } => Some(cause.as_ref()),
             _ => None,
         }
     }
 }
 
-/// A refused write returns the caller's proposal, including any observation.
+/// A refused write returns the caller's proposal, including the supplied key.
 pub struct Refused<T> {
     pub proposal: T,
     pub reason: Error,
@@ -387,7 +378,17 @@ impl<T> fmt::Debug for Refused<T> {
 
 impl<T> fmt::Display for Refused<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.reason.fmt(f)
+        let cause = match &self.reason {
+            Error::Access(AccessError::Unmanaged(_)) => "The model is unmanaged.",
+            Error::NoSource => "No store is bound.",
+            Error::ReadOnly => "The selected store is read-only.",
+            other => return other.fmt(f),
+        };
+        write!(
+            f,
+            "Cannot write {}. {cause} Choose a writable store or bind one with .store(table).",
+            std::any::type_name::<T>()
+        )
     }
 }
 impl<T> std::error::Error for Refused<T> {
@@ -396,252 +397,85 @@ impl<T> std::error::Error for Refused<T> {
     }
 }
 
-struct Receipt<T: HasKey> {
-    stamp: Stamp,
-    partition: Partition,
-    source: Arc<Source<T>>,
-}
-
-// Single and grouped writes publish the complete stamp only after commit.
-#[derive(Clone)]
-struct Stamp {
-    route: Route,
-    revision: i64,
-    baseline: Baseline,
-}
-
-// Only models with retention need the other fields for membership-only
-// changes. A plain receipt still keeps just the key, in the same allocation.
-#[derive(Clone)]
-enum Baseline {
-    Key(Vec<Scalar>),
-    Retained {
-        values: Arc<[Scalar]>,
-        archived: bool,
-    },
-}
-
-fn key<T: HasKey>(values: &[Scalar]) -> Option<Vec<Scalar>> {
-    T::KEY_FIELDS
-        .iter()
-        .map(|id| values.get(usize::from(id.0)).cloned())
-        .collect()
-}
-
-impl Baseline {
-    fn capture<T: HasKey>(values: &[Scalar], retained: bool, archived: bool) -> Option<Self> {
-        if retained {
-            Some(Self::Retained {
-                values: values.into(),
-                archived,
-            })
-        } else if archived {
-            None
-        } else {
-            key::<T>(values).map(Self::Key)
-        }
-    }
-
-    fn matches_key<T: HasKey>(&self, proposed: &[Scalar]) -> bool {
-        T::KEY_FIELDS.iter().enumerate().all(|(position, field)| {
-            let column = usize::from(field.0);
-            let original = match self {
-                Self::Key(key) => key.get(position),
-                Self::Retained { values, .. } => values.get(column),
-            };
-            original.is_some() && original == proposed.get(column)
-        })
-    }
-
-    fn archived(&self) -> bool {
-        matches!(self, Self::Retained { archived: true, .. })
+impl<T> From<Refused<T>> for Error {
+    fn from(failure: Refused<T>) -> Self {
+        failure.reason
     }
 }
 
-#[test]
-fn ordinary_observation_keeps_only_the_key() {
-    #[derive(linqr::Queryable)]
-    struct Item {
-        description: String,
-        id: i64,
+impl<T> From<Box<Refused<T>>> for Error {
+    fn from(failure: Box<Refused<T>>) -> Self {
+        failure.reason
     }
-    let fields = [Scalar::Str("x".repeat(64 * 1024)), Scalar::I64(42)];
-    let original = Baseline::capture::<Item>(&fields, false, false).unwrap();
-    assert!(matches!(&original, Baseline::Key(key) if key == &[Scalar::I64(42)]));
-    // Baseline replaces the previous key vector and membership bit.
-    assert!(size_of::<Baseline>() <= size_of::<(Vec<Scalar>, bool)>());
-    assert!(original.matches_key::<Item>(&[Scalar::Str(String::new()), Scalar::I64(42)]));
-    assert!(!original.matches_key::<Item>(&[Scalar::Str(String::new()), Scalar::I64(43)]));
 }
 
-// Single and grouped edits must use identical routing, validation and key checks.
-// Only the selected writer receives the checked proposal.
-fn prepare<T: Record, R>(
-    value: &T,
-    observed: Option<&Receipt<T>>,
+
+fn identity<T: Record>(value: &T) -> Result<Vec<Scalar>, Error> {
+    let fields = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
+    T::KEY_FIELDS.iter().map(|id| fields.get(usize::from(id.0)).cloned().ok_or(Error::InvalidValue)).collect()
+}
+
+fn prepare<'a, T: Record>(
+    value: &'a T,
     intent: Intent,
-    submit: impl FnOnce(&dyn Write<T>, Proposal<'_, T>) -> Result<R, Error>,
-) -> Result<(Receipt<T>, R), Error> {
+    policy: &'a linqr::policy::Policy<T>,
+) -> Result<(Arc<Source<T>>, Proposal<'a, T>), Error> {
     use linqr::policy::Rejected;
-    let policy = rules::<T>().map_err(Error::Access)?;
-    let Selected {
-        source,
-        partition,
-        route,
-    } = current::<T>()?;
-    if let Some(old) = observed
-        && (old.partition != partition || !Arc::ptr_eq(&old.source, &source))
-    {
-        return Err(Error::RouteChanged);
-    }
-    if observed
-        .is_some_and(|old| old.stamp.baseline.archived() != matches!(intent, Intent::Restore(_)))
-    {
-        return Err(Error::Conflict);
-    }
+    let Selected { source, partition } = current::<T>()?;
     let (intent, retained) = retention::write::<T>(intent)?;
-    let writer = source.write.as_ref().ok_or(Error::ReadOnly)?;
-    let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
-    if let Some(old) = observed
-        && !old.stamp.baseline.matches_key::<T>(&values)
-    {
-        return Err(Error::KeyChanged);
+    if source.write.is_none() {
+        return Err(Error::ReadOnly);
     }
+    let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
     policy.validate(value).map_err(|reject| match reject {
         Rejected::Violations { violations, .. } => {
             Error::Rejected(violations.into_iter().map(|v| v.code).collect())
         }
         Rejected::Evaluation { .. } => Error::InvalidValue,
     })?;
-    let baseline = if matches!(intent, Intent::Archive(_) | Intent::Restore(_)) {
-        let Some(Baseline::Retained { values: prior, .. }) =
-            observed.map(|old| &old.stamp.baseline)
-        else {
-            return Err(Error::Incompatible);
-        };
-        if prior.as_ref() != values {
-            return Err(Error::UnsavedChanges);
-        }
-        Baseline::Retained {
-            values: prior.clone(),
-            archived: matches!(intent, Intent::Archive(_)),
-        }
-    } else {
-        Baseline::capture::<T>(&values, retained, false).ok_or(Error::InvalidValue)?
-    };
-    let work = submit(
-        writer.as_ref(),
-        Proposal {
-            retained,
-            record: value,
-            partition: partition.clone(),
-            values,
-            intent,
-            policy: &policy,
-        },
-    )?;
-    Ok((
-        Receipt {
-            stamp: Stamp {
-                revision: observed.map_or(0, |old| old.stamp.revision),
-                route,
-                baseline,
-            },
-            partition,
-            source,
-        },
-        work,
-    ))
+    Ok((source, Proposal { retained, record: value, partition, values, intent, policy }))
 }
 
-async fn commit<T: Record>(
-    value: &T,
-    observed: Option<&Receipt<T>>,
-    intent: Intent,
-) -> Result<Receipt<T>, Error> {
-    let (mut receipt, work) = prepare(value, observed, intent, |writer, proposal| {
-        Ok(writer.write(proposal))
-    })?;
-    // A tracked operation already owns its binding. Losing that storage
-    // cannot turn an edit or a deletion into a request to create it.
-    if observed.is_none() {
-        receipt.source.prepare().await?;
-    }
-    let revision = work.await?;
-    if revision <= receipt.stamp.revision {
-        return Err(Error::UnknownCommit);
-    }
-    receipt.stamp.revision = revision;
-    Ok(receipt)
-}
-
-async fn detached<T: Record>(value: T, intent: Intent) -> Result<Tracked<T>, Refused<T>> {
-    match commit(&value, None, intent).await {
-        Ok(receipt) => Ok(Tracked { value, receipt }),
-        Err(reason) => Err(Refused {
-            proposal: value,
-            reason,
-        }),
+async fn persist<T: Record>(value: T, intent: Intent) -> Result<T, Refused<T>> {
+    let result = async {
+        let policy = rules::<T>().map_err(Error::Access)?;
+        let (source, proposal) = prepare(&value, intent, &policy)?;
+        let write = source.write.as_deref().ok_or(Error::ReadOnly)?.write(proposal);
+        source.prepare().await?;
+        write.await
+    }.await;
+    match result {
+        Ok(()) => Ok(value),
+        Err(reason) => Err(Refused {proposal: value, reason}),
     }
 }
 
 impl<T: Record> Retention<T> {
-    /// Membership at the last successful observation or transition.
-    pub fn is_retained(record: &Tracked<T>) -> bool {
-        record.receipt.stamp.baseline.archived()
+    pub async fn retain(record: T) -> Result<T, Box<Refused<T>>> {
+        persist(record, Intent::Archive).await.map_err(Box::new)
     }
-
-    /// Keep the current observation under its key without saving any edits.
-    pub async fn retain(record: Tracked<T>) -> Result<Tracked<T>, Box<Refused<Tracked<T>>>> {
-        record.transition(Intent::Archive).await
-    }
-
-    /// Return the observation to live membership under the current rules.
-    pub async fn release(record: Tracked<T>) -> Result<Tracked<T>, Box<Refused<Tracked<T>>>> {
-        record.transition(Intent::Restore).await
+    pub async fn release(record: T) -> Result<T, Box<Refused<T>>> {
+        persist(record, Intent::Restore).await.map_err(Box::new)
     }
 }
 
-impl<T: Record> Tracked<T> {
-    async fn transition(mut self, change: fn(i64) -> Intent) -> Result<Self, Box<Refused<Self>>> {
-        let intent = change(self.receipt.stamp.revision);
-        match commit(&self.value, Some(&self.receipt), intent).await {
-            Ok(receipt) => {
-                self.receipt = receipt;
-                Ok(self)
-            }
-            Err(reason) => Err(Box::new(Refused {
-                proposal: self,
-                reason,
-            })),
-        }
+async fn transfer<T: Record>(value: &T, destination: crate::PartitionScope) -> Result<(), Error> {
+    let policy = rules::<T>().map_err(Error::Access)?;
+    let original = T::records().find(lookup::Encoded(&identity(value)?)).await?.ok_or(Error::Conflict)?;
+    let (source, remove) = prepare(&original, Intent::Delete, &policy)?;
+    let (target, create) = crate::with(destination, async {
+        prepare(value, Intent::Create, &policy)
+    }).await?;
+    if remove.partition == create.partition && Arc::ptr_eq(&source, &target) {
+        return Ok(());
     }
-
-    /// The actual route of the last successful read or save.
-    pub fn route(&self) -> Route {
-        self.receipt.stamp.route.clone()
+    if !remove.partition.different_path_only(&create.partition)
+        || !source.database.as_ref().zip(target.database.as_ref()).is_some_and(|(a,b)| Arc::ptr_eq(a,b)) {
+        return Err(Error::SplitTransaction);
     }
-
-    #[cfg(feature = "watch")]
-    pub(super) fn into_value(self) -> T {
-        self.value
-    }
-
-    /// Remove this observation. A retention contributor keeps the record
-    /// under its key. Otherwise the store must support permanent deletion
-    /// without reusing this lifetime's revisions. A refusal returns the handle.
-    pub async fn delete(self) -> Result<(), Box<Refused<Self>>> {
-        self.transition(Intent::Delete).await.map(drop)
-    }
-
-    /// Keep the proposal on error. Advance this observation only after commit.
-    pub async fn save(&mut self) -> Result<(), Error> {
-        self.receipt = commit(
-            &self.value,
-            Some(&self.receipt),
-            Intent::Edit(self.receipt.stamp.revision),
-        )
-        .await?;
-        Ok(())
-    }
+    let work = target.write.as_deref().ok_or(Error::ReadOnly)?.move_from(
+        source.write.as_deref().ok_or(Error::ReadOnly)?, remove, create
+    )?;
+    target.prepare().await?;
+    work.await
 }

@@ -65,7 +65,9 @@ let labels = Artwork::query(|a| a.image.width > a.image.height)
 # }
 ```
 
-The [host](../../poc/0/assets/README.md) chooses where the bytes live. The catalog uses Data's ordinary identity, query and edit operations. `Picture::save` borrows the value. Your next line can still render the whole handbill. It shares fresh encoded bytes and copies an observed version into the new owner's care. Neither case encodes the PNG again. A refused save returns the proposed artwork, including its generated ID.
+The [host](../../poc/0/assets/README.md) chooses where the bytes live. `Picture::save` borrows the picture and inserts a new `Artwork`. The caller can still render the handbill. Media shares fresh encoded bytes or copies stored bytes without encoding the PNG again. A refused insert returns the proposed artwork, including its generated ID.
+
+To rename a work, edit the title on a mutable `Artwork` and call `work.save().await?`. To [replace an image](../../docs/architecture/ownership.md#what-changed), save the new picture and update the reference to its new ID. The new `Artwork.id` identifies the catalog entry. Its `image.bytes` refers to a separate immutable object. The previous work remains available while its owner keeps it. The prototype uses public fields, so this pattern relies on the caller choosing `Picture::save` for replacement.
 
 `Picture::encode(title, &image)` starts from pixels. `open` checks the stored dimensions against the decoded image. The library feature needs Data and PNG support. Media still has no database driver or Storage dependency.
 
@@ -92,8 +94,8 @@ exhibition.scope(async {
 # }
 ```
 
-The first save follows the application's default. In the exhibition scope only the middle save goes to the archive. The cover offers a preference, so the caller's exhibition wins. The sketch requests the archive explicitly. [Marketing](../../poc/0/marketing/src/lib.rs) passes its optional gallery straight to `save_preferring`. With `None` the result is the same as `save()`. These are independent creates. Each work gets its own ID and content version, even when two saves share the same in-memory PNG. The two `?` operators handle entering the scope and saving the work.
+The first save follows the application's default. In the exhibition scope only the middle save goes to the archive. The cover offers a preference, so the caller's exhibition wins. The sketch requests the archive explicitly. [Marketing](../../poc/0/marketing/src/lib.rs) passes its optional gallery straight to `save_preferring`. With `None` the result is the same as `save()`. These are independent creates. Each work gets its own artwork ID and a fresh object ID for its bytes, even when two saves share the same in-memory PNG. The two `?` operators handle entering the scope and saving the work.
 
 The host binds the offered names for `Artwork.image.bytes` and can set a default with `.context(exhibition)`. An unknown name fails before reading the source image. Gallery choices leave the handbill and other models alone. Continue to look up any work with `Artwork::require(id)`. Opening it uses its recorded placement.
 
-If the gallery is unavailable or the source cannot open, the refused proposal keeps the requested name and the source version. Correct the choice or restore access, then repeat the picture save. If the copy was prepared and the record write failed, the proposal already carries the new version and its selected destination. Reconcile an unknown commit by the proposed artwork ID before retrying.
+If the gallery is unavailable or the source cannot open, the refused proposal keeps the requested name and the source object ID. Correct the choice or restore access, then repeat the picture save. If the copy was prepared and the record write failed, the proposal already carries the new object ID and its selected destination. Reconcile an unknown commit by the proposed artwork ID before retrying.

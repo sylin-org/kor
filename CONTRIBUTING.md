@@ -6,7 +6,7 @@ At the end of each major milestone, run the [architectural review](docs/plans/de
 
 ## Propose a change
 
-Start with the call you'd like to write and the result you expect. Show where the [current design](docs/architecture/decisions.md) falls short. For instance, if an image can only be resized after it's been saved, show the caller who already has the bytes. Could the existing operation accept them?
+Start with the call you'd like to write and the result you expect. Show where the [current design](docs/architecture/ownership.md) falls short. For instance, if an image can only be resized after it's been saved, show the caller who already has the bytes. Could the existing operation accept them?
 
 Use the [eighth law](VISION.md#make-intent-executable-in-practice) in both directions. Start from a request and write your first guess. Then read the actual call without its implementation and predict the effects. Include any imports, host setup or recovery code you needed to discover. One good counterexample is enough. See the [review of existing APIs](docs/study/2026-12-31-intent/README.md).
 
@@ -32,11 +32,25 @@ git diff --cached --check
 
 Use relative links inside KoR. For evidence in another repository, link to the reviewed commit and exact path. Add a route from the [documentation index](docs/README.md) or the relevant study index so the next reader can find your work.
 
+## Engineering boundaries
+
+Read the [founding laws](VISION.md#ten-founding-laws) and the decisions relevant to the change. Use the [archived ADRs](docs/architecture/decisions.md) only to recover the history of a specific decision. Identify the owner and the requested behavior before promoting any example or regression test into a requirement.
+
+- **Core.** Keep domain declarations, composition and scope portable. Each app owns a root. Definitions stay independent of a running host. Discovery, inspection and health reporting must respect [demand and lifetime](VISION.md#demand-driven-activation-in-practice). Check explicit embedding and Cargo discovery through the same public composition path.
+- **Contributors.** A pillar defines the operation. A family shares conventions and implementation across providers. Adapters translate resolved choices and run native operations. For example, Data resolves table, collection and index names through contributions. Drivers handle identifier limits, escaping and execution. Trace preparation, verification, reads and writes with the same inputs. Include a changed contribution and its removal.
+- **Rust.** Set `unsafe_code = "forbid"` and `#![forbid(unsafe_code)]` in every crate. Avoid mutable global macro state and linker registration. Use public traits for cross-crate extension. Keep executors, native libraries and database drivers out of the portable build. Run the [subtraction check](scripts/check_subtraction.py) when changing feature or dependency boundaries.
+- **Queries.** Use LinqR’s public question, rule and compiler interfaces. KoR owns database adapters. Keep LinqR database adapters out of implementation and proofs. Koi and S² remain optional consumers. Verify field preservation across storage, queries and permitted output. Report unsupported operations honestly. Never silently fall back to client filtering or weaken a requested transaction.
+- **Evidence.** For changes to the graph, update the [capability graph](docs/architecture/capability-graph.md) and the relevant [development plan](docs/plans/delivery.md). Name the caller, effect and smallest counterexample. Use real components for provider claims. Check both inherited behavior and native overrides. Keep private details out of diagnostics and follow [security reporting](SECURITY.md).
+
+When dividing a review, the coordinator owns the dependency graph, scope and integration. Give implementors bounded changes with observable outcomes. An independent reviewer can challenge whether a behavior belongs in KoR at all. Show a fresh reader the public call before explaining its purpose. Their first prediction measures comprehension. Evaluate their proposed solution separately. One person can do these checks in sequence.
+
 ## Build artifacts and scratch files
 
 The [workspace](Cargo.toml) contains the unpublished [`kor` library](core/kor/Cargo.toml) and its optional [discovery macro](core/kor-macros/Cargo.toml). Keep `Cargo.lock` under version control. The [workspace plan](docs/plans/delivery.md#2-cargo-workspace-topology) explains when to introduce another crate.
 
 Put one-off compiler probes, logs, benchmarks, and temporary SQLite files in a fresh subdirectory of `target/` or `.tmp/`, and clean up that run's directory on both success and failure. Run Python helper scripts with `python -B` so bytecode caches never pollute the tree.
+
+Point `CARGO_TARGET_DIR` at one fresh absolute directory per verification batch and share it across the root and nested workspaces. For bulk checks, use `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` unless a check depends on those settings. Keep settings local to those commands. After all processes finish, clean only that batch. Use a separate disposable copy for checks that change source or need isolation.
 
 ## Rust checks
 
@@ -88,7 +102,7 @@ cargo test --locked --manifest-path "$manifest" --workspace --all-features
 cargo clippy --locked --manifest-path "$manifest" --workspace --all-targets --all-features -- -D warnings
 ```
 
-For a [declared write](pillars/kor-data/README.md#declare-a-write), run the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. Then run `python -B scripts/check_prototype.py --mutate --postgres --mongodb`. This cuts the examples out of a disposable workspace and checks that the remaining tests fail when each responsibility is removed. The database helpers use cached PostgreSQL and MongoDB images in Docker.
+For a [save](pillars/kor-data/README.md#resolve-a-save-when-it-runs), compare the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. The [prototype script](scripts/check_prototype.py) includes probes and mutations for an earlier entity API. Until those fixtures match ordinary saves and transactions, a failure there cannot establish a framework regression. See [verification gaps](docs/study/2027-01-01-architecture-review/handoff.md#verification-gaps).
 
 For [F11](docs/plans/foundation.md#f11-verification), [run the same program](scripts/subtraction/retained.rs) against a disposable copy of the library with the examples omitted. [The check](scripts/check_subtraction.py) tests the renderer as an independent Cargo package and removes optional sources only inside that copy. It verifies the target dependency tree at each step. Run after the all-features build.
 
@@ -164,16 +178,16 @@ Run the [gallery](poc/0/colors/README.md#run-the-two-configurations) once on sto
 
 The [P0 comparisons](poc/0/direct/README.md#run-the-comparison) have their own workspace and lockfile. Run those checks separately when changing a baseline or its observable requirements.
 
-`cargo audit` requires `cargo-audit`. Test [setting resolution](core/kor/tests/settings.rs) without a reader and the [real file cases](core/kor/tests/settings_file.rs) with `toml` enabled. Keep examples, compiler diagnostics and conformance tests in the same change as the behavior they describe. The [engineering rules](AGENTS.md) apply to every crate. As domain, pillar and adapter capabilities arrive, exercise the cases that apply.
+`cargo audit` requires `cargo-audit`. Test [setting resolution](core/kor/tests/settings.rs) without a reader and the [real file cases](core/kor/tests/settings_file.rs) with `toml` enabled. Keep examples, compiler diagnostics and conformance tests in the same change as the behavior they describe. The [project principles](AGENTS.md) apply to every crate. As domain, pillar and adapter capabilities arrive, exercise the cases that apply.
 
 - Pure domain builds (`kor` with `--no-default-features`) must check cleanly for `wasm32-unknown-unknown` without pulling in async runtimes, web servers, or database drivers.
-- Every pillar and storage adapter must pass `kor-conformance` mutant certification. Include cases that detect dropped scope dimensions, skipped parent serialization, escaped provisional stamps and reused revisions after hard deletion and recreation.
-- For managed reads, test a complete entity and a projection against a real store. Verify that the entity and stamp share a snapshot and the projection carries no stamp. Add a compile-fail case for managed `.distinct()` returning untracked entities.
-- Test [developer sovereignty](VISION.md#developer-sovereignty-in-practice) on an ordinary `#[protected]` string. [ADR-003 is deprecated](docs/architecture/developer-sovereignty.md#adr-003-is-deprecated). Verify the default REST mask without field read access. Have application code supply a replacement and then the original value. Each must reach the intended audience unchanged. Other fields and audiences retain their defaults. Caller input alone cannot grant access.
-- Verify that required and optional fields survive unrelated edits. A change outside a public view must invalidate stale work while leaving the unchanged view silent.
-- Revoke a watch before refresh and again in a separate case between read and delivery. Total revocation must stop the stream without synthetic exits.
-- For enforced relationships, race child creation or restore against parent deletion. Check the final state under the declared scope and lifecycle across all write paths. Change a required store contract while an older writer remains connected and verify that it cannot commit an incompatible write.
-- Compiler diagnostics on macro inputs (`#[entity]`, `#[value]`, `#[view]`, `#[prompt]`, `#[event]`, `#[command]`, `#[must]`) are part of the public API and are verified through UI tests.
+- For each new operator, scope rule or adapter, deliberately break one requested behavior in a disposable copy. Show that the relevant consumer detects the failure. Remove the optional contributor and check the ordinary case too.
+- Test complete reads and projections against a real store. Exercise ordinary saves in two scopes and verify the persisted values independently. Test any explicitly requested conflict policy separately. An app without one should need no concurrency field or special entity type.
+- Test [developer sovereignty](VISION.md#developer-sovereignty-in-practice) on an ordinary `#[protected]` string. [ADR-003 is deprecated](docs/architecture/developer-sovereignty.md#adr-003-is-deprecated). When evaluating the proposed REST binding, verify the default mask without field read access. Have application code supply a replacement and then the original value. Each must reach the intended audience unchanged. Other fields and audiences retain their defaults. Caller input alone cannot grant access.
+- Verify that required and optional fields survive unrelated edits. For derived work, identify the inputs and publication conditions its owner actually declared. Vary each independently and check that unchanged public answers stay silent.
+- For a watch with revocable access, revoke it before refresh and again in a separate case between read and delivery. Total revocation must stop the stream without synthetic exits.
+- For a declared relationship, race child creation or restore against parent deletion. Check the final state under the chosen lifecycle across the paths that claim to support it. If the deployment requires compatibility with older writers, test those writers separately.
+- Check compiler diagnostics for the macro under review. Pair a minimal accepted example with an invalid input and verify that the error points to the author’s declaration. Label planned syntax separately from the [implemented attributes](core/kor-macros/src/lib.rs).
 
 ## Security and licensing
 

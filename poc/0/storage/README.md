@@ -1,4 +1,4 @@
-# Copy the same version two ways
+# Copy immutable bytes two ways
 
 Run from the repository root with a writable `target` directory.
 

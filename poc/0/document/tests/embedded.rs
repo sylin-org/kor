@@ -154,9 +154,13 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
     // A fixed, already provisioned collection cannot acquire a new scope field.
     struct Region;
     let scoped = App::builder()
-        .with(kor::ScopeKey::<Article>::new("region", |_: &Region| {
-            "North".into()
-        }))
+        .with(kor_data::Container::<Article>::discriminator(
+            "region",
+            || {
+                kor::Scope::get::<Region>()?;
+                Ok("North".into())
+            },
+        ))
         .store(db.named_collection::<Article>("stories")?)
         .build()?;
     block_on(scoped.scope(async {

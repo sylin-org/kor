@@ -131,7 +131,7 @@ impl Provider for Mongo {
         coordinates: &[Scalar],
         intent: Intent,
         values: &[Scalar],
-    ) -> Result<i64, Error> {
+    ) -> Result<(), Error> {
         write::submit(self, layout, required, coordinates, intent, values)
     }
 }

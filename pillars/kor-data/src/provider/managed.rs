@@ -118,8 +118,8 @@ fn side<T: HasKey, Q: Queryable>(
         .collect()
 }
 
-/// Apply tenant and visibility constraints before caller stages. A tracked
-/// read projects every model field, revision and any retention flag. A plain read
+/// Apply tenant and visibility constraints before caller stages. A whole
+/// read projects every model field. A plain read
 /// keeps exactly the caller's projection.
 pub fn lower<T: HasKey>(
     tenant: impl Into<Option<i64>>,
@@ -127,16 +127,16 @@ pub fn lower<T: HasKey>(
     visible: Option<&linqr::Rule<T>>,
     question: &dyn Selection<T>,
     fetch: Fetch,
-    tracked: bool,
+    whole: bool,
 ) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
-    let (meta, mut value) = fields::<T>()?;
+    let (meta, value) = fields::<T>()?;
     // Runtime-selected fields and saved questions can bypass the typed
     // proxy. Only the complete observation below may request a version.
     let content = super::content_fields::<T>();
     if !content.is_empty() {
         let mut exposed = false;
         let mut check = |field, _| exposed |= content.contains(&field);
-        question.plan().visit_columns(!tracked, &mut check);
+        question.plan().visit_columns(!whole, &mut check);
         if let Some(rule) = visible {
             rule.visit_columns(false, check);
         }
@@ -179,8 +179,8 @@ pub fn lower<T: HasKey>(
         relation.push_mandatory_scope(&allowed);
     }
     let mapped = question.over(&value);
-    let output = if tracked {
-        // Only a complete, unmerged model can carry an editable revision.
+    let output = if whole {
+        // Only a complete, unmerged model can bind content readers.
         if !question.plan().projections().is_empty()
             || question.plan().stages().iter().any(|stage| {
                 matches!(
@@ -194,10 +194,6 @@ pub fn lower<T: HasKey>(
             return Err(Error::Unsupported);
         }
         relation.push_plan(&mapped);
-        value.push(meta[usize::from(Meta::F_REVISION.0)]);
-        if rows.is_some() {
-            value.push(meta[usize::from(Meta::F_ARCHIVED.0)]);
-        }
         Stored::<T>::plan()
             .select_fields(&value)
             .map_err(|_| Error::Schema)?

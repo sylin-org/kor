@@ -79,11 +79,7 @@ impl DatabaseLocation<'_> {
         } else {
             let mut keys = self.keys.clone();
             keys.sort_unstable_by_key(|(name, _)| *name);
-            let declarations = crate::scope_keys::<T>().map_err(Error::Scope)?;
-            if !declarations.names().eq(keys.iter().map(|(name, _)| *name)) {
-                return Err(Error::IncompleteCoverage);
-            }
-            let mut partition = container::resolve::<T>(Partition::new(None, keys))?;
+            let mut partition = container::explicit::<T>(keys)?;
             decide(model.place.as_deref(), &partition, Some(self.store.clone()))?;
             if let Some((axis, value)) = &instance.owner {
                 partition.dedicate(axis, value)?;

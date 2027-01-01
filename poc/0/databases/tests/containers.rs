@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use kor::{App, ScopeKey, prelude::*};
+use kor::{App, Scope, prelude::*};
 use kor_data::{
     Container, Database, Databases, Error, Manage, Placement, Record, Store, manage, partition,
     unpartitioned,
@@ -116,11 +116,11 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
             note("archive").save().await?;
             catalog.verify::<Note>().await?;
             base.text = "wrong".into();
-            assert!(matches!(base.save().await, Err(Error::RouteChanged)));
+            assert!(matches!(base.insert().await, Err(e) if matches!(e.reason, Error::Conflict)));
             let grant = kor::linqr::guard::Permit::unrestricted();
             assert_eq!(
                 base.compare(&grant, |n| n.text).await?,
-                kor_data::Conflict::Unavailable
+                kor_data::Conflict::Compared {proposed:"wrong".into(), current:"archive".into()}
             );
             partition("2026")
                 .scope(async {
@@ -304,8 +304,8 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     .with(branches::<Entry>())
     .with(branches::<Card>())
     .with(Container::<Card>::by_key("branch", |_| true))
-    .with(ScopeKey::<Entry>::new("region", |r: &Region| {
-        r.0.to_owned()
+    .with(Container::<Entry>::discriminator("region", || {
+        Ok(Scope::get::<Region>()?.0.into())
     }))
     .with(Container::<Entry>::by_key("branch", |scope| {
         matches!(scope.get("tenant"), Some("b" | "d" | "e"))
@@ -422,7 +422,7 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     app.scope(at(PRIVATE, "d", "north").verify::<Entry>())
         .await??;
 
-    let mut archived = app
+    let archived = app
         .scope(in_archive(async {
             Entry {
                 id: 7,
@@ -458,14 +458,10 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
             .await??
             .is_err()
     );
-    assert!(matches!(
-        app.scope(in_archive(archived.save()))
-            .with(home.clone())
-            .with(member("east"))
-            .with(Region("us"))
-            .await??,
-        Err(Error::RouteChanged)
-    ));
+    app.scope(in_archive(archived.save()))
+            .with(home.clone()).with(member("east")).with(Region("us")).await???;
+    assert_eq!(app.scope(in_archive(Entry::require(7)))
+            .with(home.clone()).with(member("east")).with(Region("us")).await???.text, "history");
     // E points to exactly D's address but has no allocation there.
     assert!(
         app.scope(Entry::find(7))

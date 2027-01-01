@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record};
+use kor_data::{Error, Manage, Record, transaction};
 use kor_data_relational::Database;
 use linqr::{Under, guard::Permit};
 use p1_archive::{Archive, ArchiveRecord, InspectArchive, Restore, archive};
@@ -72,7 +72,7 @@ async fn contract(db: Database) -> Test {
         assert!(matches!(full.reason, Error::Rejected(codes) if codes == ["over_limit"]));
 
         let archived = hidden.archive().await?;
-        assert!(archived.is_archived());
+        assert!(Ticket::archived().find(id).await?.is_some());
         let visible = full.proposal.save().await?;
         assert_eq!(
             Ticket::including_archived().under(&public).count().await?,
@@ -106,7 +106,7 @@ async fn contract(db: Database) -> Test {
             .unwrap()
             .restore()
             .await?;
-        assert!(!restored.is_archived());
+        assert!(Ticket::archived().find(id).await?.is_none());
         assert_eq!(restored.assignee, Some(owner));
         assert_eq!(Ticket::records().count().await?, 1);
         assert_eq!(Ticket::records().under(&public).count().await?, 0);
@@ -162,7 +162,57 @@ async fn independent_hosts(db: &Database) -> Test {
         panic!("separate writer accepted an archived parent")
     };
     assert!(matches!(denied.reason, Error::Rejected(codes) if codes == ["missing_parent"]));
+    // This host has no Agent binding. The Ticket writer must
+    // still learn the parent's retention rule from its installed contract.
+    let draft = || {
+        new!(Ticket {
+            subject: "Pending".into(),
+            assigned: false,
+            assignee: None,
+            reporter: None
+        })
+    };
+    let mut edit = writer.scope(draft().save()).await??;
+    let mut other = writer.scope(draft().save()).await??;
+    other.subject = "Reviewed".into();
+    edit.assignee = Some(owner.id);
+    let refused = writer
+        .scope(transaction(async {
+            other.save().await?;
+            edit.save().await?;
+            Ok(())
+        }))
+        .await?;
+    assert!(
+        matches!(refused,
+            Err(Error::Rejected(codes)) if codes == ["missing_parent"]),
+        "transaction accepted an archived parent"
+    );
+    assert_eq!(
+        writer.scope(Ticket::require(other.id)).await??.subject,
+        "Pending"
+    );
+    assert_eq!(
+        writer.scope(Ticket::require(edit.id)).await??.assignee,
+        None
+    );
     admin.scope(owner.restore()).with(Restore).await??;
+    writer
+        .scope(transaction(async {
+            other.save().await?;
+            edit.save().await?;
+            Ok(())
+        }))
+        .await??;
+    assert_eq!(
+        writer.scope(Ticket::require(other.id)).await??.subject,
+        "Reviewed"
+    );
+    assert_eq!(
+        writer.scope(Ticket::require(edit.id)).await??.assignee,
+        edit.assignee
+    );
+    // The inactive reference above leaves the only slot available.
     writer.scope(denied.proposal.save()).await??;
     Ok(())
 }

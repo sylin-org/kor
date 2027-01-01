@@ -5,6 +5,76 @@ use linqr::{CaptureError, ColumnType, Rule};
 use std::fmt;
 use std::marker::PhantomData;
 
+/// A live child must refer to a live parent. Scope matches by default.
+/// A count limit also imposes this requirement on nonempty references.
+pub struct Reference<P: Record, C: Record> {
+    owner: FieldId,
+    count: Option<(Rule<C>, FieldId)>,
+    shared: bool,
+    parent: PhantomData<fn() -> P>,
+}
+
+impl<P: Record, C: Record> Reference<P, C> {
+    pub(crate) fn new(field: impl Fn(&C::Proxy) -> Val<P::Key>) -> Result<Self, LimitError>
+    where
+        P::Key: ColumnType,
+    {
+        validate_key::<P>()?;
+        Ok(Self {
+            owner: direct::<C, _>(field, LimitError::Owner)?,
+            count: None,
+            shared: false,
+            parent: PhantomData,
+        })
+    }
+
+    /// Reference one unscoped catalogue across the children's scopes.
+    /// The parent must be unscoped and share their transaction owner.
+    #[must_use]
+    pub fn shared_parent(mut self) -> Self {
+        self.shared = true;
+        self
+    }
+
+    pub fn is_shared(&self) -> bool {
+        self.shared
+    }
+    pub fn owner(&self) -> FieldId {
+        self.owner
+    }
+
+    /// The counted population and the parent field that limits it, if any.
+    pub fn count_limit(&self) -> Option<(&Rule<C>, FieldId)> {
+        self.count
+            .as_ref()
+            .map(|(rows, capacity)| (rows, *capacity))
+    }
+}
+
+impl<P: Record, C: Record> From<CountLimit<P, C>> for Reference<P, C> {
+    fn from(limit: CountLimit<P, C>) -> Self {
+        Self {
+            owner: limit.owner,
+            count: Some((limit.rows, limit.capacity)),
+            shared: false,
+            parent: PhantomData,
+        }
+    }
+}
+
+fn validate_key<P: Record>() -> Result<(), LimitError>
+where
+    P::Key: ColumnType,
+{
+    let [key] = P::KEY_FIELDS else {
+        return Err(LimitError::Key);
+    };
+    if P::Key::NULLABLE || P::KEY_FIELDS != P::schema().key || !matches_field::<P, P::Key>(*key) {
+        return Err(LimitError::Key);
+    }
+    Ok(())
+}
+
 /// Each parent limits the number of matching children that refer to it.
 /// The same declaration supplies both write checks and audits.
 pub struct CountLimit<P: Record, C: Record> {
@@ -25,19 +95,18 @@ impl<P: Record, C: Record> CountLimit<P, C> {
         P::Key: ColumnType,
     {
         rows.prepare().map_err(LimitError::Capture)?;
-        let [key] = P::KEY_FIELDS else {
-            return Err(LimitError::Key);
-        };
-        if P::Key::NULLABLE || P::KEY_FIELDS != P::schema().key || !matches_field::<P, P::Key>(*key)
-        {
-            return Err(LimitError::Key);
-        }
+        validate_key::<P>()?;
         Ok(Self {
             rows,
             owner: direct::<C, _>(owner, LimitError::Owner)?,
             capacity: direct::<P, _>(capacity, LimitError::Capacity)?,
             parent: PhantomData,
         })
+    }
+
+    /// Count all children of the same unscoped parent together.
+    pub fn shared_parent(self) -> Reference<P, C> {
+        Reference::from(self).shared_parent()
     }
 
     /// The child condition, including its captured arguments.
@@ -96,9 +165,7 @@ impl fmt::Display for LimitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Key => f.write_str("The parent needs one required key field."),
-            Self::Owner => {
-                f.write_str("Select the child field that holds the optional parent key.")
-            }
+            Self::Owner => f.write_str("Select the child field that holds the parent key."),
             Self::Capacity => f.write_str("Select the parent field that holds its capacity."),
             Self::Capture(error) => error.fmt(f),
         }

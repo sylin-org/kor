@@ -5,8 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+files = ["dep:p1-library"]
+
 [dependencies]
 kor.workspace = true
+kor-data.workspace = true
+p1-library = { path = "../library", optional = true }
 
 [lints]
 workspace = true

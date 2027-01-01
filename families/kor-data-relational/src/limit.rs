@@ -1,9 +1,9 @@
-//! A bounded count has two writers. They share one compiled predicate,
+//! A reference has two writers. They share the optional count rule,
 //! one audit and one transaction boundary, including during adoption.
 use std::sync::Arc;
 
 use kor_data::{
-    CountLimit, Entity, Record,
+    Entity, Record, Reference,
     provider::{Intent, Partition},
 };
 use linqr::policy::Policy;
@@ -11,11 +11,11 @@ use linqr::policy::Policy;
 use crate::mapping::{Layout, TENANT, quote, slot};
 use crate::{Database, Dialect, Error, SchemaChange, Session, Table, Value, contract};
 
-/// A choice of two tables and the rule that connects them.
+/// Two tables and the reference that connects them.
 pub struct Related<P: Record, C: Record> {
     pub(crate) parent: Table<P>,
     pub(crate) children: Table<C>,
-    pub(crate) rule: CountLimit<P, C>,
+    pub(crate) rule: Reference<P, C>,
     pub(crate) bound: Arc<Bound>,
 }
 
@@ -57,10 +57,10 @@ impl Audit {
 }
 
 impl Database {
-    /// Bind both ends of a declared limit using conventional table names.
+    /// Bind both ends of a declared reference using conventional table names.
     pub fn tables<P: Entity + Record, C: Entity + Record>(
         &self,
-        rule: CountLimit<P, C>,
+        rule: impl Into<Reference<P, C>>,
     ) -> Result<Related<P, C>, Error> {
         self.table()?.related(self.table()?, rule)
     }
@@ -68,7 +68,7 @@ impl Database {
 
 impl<P: Record> Table<P> {
     /// Install both writers using the keys and policies assembled in this host.
-    /// Refuse a relationship that would span different sets of scope keys.
+    /// Require matching scope keys unless the rule names a shared parent.
     pub async fn ensure_related<C: Record>(
         &self,
         children: &Table<C>,
@@ -118,9 +118,11 @@ impl<P: Record> Table<P> {
     pub fn related<C: Record>(
         mut self,
         mut children: Table<C>,
-        rule: CountLimit<P, C>,
+        rule: impl Into<Reference<P, C>>,
     ) -> Result<Related<P, C>, Error> {
-        if !Arc::ptr_eq(&self.db.open, &children.db.open)
+        let rule = rule.into();
+        if (rule.is_shared() && (self.layout.has_tenant() || self.db.owner.is_some()))
+            || !Arc::ptr_eq(&self.db.open, &children.db.open)
             || self.db.owner != children.db.owner
             || self.layout.has_tenant() != children.layout.has_tenant()
             || self.name().eq_ignore_ascii_case(children.name())
@@ -183,7 +185,7 @@ impl<P: Record, C: Record> Related<P, C> {
         .await
     }
 
-    /// Preserve each endpoint's own requirements alongside the shared limit.
+    /// Preserve each endpoint's own requirements alongside the shared reference.
     pub async fn ensure_with(
         &self,
         parent: &Policy<P>,
@@ -194,7 +196,7 @@ impl<P: Record, C: Record> Related<P, C> {
             .await
     }
 
-    /// Add the limit to two existing, independently managed tables.
+    /// Add the reference to two existing, independently managed tables.
     pub async fn adopt(&self) -> Result<(), Error>
     where
         P: Entity,
@@ -238,71 +240,94 @@ pub(crate) struct Bound {
     parent: Arc<Layout>,
     children: Arc<Layout>,
     key: usize,
-    capacity: usize,
     owner: usize,
+    pub(crate) shared: bool,
     dependencies: Vec<usize>,
     dialect: Dialect,
+    count: Option<Count>,
+    description: Vec<u8>,
+}
+
+#[derive(Clone)]
+struct Count {
+    capacity: usize,
     predicate: String,
     values: Vec<Value>,
-    description: Vec<u8>,
 }
 
 impl Bound {
     fn compile<P: Record, C: Record>(
         p: &Table<P>,
         c: &Table<C>,
-        rule: &CountLimit<P, C>,
+        rule: &Reference<P, C>,
     ) -> Result<Self, Error> {
         let dialect = p.db.dialect;
-        let (chunks, values) = contract::predicate(rule.rows(), dialect)?;
-        let predicate = chunks.render(dialect.capabilities().placeholder_style);
         let key = p.layout.offset() + usize::from(P::KEY_FIELDS[0].0);
-        let capacity = p.layout.offset() + usize::from(rule.capacity().0);
         let owner = c.layout.offset() + usize::from(rule.owner().0);
         let mut dependencies = vec![owner];
-        rule.rows().visit_columns(false, |field, _| {
-            dependencies.push(c.layout.offset() + usize::from(field.0))
-        });
-        dependencies.sort_unstable();
-        dependencies.dedup();
+        let count = if let Some((rows, capacity)) = rule.count_limit() {
+            let (chunks, values) = contract::predicate(rows, dialect)?;
+            rows.visit_columns(false, |field, _| {
+                dependencies.push(c.layout.offset() + usize::from(field.0))
+            });
+            dependencies.sort_unstable();
+            dependencies.dedup();
+            Some(Count {
+                capacity: p.layout.offset() + usize::from(capacity.0),
+                predicate: chunks.render(dialect.capabilities().placeholder_style),
+                values,
+            })
+        } else {
+            None
+        };
+
+        // Keep the installed bytes of ordinary count rules unchanged. Both
+        // writers must agree on scope and on whether a limit exists.
         let mut description = Vec::new();
+        if rule.is_shared() {
+            contract::segment(&mut description, b"shared-parent");
+        }
+        let family = if count.is_some() {
+            "kor/count/1"
+        } else {
+            "kor/reference/1"
+        };
         for schema in [P::schema(), C::schema()] {
-            let fingerprint = linqr_store::schema_fingerprint(
-                schema,
-                "kor/count/1",
-                linqr_store::sql::column_name,
-            )
-            .map_err(|_| Error::Schema)?;
+            let fingerprint =
+                linqr_store::schema_fingerprint(schema, family, linqr_store::sql::column_name)
+                    .map_err(|_| Error::Schema)?;
             contract::segment(&mut description, fingerprint.as_bytes());
         }
-        for part in [
-            p.name(),
-            c.name(),
-            &p.layout.columns[key].name,
-            &p.layout.columns[capacity].name,
-            &c.layout.columns[owner].name,
-            &predicate,
-        ] {
+        for part in [p.name(), c.name(), &p.layout.columns[key].name] {
             contract::segment(&mut description, part.as_bytes());
         }
-        contract::encode(&mut description, values.clone())?;
+        if let Some(limit) = &count {
+            contract::segment(
+                &mut description,
+                p.layout.columns[limit.capacity].name.as_bytes(),
+            );
+        }
+        contract::segment(&mut description, c.layout.columns[owner].name.as_bytes());
+        if let Some(limit) = &count {
+            contract::segment(&mut description, limit.predicate.as_bytes());
+            contract::encode(&mut description, limit.values.clone())?;
+        }
         Ok(Self {
             parent: p.layout.clone(),
             children: c.layout.clone(),
             key,
-            capacity,
             owner,
+            shared: rule.is_shared(),
             dependencies,
             dialect,
-            predicate,
-            values,
+            count,
             description,
         })
     }
 
     /// Bind the already compiled rule to the two layouts as a pair. The
     /// compiler keeps the model columns in place. Scope columns follow them,
-    /// before the optional membership flag, and must match at both ends.
+    /// before the optional membership flag.
     pub(crate) fn administer(
         self: &Arc<Self>,
         parent: Arc<Layout>,
@@ -321,7 +346,9 @@ impl Bound {
                 .get(base.columns.len()..end)
                 .ok_or(Error::Incompatible)
         }
-        if axes(&self.parent, &parent)? != axes(&self.children, &children)? {
+        let parent_keys = axes(&self.parent, &parent)?;
+        let child_keys = axes(&self.children, &children)?;
+        if self.shared && !parent_keys.is_empty() || !self.shared && parent_keys != child_keys {
             return Err(Error::Incompatible);
         }
         Ok(Arc::new(Self {
@@ -357,14 +384,20 @@ impl Bound {
         intent: Intent,
     ) -> Result<Option<Value>, Error> {
         let (owner, fields) = if layout.name == self.parent.name {
-            (self.key, std::slice::from_ref(&self.capacity))
+            match &self.count {
+                Some(count) => (self.key, std::slice::from_ref(&count.capacity)),
+                None if matches!(intent, Intent::Delete | Intent::Archive) => {
+                    return Ok(Some(params[self.key].clone()));
+                }
+                None => return Ok(None),
+            }
         } else {
             (self.owner, self.dependencies.as_slice())
         };
         if params[owner] == Value::Null {
             return Ok(None);
         }
-        if matches!(intent, Intent::Edit(_)) {
+        if intent == Intent::Replace {
             let selected = fields
                 .iter()
                 .map(|&i| quote(&layout.columns[i].name))
@@ -380,7 +413,7 @@ impl Bound {
             if let [old] = rows.as_slice()
                 && old.iter().eq(fields.iter().map(|&i| &params[i]))
             {
-                // The conditional edit still has to match its full revision.
+                // No change to the fields used by this relationship.
                 return Ok(None);
             }
         }
@@ -431,7 +464,17 @@ impl Bound {
         focus: Option<(&Partition, Value, Retention)>,
     ) -> Result<Audit, Error> {
         let owner = quote(&self.children.columns[self.owner].name);
-        let mut params = self.values.clone();
+        let (mut params, amount, over) = match &self.count {
+            Some(limit) => (
+                limit.values.clone(),
+                format!(", COUNT(*) FILTER (WHERE {}) AS amount", limit.predicate),
+                format!(
+                    "COUNT(*) FILTER (WHERE g.amount > p.{})",
+                    quote(&self.parent.columns[limit.capacity].name)
+                ),
+            ),
+            None => (Vec::new(), String::new(), "CAST(0 AS BIGINT)".to_owned()),
+        };
         let mut group = String::new();
         let mut join = String::new();
         let mut filter = String::new();
@@ -455,11 +498,15 @@ impl Bound {
             );
         }
         let retention = if let Some((scope, key, retention)) = focus {
-            for (name, value) in scope.keys.iter() {
-                coordinate(
-                    quote(&crate::mapping::scope_column(name)?),
-                    Some(Value::Bytes(value.as_bytes().to_vec())),
-                );
+            // Only the declared target determines the audit population.
+            // The child writer still uses its full partition for the write.
+            if !self.shared {
+                for (name, value) in scope.keys.iter() {
+                    coordinate(
+                        quote(&crate::mapping::scope_column(name)?),
+                        Some(Value::Bytes(value.as_bytes().to_vec())),
+                    );
+                }
             }
             let ks = slot(self.dialect, params.len());
             params.push(key);
@@ -485,17 +532,14 @@ impl Bound {
         }
         let sql = format!(
             "SELECT COUNT(*) FILTER (WHERE p.{key} IS NULL),
-            COUNT(*) FILTER (WHERE g.amount > p.{capacity})
-            FROM (SELECT {owner} AS holder{group},
-                    COUNT(*) FILTER (WHERE {predicate}) AS amount
+            {over}
+            FROM (SELECT {owner} AS holder{group}{amount}
                   FROM {children} WHERE {owner} IS NOT NULL{filter}
                   GROUP BY {owner}{group}) g
             LEFT JOIN {parent} p ON p.{key} = g.holder{join}",
-            capacity = quote(&self.parent.columns[self.capacity].name),
             key = quote(&self.parent.columns[self.key].name),
             parent = quote(&self.parent.name),
             children = quote(&self.children.name),
-            predicate = self.predicate
         );
         let rows = session.query(&sql, &params)?;
         if let [row] = rows.as_slice()

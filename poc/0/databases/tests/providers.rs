@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, Module, prelude::*};
-use kor_data::{Database, Databases, Manage, Record, Route, Store, manage};
+use kor_data::{Database, Databases, Manage, Record, Store, manage};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 const LOCAL: Store = Store::named("sqlite");
@@ -59,12 +59,6 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
         .build()?;
 
     block_on(async {
-        for app in [&elected, &reversed] {
-            assert_eq!(
-                app.scope(async { Reminder::route() }).await??,
-                Route::Elected(SERVER)
-            );
-        }
         let remote = new!(Reminder {
             title: "Shared".into()
         });
@@ -76,14 +70,6 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
         );
         assert!(!path.exists());
 
-        assert_eq!(
-            owner.scope(async { Reminder::route() }).await??,
-            Route::Host(LOCAL)
-        );
-        assert_eq!(
-            owner.scope(async { Bulletin::route() }).await??,
-            Route::Model(SERVER)
-        );
         // Inspect all locations even when one is not the default. Probing
         // an absent SQLite database must not create so much as a file.
         let inventory = owner.run(|db: &Databases| db.clone())?;
@@ -134,7 +120,6 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
         owner.scope(news.save()).await??;
         owner
             .scope(async {
-                assert_eq!(Bulletin::route()?, Route::Explicit(LOCAL));
                 Bulletin {
                     id,
                     text: "For me".into(),

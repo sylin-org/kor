@@ -4,7 +4,7 @@
 
 ## What can an independent author express now?
 
-“Rename this document. Keep its bytes and tell me if someone else edited it.”
+The earlier comparison asked to rename a document, keep its bytes and detect competing edits. The following lines express the rename. Detecting competing edits is an additional application requirement.
 
 ```rust
 let mut document = Document::require(id).await?;
@@ -12,7 +12,7 @@ document.title = "Minutes".into();
 document.save().await?;
 ```
 
-The [P2 caller](../../poc/0/placement/README.md) supplies two facts, the document ID and the new title. The [P0 caller](../../poc/0/direct/document/src/main.rs) also passes the revision. Both preserve the bytes and reject stale edits. P0 passes a string key and revision across processes. P2 keeps a generated ID and observation in memory. Reloading after an edit would lose that observation. A disconnected editor still needs a protocol.
+The [P2 caller](../../poc/0/placement/README.md) supplies the document ID and the new title. The [P0 caller](../../poc/0/direct/document/src/main.rs) also passes the revision because the example explicitly requested detection of competing edits. The original P2 measurement covered an earlier contract. An ordinary save alone does not meet that additional request, so the old counts cannot establish equivalent behavior for the current API.
 
 “Give me a smaller PNG and keep the original.” Both callers choose the bound and destination. [Media](../../pillars/kor-media/src/lib.rs) supplies fit and filtering. With pixels, call `thumbnail(&source, 6)?`. With PNG bytes, decode once and encode each desired result. A KoR CLI would still parse arguments and create a fresh file like the [direct program](../../poc/0/direct/thumbnail/src/main.rs).
 
@@ -67,9 +67,9 @@ The [opening comparisons](../plans/prototype.md#what-would-convince-us) ran on W
 
 | Comparison | Observed result | Deliberate break |
 | --- | --- | --- |
-| [Data alone](../../poc/0/relational/tests/records.rs) | On file-backed SQLite 3.55.0 and PostgreSQL 17.12, the same proposal failed in tenants 11 and 12. The direct method and helper both recovered the proposed key. A misplaced tracked edit failed. | Replacing validation with an empty policy admitted an untitled completed Todo. Dropping the single assembled input let a conflicting factory pass startup. |
+| [Data alone](../../poc/0/relational/tests/records.rs) | On file-backed SQLite 3.55.0 and PostgreSQL 17.12, the same proposal failed in tenants 11 and 12. The direct method and helper both recovered the proposed key. | Replacing validation with an empty policy admitted an untitled completed Todo. Dropping the single assembled input let a conflicting factory pass startup. |
 | [One family, two engines](../../poc/0/placement/tests/placement.rs) | The document passed create, rename, replace and reopen across processes, inline and with Storage. SQLite alone, PostgreSQL alone and the combined build all ran. | A PostgreSQL-only build originally pulled in `rusqlite`. Checking only column shape missed a conflicting writer. Skipping content publication broke the restart test. |
-| [Document family](../../poc/0/document/tests/records.rs) | MongoDB 9.0.9 passed on an authenticated single-member replica set. The tree contained neither SQL adapter. Two copies of an observed record competed and only one edit succeeded. | Omitting the revision from the conditional edit allowed a stale save. |
+| [Document family](../../poc/0/document/tests/records.rs) | The original experiment used MongoDB 9.0.9 on an authenticated single-member replica set without a SQL adapter. | Its original mutation tested a write condition specific to that experiment. Retest any application that explicitly asks for that condition. |
 | [Two capabilities on PostgreSQL](../../poc/0/colors/tests/gallery/vector.rs#L100) | Ordinary records ran without pgvector. On PostgreSQL 17.12 with pgvector 1.0.0 the three nearest permitted results matched direct ranking. | Forcing the ranking query to use tenant zero kept key 14 but gave tenant 7 a distance of 1.06066 instead of 0. Verify the source of computed values as well as IDs. |
 | [Previews](../../poc/0/previews/tests/publication.rs) and [Marketing](../../poc/0/marketing/tests/publish.rs) | Preview published the winning 320 × 160 image. A new copy of the press original followed the proofs default. A new reader with a different default reopened all four originals by ID, byte version and pixels. | A 160-pixel bound returned 160 × 80. Dropping Marketing’s preference broke the physical library check even though the pixels still matched. |
 

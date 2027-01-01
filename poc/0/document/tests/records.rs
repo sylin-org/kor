@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant};
+use kor_data::{Error, Manage, Record, Tenant, transaction};
 use kor_data_document::SchemaChange;
 use kor_data_mongodb::mongodb;
 use linqr::{
@@ -36,6 +36,25 @@ fn reopened_records_keep_their_scope_and_revision() -> Test {
         let app = App::builder().store(reopened).build()?;
         app.scope(async {
             assert_eq!(Todo::require(untitled).await?.title, "");
+            // A document store without transaction support must refuse
+            // before the first write reaches the collection.
+            let draft = || {
+                new!(Todo {
+                    title: "Pending".into(),
+                    done: false
+                })
+            };
+            let (left, right) = (draft(), draft());
+            let ids = (left.id, right.id);
+            let refused = transaction(async {
+                left.save().await?;
+                right.save().await?;
+                Ok(())
+            })
+            .await;
+            assert!(matches!(refused, Err(Error::SplitTransaction)));
+            assert!(Todo::find(ids.0).await?.is_none());
+            assert!(Todo::find(ids.1).await?.is_none());
             let visible = Permit::from(Todo::rule(|t| t.title == "Another"));
             let mut rows = Todo::find_many([untitled, id, TodoId::fresh(), id])
                 .under(&visible)

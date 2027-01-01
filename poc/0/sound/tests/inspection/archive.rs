@@ -2,7 +2,7 @@
 
 use super::{Inspection, Recording, Test, wav};
 use kor::App;
-use kor_data::{Destination, Error, Manage, Record, Refused, Tracked, copy_blob};
+use kor_data::{Destination, Error, Manage, Record, Refused, copy_blob};
 use kor_data_relational::{Database, Value};
 use std::path::Path;
 
@@ -11,13 +11,10 @@ const LAB: Archive = Archive::named("lab");
 const FIELD: Archive = Archive::named("field");
 
 impl Inspection {
-    async fn archive(
-        self,
-        preference: Option<Archive>,
-    ) -> Result<Tracked<Self>, Box<Refused<Self>>> {
+    async fn archive(self, preference: Option<Archive>) -> Result<Self, Box<Refused<Self>>> {
         copy_blob!(self, signal.bytes, preferring preference)
             .await?
-            .save()
+            .insert()
             .await
             .map_err(Box::new)
     }
@@ -73,7 +70,7 @@ pub(super) async fn check(db: &Database, dir: &Path) -> Test {
     retry.proposal.id = 3;
     drop(station);
     let changed = App::builder().store(catalog()?).context(FIELD).build()?;
-    changed.scope(retry.proposal.save()).await??;
+    changed.scope(retry.proposal.insert()).await??;
     let rows = db
         .run(|s| {
             s.query(

@@ -26,13 +26,13 @@ The [campaign](src/lib.rs) asks [Poster](../poster/README.md) to render before i
 
 ## Offer to save originals
 
-Call `campaign.poster(picture).render().await?` for a proof. It needs no module. A host that promises to save originals can install `p7_marketing::module()`. Marketing declares `kor_data::writes::<Artwork>(Campaign::render_and_save_original)`. The [studio](../studio/README.md) checks the store at startup, both explicitly and through Cargo discovery. The host chooses whether to create a catalog.
+Call `campaign.poster(picture).render().await?` for a proof. Call `campaign.render_and_save_original(picture).await?` to keep the artwork as well. Both are ordinary Rust calls. A [studio without a catalog](../studio/tests/hosts/choice.rs) can still print a proof. A save returns `ReleaseError::Save` with the original picture and the reason. A [host that needs a catalog before opening](../studio/README.md#open-an-approved-catalog) can verify it explicitly.
 
 ## Check the boundary
 
 The [outside host](tests/publish.rs) supplies pixels, an encoded PNG and a picture reopened from the catalog. It checks the page and original pixels, then inspects the recorded placements in SQLite and PostgreSQL. It also makes a render and a save fail separately.
 
-Marketing chooses the headline, the fallback gallery and the order of operations. It says `poster.artwork.save_preferring(self.gallery)`. [Media](../../../pillars/kor-media/README.md#choose-a-gallery) accepts the optional gallery. Data checks the caller's choice when the future runs. The [lost reply test](tests/publish/acknowledgment.rs) lets the database commit, then drops the acknowledgment. A fresh host finds exactly one matching original by ID and tenant. Database and file bindings live in the tests. An observed picture can open twice, once for rendering and once to save an independent copy. The caller can avoid a second read by supplying a picture with bytes already in memory.
+Marketing chooses the headline, the fallback gallery and the order of operations. It says `poster.artwork.save_preferring(self.gallery)`. [Media](../../../pillars/kor-media/README.md#choose-a-gallery) accepts the optional gallery. Data checks the caller's choice when the future runs. The [lost reply test](tests/publish/acknowledgment.rs) lets the database commit, then drops the acknowledgment. A fresh host checks the proposed artwork ID and its content in the same partition. Database and file bindings live in the tests. An observed picture can open twice, once for rendering and once to save an independent copy. The caller can avoid a second read by supplying a picture with bytes already in memory.
 
 ```sh
 cargo test --locked --manifest-path poc/0/Cargo.toml -p p7-marketing

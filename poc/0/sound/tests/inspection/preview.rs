@@ -5,7 +5,7 @@ mod observe;
 
 use super::{Inspection, Recording, Test, table, wav};
 use kor::App;
-use kor_data::{Error, Manage, Record, Tracked};
+use kor_data::{Error, Manage, Record};
 use kor_data_relational::Database;
 use std::{cell::Cell, io, path::Path};
 
@@ -14,7 +14,7 @@ trait Signal {
     fn recording(&self) -> &Recording;
 }
 
-impl Signal for Tracked<Inspection> {
+impl Signal for Inspection {
     fn recording(&self) -> &Recording {
         &self.signal
     }

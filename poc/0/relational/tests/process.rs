@@ -6,7 +6,7 @@ mod support;
 use kor::prelude::*;
 use kor_data::{Error, Manage, Record};
 use kor_data_relational::Database;
-use p1_domain::Todo;
+use p1_domain::{Todo, TodoId};
 use std::{fs, path::Path};
 use support::Test;
 
@@ -30,33 +30,44 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
             });
             let saved = draft.save().await?;
             fs::write(key, saved.id.to_string())?;
+            fs::write(dir.join("copy"), TodoId::fresh().to_string())?;
             return Test::Ok(());
         }
 
         let id: Id<Todo> = fs::read_to_string(key)?.parse()?;
+        let copy: Id<Todo> = fs::read_to_string(dir.join("copy"))?.parse()?;
         let mut todo = Todo::require(id).await?;
         assert_eq!(todo.id, id);
+        assert_eq!(todo.title, "Draft");
+        assert!(!todo.done);
         if role == "observe" {
-            assert_eq!(todo.title, support::winner(dir)?);
-            assert!(todo.done);
+            let inserted = support::winner(dir)?;
+            let saved = Todo::require(copy).await?;
+            assert_eq!(saved.title, support::peer(inserted));
+            assert!(saved.done);
+            assert_eq!(Todo::records().count().await?, 2);
             return Ok(());
         }
 
-        // Neither editor may write until both have loaded the original row.
-        assert_eq!(todo.title, "Draft");
-        assert!(!todo.done);
+        // Both editors read the same draft before trying to create its copy.
+        assert!(Todo::find(copy).await?.is_none());
         support::ready(dir, role)?;
+        todo.id = copy;
         todo.title = role.into();
         todo.done = true;
-        match todo.save().await {
-            Ok(()) => support::report(dir, role, true)?,
-            Err(Error::Conflict) => {
+        match todo.insert().await {
+            Ok(_) => support::report(dir, role, true)?,
+            Err(refused) => {
+                assert!(matches!(refused.reason, Error::Conflict));
                 support::report(dir, role, false)?;
-                assert!(matches!(todo.save().await, Err(Error::Conflict)));
+                let retry = refused.proposal.insert().await.err().unwrap();
+                assert!(matches!(retry.reason, Error::Conflict));
+                assert_eq!(Todo::require(copy).await?.title, support::peer(role));
+                // The same proposal can replace the copy with an ordinary save.
+                retry.proposal.save().await?;
             }
-            Err(error) => return Err(error.into()),
         }
-        assert_eq!(todo.id, id);
+        assert_eq!(todo.id, copy);
         assert_eq!(todo.title, role);
         assert!(todo.done);
         Ok(())

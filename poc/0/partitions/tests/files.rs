@@ -6,9 +6,9 @@ use kor::{App, ScopeError, prelude::*};
 use kor_data::{Manage, Record};
 use kor_storage::{Library, Metadata, Objects, Version};
 use kor_storage_file::Files;
-use p1_branches::{Account, Directory, branches};
+use p1_branches::{Account, Directory, with_attachments};
 use p1_domain::support::{Stage, Ticket};
-use p1_library::{Attach, Attachments, Error};
+use p1_library::{Attachments, Error};
 use std::{
     io::{self, Read},
     sync::mpsc,
@@ -43,9 +43,7 @@ fn one_declaration_separates_names_and_rows() -> Test {
         let library = Library::new(Observed(files, sent));
         let db = p1_relational::sqlite(dir.path());
         let table = std::sync::Arc::new(db.table::<Ticket>()?);
-        let app = App::builder()
-            .attachments::<Ticket>(library.clone())
-            .with(branches::<Ticket>())
+        let app = with_attachments::<Ticket>(App::builder(), library.clone())
             .store_shared(table.clone())
             .build()?;
         app.scope(table.ensure_managed()).await??;

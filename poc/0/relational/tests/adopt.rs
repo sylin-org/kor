@@ -278,14 +278,12 @@ async fn local_rules(db: &Database) -> Test {
             assert!(matches!(rejected.reason, Error::Rejected(codes) if codes == ["reserved"]));
             refused.proposal.save().await?;
             let mut owner = Agent::require(id).await?;
-            owner.capacity = 6;
-            assert!(
-                matches!(owner.save().await, Err(Error::Rejected(codes)) if codes == ["ceiling"])
-            );
-            owner.capacity = 0;
-            assert!(
-                matches!(owner.save().await, Err(Error::Rejected(codes)) if codes == ["over_limit"])
-            );
+            for (capacity, code) in [(6, "ceiling"), (0, "over_limit")] {
+                owner.capacity = capacity;
+                let refused = owner.save().await.err().unwrap();
+                assert!(matches!(refused.reason, Error::Rejected(codes) if codes == [code]));
+                assert_eq!(refused.proposal.capacity, capacity);
+            }
             let extra = ticket(id, true).save().await.err().unwrap();
             assert!(matches!(extra.reason, Error::Rejected(codes) if codes == ["over_limit"]));
             assert_eq!(Agent::require(id).await?.capacity, 1);

@@ -15,7 +15,7 @@ We aim to acknowledge private reports within five business days. We'll coordinat
 
 ## Who decides what is allowed?
 
-The application author decides what a caller may do. The [design](docs/architecture/decisions.md) asks each contributor to honor that choice, including contributors added later.
+The application author decides what a caller may do. The [design](docs/architecture/ownership.md) asks each contributor to honor that choice, including contributors added later.
 
 A partner directory includes a phone field. The application marks it `#[protected]`. A conventional REST response masks the number for readers without phone access. The application can supply the branch number, its own mask or the original value for this audience. That answer should arrive unchanged. The stored number, other audiences and permissions to filter or edit remain independent.
 
@@ -26,10 +26,10 @@ Sending `show_original=true` gives a partner no extra rights. Report a missing d
 | The application promises… | A failure worth reporting |
 | --- | --- |
 | Each branch sees only its own records. | A join, count, search, export, cache hit, diagnostic or tool result reveals another branch's data. Filtering after pagination can expose even the presence of a hidden row. |
-| Supervisors can read a limited view. | A conflict reveals whether a hidden ticket exists, a revision discloses a private edit, or a limited response can be submitted as a complete replacement. |
+| Supervisors can read a limited view. | An error reveals whether a hidden ticket exists, or the service accepts a limited response as a complete replacement without permission. |
 | Access ends when membership ends. | A watch delivers a buffered item after revocation, or a worker commits using expired authority. |
 | Assignments respect the last available slot. | A tool, direct save, restore or competing worker can bypass the limit. The check must include relevant assignments the caller cannot see. |
-| A saved edit applies to the version that was read. | A stale edit wins after deletion and recreation, a restore happens implicitly, or an old writer bypasses a newer store contract. |
+| A customer has a dedicated database. | Indexing, restore or ordinary reads use a different customer's resources, including after a connection failure. |
 | Customer text may go only to an approved destination. | A model fallback, trace, log, cache or stored derivative sends it elsewhere. A discovered provider has gained access without an application choice. |
 
 A contributor can participate in several of these promises. For example, a search index can retain content, expose matches and send a query to a model. Each use needs its own justification. Receiving a value for one operation grants no additional authority to publish it.
@@ -37,13 +37,13 @@ A contributor can participate in several of these promises. For example, a searc
 ## Responsibilities in the proposed design
 
 - **Application authors** choose trusted in-process code, including third-party contributors. They decide which operations to publish, what each audience may receive and which providers may process the inputs. KoR does not sandbox Rust code linked into the application.
-- **Contributors and adapters** carry the chosen scope through queries, writes and background work. They check access before a refresh and again before delivery. They must explain and refuse a commitment they cannot honor. An HTTP route, an MCP tool and a job using the same operation inherit its business constraints.
+- **Contributors** apply the author’s access rules to the chosen operations, including refresh and delivery where required. Data carries the resolved destination and restrictions to adapters. Adapters execute them and report any unsupported operation. An HTTP route, an MCP tool and a job using the same operation inherit its business constraints.
 - **Hosts and operators** configure authentication, TLS, timeouts, request limits, service credentials and key custody. Keep development personas and diagnostics out of production. Discovery through an optional integration such as Koi still requires explicit activation and authorization.
-- **Store owners** control access outside KoR. Cooperating writers must check current store contracts. A direct database client can bypass application code. Protect independent stores, backups and worker credentials accordingly.
+- **Store owners** control access outside KoR. A direct database client can bypass application code. Protect independent stores, backups and worker credentials accordingly.
 
 The [delivery plan](docs/plans/delivery.md) includes bounded query inputs, parameterized storage operations, opt-in encryption at rest and local processing by default for protected model inputs. Remote processing requires an application choice. A classification hint alone promises neither encryption nor isolation. KoR's own crates are required to forbid unsafe Rust. Dependencies and native drivers have their own review surface.
 
-For the precise checks, see [managed reads](docs/architecture/decisions.md#reading-an-entity), [writes and concurrency](docs/architecture/decisions.md#saving-a-value), [sensitive inputs and outputs](docs/architecture/decisions.md#sensitive-inputs-and-outputs) and the [first acceptance cases](docs/plans/delivery.md#m0-acceptance-cases).
+These are examples of application commitments and design goals. Use the [delivery guidance](docs/architecture/developer-sovereignty.md), [scope design](docs/architecture/scope-and-destinations.md) and [acceptance cases](docs/plans/delivery.md#m0-acceptance-cases) to trace the relevant boundary. Check the actual implementation before relying on a specific control.
 
 ## Supported versions
 

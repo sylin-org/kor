@@ -85,10 +85,14 @@ pub(super) async fn search(db: &Database) -> Test {
     };
     struct Branch;
     let scoped = App::builder()
-        .use_scope_keys::<Artwork>()
-        .with(kor::ScopeKey::<Artwork>::new("branch", |_: &Branch| {
-            "East".into()
-        }))
+        .manage::<Artwork>()
+        .with(kor_data::Container::<Artwork>::discriminator(
+            "branch",
+            || {
+                kor::Scope::get::<Branch>()?;
+                Ok("East".into())
+            },
+        ))
         .build()?;
     scoped.scope(unsupported()).with(Branch).await?;
     let named = App::builder()
@@ -175,21 +179,28 @@ pub(super) async fn search(db: &Database) -> Test {
         first.image.title = "Public".into();
         first.save().await?;
 
-        // A newly visible record has no point until indexed. A replacement
-        // keeps its old rank until the independently chosen refresh.
-        let new = artwork(15, "Public", 15)?.save().await?.id;
+        // Index a newly visible work, then publish a different image.
+        let new = artwork(15, "Public", 15)?.insert().await?.id;
         assert_eq!(nearest(&colors, point, &permitted, 3).await?, hits);
         index(&colors, new).await?;
         let before = nearest(&colors, point, &permitted, 3).await?;
         assert_eq!(keys(&before), [15, 11, 12]);
-        let mut edit = Artwork::require(new).await?;
-        edit.image = picture("Public", 1)?;
-        edit.save().await?;
+        let replacement = artwork(16, "Public", 1)?.insert().await?.id;
+        assert_ne!(replacement, new);
         assert_eq!(nearest(&colors, point, &permitted, 3).await?, before);
-        index(&colors, new).await?;
+        let mut prior = Artwork::require(new).await?;
+        prior.image.title = "Private".into();
+        prior.save().await?;
+        // Revoking visibility hides even an indexed image. Its replacement
+        // has a different ID and cannot inherit the old point.
+        assert_eq!(
+            keys(&nearest(&colors, point, &permitted, 5).await?),
+            [11, 12, 13, 14]
+        );
+        index(&colors, replacement).await?;
         let after = nearest(&colors, point, &permitted, 5).await?;
         exact(&after, point, &permitted).await?;
-        assert_eq!(keys(&after), [11, 12, 13, 14, 15]);
+        assert_eq!(keys(&after), [11, 12, 13, 14, 16]);
         Test::Ok(())
     })
     .await?

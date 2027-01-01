@@ -169,7 +169,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
             assert_eq!(Gallery::scoped(), None);
             assert_eq!(Gallery::preferred(), Some("proofs"));
 
-            let mut observed = Artwork::require(proof.work.id).await?.image.clone();
+            let mut observed = Artwork::require(proof.work.id).await?.image;
             assert!(observed.bytes.pending().is_none());
             observed.title = "Reprint".into();
             let reprint = campaign.render_and_save_original(observed).await?;
@@ -177,7 +177,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
             assert!(proof.page.as_bytes() == reprint.page.as_bytes());
 
             // Without the campaign preference, a copy of the press original follows the host.
-            let mut ordinary = Artwork::require(first.work.id).await?.image.clone();
+            let mut ordinary = Artwork::require(first.work.id).await?.image;
             ordinary.title = "Usual".into();
             let usual = Campaign::new(HEADLINE)
                 .render_and_save_original(ordinary)

@@ -196,7 +196,7 @@ async fn transfer(source: Database, target: Database) -> Test {
     .await??;
     assert!(matches!(
         old.scope(notice.save()).await?,
-        Err(Error::Incompatible)
+        Err(e) if matches!(e.reason, Error::Incompatible)
     ));
 
     let next = host(&target, SchemaChange::Unchanged).await?;

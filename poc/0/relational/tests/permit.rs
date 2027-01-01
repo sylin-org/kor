@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Manage, Record, Tenant, Tracked};
+use kor_data::{Manage, Record, Tenant};
 use kor_data_relational::Database;
 use linqr::{
     Under,
@@ -81,7 +81,7 @@ async fn contract(db: Database) -> Test {
     app.scope(async {
         let plain = Issue::records().ask(&rows).await?;
         assert_eq!(plain[0].id, 1);
-        let allowed: Vec<Tracked<Issue>> = Issue::records().ask(&rows.under(&staff)?).await?;
+        let allowed: Vec<Issue> = Issue::records().ask(&rows.under(&staff)?).await?;
         assert_eq!(allowed.len(), 1);
         assert_eq!(allowed[0].id, 2);
         assert_eq!(Issue::records().ask(&checked).await?, ["C"]);

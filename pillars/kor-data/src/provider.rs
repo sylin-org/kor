@@ -12,6 +12,7 @@ use std::marker::PhantomData;
 
 use crate::Error;
 pub use crate::databases::{Adapter, DatabaseProvider as Database, Offer, Settings};
+pub use crate::transaction::{Participant, enlist, in_transaction};
 
 #[cfg(feature = "blob")]
 pub use crate::blob::fields as content_fields;
@@ -65,7 +66,6 @@ pub fn unique_fields<T: HasKey>() -> impl Iterator<Item = &'static linqr::entity
 #[derive(Queryable)]
 pub struct Meta {
     pub tenant: i64,
-    pub revision: i64,
     pub archived: bool,
 }
 
@@ -116,12 +116,9 @@ impl<T: Queryable, K> Answer<Lower<T>, Question<Stored<T>, K>, Lower<T>> for () 
     }
 }
 
-/// A complete observation carries its revision in the same result as its
-/// values. Plain projections carry only the requested values.
+/// The requested fields in selection order.
 pub struct Observation {
     pub values: Vec<Scalar>,
-    pub revision: Option<i64>,
-    pub archived: bool,
 }
 
 /// Form a balanced disjunction without making an empty lookup match all rows.
@@ -158,6 +155,11 @@ pub struct ReadScope<'a, T: HasKey> {
 /// Apply the partition and any mandatory row rule before the first caller
 /// stage. Refuse unsupported questions without returning rows.
 pub trait Read<T: HasKey>: Send + Sync + 'static {
+    /// The binding enlists all managed operations in a single transaction.
+    fn supports_transactions(&self) -> bool {
+        false
+    }
+
     /// Start invalidating the complete answer before the first read. Drop the
     /// returned connection to stop. One-shot providers refuse this capability.
     #[cfg(feature = "watch")]
@@ -189,7 +191,7 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
         scope: &ReadScope<'_, T>,
         question: &dyn Selection<T>,
         fetch: Fetch,
-        tracked: bool,
+        whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>>;
 
     /// One observation per matching identity, in one snapshot. The combined
@@ -205,17 +207,15 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
     }
 }
 
-/// The author's write choice, including the full revision for a tracked edit.
+/// The author's write choice, independent of the provider's storage metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intent {
     Create,
     Replace,
-    Edit(i64),
-    Archive(i64),
-    Restore(i64),
-    /// Remove a live observation permanently. The writer must preserve the
-    /// last committed revision across later creates, including upserts.
-    Delete(i64),
+    Archive,
+    Restore,
+    /// Remove a live record permanently.
+    Delete,
 }
 
 /// A decision Data has checked against the current model, scope and rules.
@@ -247,12 +247,17 @@ impl<'a, T: HasKey> Proposal<'a, T> {
     }
 }
 
-/// Submit one write. Compare the policy required by the store inside the
-/// same transaction and return only a committed revision.
-pub trait Write<T: HasKey>: Send + Sync + 'static {
-    /// Prepare an edit without I/O. A family that cannot join an atomic
-    /// command must refuse before any participant starts work.
-    fn stage(&self, _proposal: Proposal<'_, T>) -> Result<Box<dyn StagedWrite>, Error> {
+/// Check the store's required policy in the same transaction as the write.
+pub trait Write<T: HasKey>: std::any::Any + Send + Sync {
+    /// Move an edited value between bindings in one operation. Reject
+    /// incompatible bindings before destination preparation. A failed move must leave both
+    /// records alone even when the caller handles the failure locally.
+    fn move_from(
+        &self,
+        _source: &dyn Write<T>,
+        _remove: Proposal<'_, T>,
+        _create: Proposal<'_, T>,
+    ) -> Result<BoxFuture<'static, Result<(), Error>>, Error> {
         Err(Error::Incompatible)
     }
 
@@ -274,14 +279,5 @@ pub trait Write<T: HasKey>: Send + Sync + 'static {
         }
     }
 
-    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<i64, Error>>;
-}
-
-/// One family-owned edit ready to submit. Check the transaction owner of
-/// every edit before effects. Return revisions in input order after commit.
-pub trait StagedWrite: std::any::Any + Send {
-    fn commit(
-        self: Box<Self>,
-        rest: Vec<Box<dyn StagedWrite>>,
-    ) -> BoxFuture<'static, Result<Vec<i64>, Error>>;
+    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<(), Error>>;
 }

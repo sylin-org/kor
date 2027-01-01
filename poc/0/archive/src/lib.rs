@@ -2,7 +2,7 @@
 #![doc = include_str!("../README.md")]
 
 use kor::{Module, Scope};
-use kor_data::{Record, Records, Refused, Retention, RetentionAction, Tracked, provider::Rows};
+use kor_data::{Record, Records, Refused, Retention, RetentionAction, provider::Rows};
 
 /// The host lets this caller inspect retained records.
 pub struct InspectArchive;
@@ -49,25 +49,17 @@ impl<T: Record> ArchiveQuery for Records<T> {
 }
 
 /// Keep the same identity and values while moving a record into or out of the bin.
-pub trait ArchiveRecord: Sized {
-    fn is_archived(&self) -> bool;
-    fn archive(self) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send;
-    fn restore(self) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send;
-}
-
-impl<T: Record> ArchiveRecord for Tracked<T> {
-    fn is_archived(&self) -> bool {
-        Retention::is_retained(self)
+pub trait ArchiveRecord: Record {
+    fn archive(self) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send {
+        Retention::retain(self)
     }
 
-    async fn archive(self) -> Result<Self, Box<Refused<Self>>> {
-        Retention::retain(self).await
-    }
-
-    async fn restore(self) -> Result<Self, Box<Refused<Self>>> {
-        Retention::release(self).await
+    fn restore(self) -> impl Future<Output = Result<Self, Box<Refused<Self>>>> + Send {
+        Retention::release(self)
     }
 }
+
+impl<T: Record> ArchiveRecord for T {}
 
 /// Run the caller's operation on the archive partition. This chooses
 /// a destination only. It never moves a record or changes its membership.

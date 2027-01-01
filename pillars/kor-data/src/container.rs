@@ -1,6 +1,7 @@
 //! Resolve the identity of one use before asking a family to choose a layout.
 use crate::{Error, Tenant};
 use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 
@@ -30,6 +31,19 @@ pub fn unpartitioned() -> PartitionScope {
     }
 }
 
+/// Run a fallible Data operation with a temporary partition selection.
+/// A surrounding transaction stays in force. Success, failure and cancellation
+/// all leave the outer operation's selection untouched.
+pub async fn with<T>(
+    selection: PartitionScope,
+    work: impl IntoFuture<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    selection
+        .scope(work.into_future())
+        .await
+        .map_err(Error::Scope)?
+}
+
 impl PartitionScope {
     /// Start at the root instead of under the current partition.
     pub fn replace(mut self) -> Self {
@@ -52,75 +66,113 @@ impl PartitionScope {
 }
 
 type Resolve = dyn Fn(&Partition) -> Result<Option<String>, Error> + Send + Sync;
+type Discriminate = dyn Fn() -> Result<String, ScopeError> + Send + Sync;
 
-/// Add one independent component to a model's table or collection name.
+enum Component {
+    Discriminator(Arc<Discriminate>),
+    Name { by_key: bool, resolve: Arc<Resolve> },
+}
+
+/// Contribute to a model's physical mapping. An allocation may isolate a
+/// discriminator in the database, in the container name or in the records.
 pub struct Container<T> {
     name: &'static str,
-    key: bool,
-    resolve: Arc<Resolve>,
+    component: Component,
     model: PhantomData<fn() -> T>,
 }
 
 impl<T> Container<T> {
-    /// Use a scope key as a name component for selected allocations.
-    /// Remaining keys still constrain the rows or documents.
+    /// Separate records by a required value. The stable name is part of the
+    /// persisted layout. Resolve the value at use, before choosing a store.
+    pub fn discriminator(
+        name: &'static str,
+        value: impl Fn() -> Result<String, ScopeError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            name,
+            component: Component::Discriminator(Arc::new(value)),
+            model: PhantomData,
+        }
+    }
+
+    /// Separate selected allocations by name instead of storing this
+    /// discriminator in every record. Its value remains required.
     pub fn by_key(
         name: &'static str,
         when: impl Fn(&Partition) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
             name,
-            key: true,
-            resolve: Arc::new(move |scope| {
-                let value = scope.get(name).ok_or(Error::Incompatible)?;
-                Ok(when(scope).then(|| value.to_owned()))
-            }),
+            component: Component::Name {
+                by_key: true,
+                resolve: Arc::new(move |scope| {
+                    let value = scope.get(name).ok_or(Error::Incompatible)?;
+                    Ok(when(scope).then(|| value.to_owned()))
+                }),
+            },
             model: PhantomData,
         }
     }
 
-    /// An additional name never discharges an existing scope requirement.
+    /// An additional name never discharges an existing discriminator.
     pub fn suffix(
         name: &'static str,
         resolve: impl Fn(&Partition) -> Result<Option<String>, Error> + Send + Sync + 'static,
     ) -> Self {
         Self {
             name,
-            key: false,
-            resolve: Arc::new(resolve),
+            component: Component::Name {
+                by_key: false,
+                resolve: Arc::new(resolve),
+            },
             model: PhantomData,
         }
     }
 }
 
-struct Names<T>(Arc<OnceLock<Vec<Container<T>>>>);
+#[derive(Default)]
+struct Mapping {
+    fields: BTreeMap<&'static str, Arc<Discriminate>>,
+    names: BTreeMap<&'static str, (bool, Arc<Resolve>)>,
+}
+
+struct Binding<T>(Arc<OnceLock<Arc<Mapping>>>, PhantomData<fn() -> T>);
 
 pub(super) fn install<T: 'static>(app: AppBuilder) -> AppBuilder {
     let slot = Arc::new(OnceLock::new());
-    app.context(Names::<T>(slot.clone())).with(assemble(
-        move |parts: &[Contribution<'_, Container<T>>]| {
-            let mut names: Vec<Container<T>> = parts
-                .iter()
-                .map(|part| {
-                    let c = part.value;
-                    Container {
-                        name: c.name,
-                        key: c.key,
-                        resolve: c.resolve.clone(),
-                        model: PhantomData,
+    app.context(Binding::<T>(slot.clone(), PhantomData))
+        .with(assemble(
+            move |parts: &[Contribution<'_, Container<T>>]| {
+                let mut mapping = Mapping::default();
+                for part in parts {
+                    let Container {
+                        name, component, ..
+                    } = part.value;
+                    let duplicate = match component {
+                        Component::Discriminator(value) => {
+                            mapping.fields.insert(name, value.clone()).is_some()
+                        }
+                        Component::Name { by_key, resolve } => mapping
+                            .names
+                            .insert(name, (*by_key, resolve.clone()))
+                            .is_some(),
+                    };
+                    if name.is_empty() || duplicate {
+                        return Err(Error::AmbiguousContainer(std::any::type_name::<T>(), name));
                     }
-                })
-                .collect();
-            names.sort_by_key(|n| n.name);
-            if names.iter().any(|n| n.name.is_empty())
-                || names.windows(2).any(|p| p[0].name == p[1].name)
-            {
-                return Err(Error::AmbiguousContainer(std::any::type_name::<T>()));
-            }
-            slot.set(names).map_err(|_| Error::Incompatible)?;
-            Ok(Names::<T>(slot.clone()))
-        },
-    ))
+                }
+                if mapping
+                    .names
+                    .iter()
+                    .any(|(name, (by_key, _))| *by_key && !mapping.fields.contains_key(name))
+                {
+                    return Err(Error::Incompatible);
+                }
+                slot.set(Arc::new(mapping))
+                    .map_err(|_| Error::Incompatible)?;
+                Ok(Binding::<T>(slot.clone(), PhantomData))
+            },
+        ))
 }
 
 type Keys = Arc<[(&'static str, String)]>;
@@ -133,6 +185,7 @@ pub struct Partition {
     pub keys: Keys,
     pub(crate) facts: Keys,
     suffix: String,
+    path_start: Option<usize>,
     dedicated: Option<&'static str>,
     owner: Option<String>,
 }
@@ -145,6 +198,7 @@ impl Partition {
             keys: facts.clone(),
             facts,
             suffix: String::new(),
+            path_start: None,
             dedicated: None,
             owner: None,
         }
@@ -155,26 +209,23 @@ impl Partition {
     /// runtime-dependent name cannot be inferred from a declaration alone.
     /// Only a call outside a host has no declarations at all.
     pub fn declared<T: 'static>() -> Result<Option<Self>, Error> {
-        let keys = match crate::scope_keys::<T>() {
-            Err(kor::ScopeError::Outside) => return Ok(None),
-            result => result.map_err(Error::Scope)?,
+        let mapping = match mapping::<T>() {
+            Err(Error::Scope(ScopeError::Outside)) => return Ok(None),
+            result => result?,
         };
-        if !contributions::<T>()?
-            .0
-            .get()
-            .ok_or(Error::NoSource)?
-            .is_empty()
-        {
-            // With no keys, a contributor can resolve its name using exactly
-            // the same empty set of facts as an ordinary operation.
-            if keys.names().len() == 0 {
-                return resolve::<T>(Self::new(None, vec![])).map(Some);
+        if !mapping.names.is_empty() {
+            if mapping.fields.is_empty() {
+                return mapping.resolve(Self::new(None, vec![])).map(Some);
             }
             return Err(Error::IncompleteCoverage);
         }
         let mut shape = Self::new(
             None,
-            keys.names().map(|name| (name, String::new())).collect(),
+            mapping
+                .fields
+                .keys()
+                .map(|&name| (name, String::new()))
+                .collect(),
         );
         shape.facts = Arc::default();
         shape.add_path()?;
@@ -184,10 +235,24 @@ impl Partition {
     fn add_path(&mut self) -> Result<(), Error> {
         if let Ok(path) = Scope::get::<Path>() {
             for part in &path.0 {
+                self.path_start.get_or_insert(self.suffix.len());
                 self.component("p", None, part)?;
             }
         }
         Ok(())
+    }
+
+    /// A destination may change the built-in path alone. Compare the entire
+    /// remaining mapping, including facts realized by a database or a name.
+    pub(crate) fn different_path_only(&self, other: &Self) -> bool {
+        fn without_path(partition: &Partition) -> Partition {
+            let mut base = partition.clone();
+            if let Some(start) = base.path_start.take() {
+                base.suffix.truncate(start);
+            }
+            base
+        }
+        self.suffix != other.suffix && without_path(self) == without_path(other)
     }
 
     pub fn get(&self, name: &str) -> Option<&str> {
@@ -300,41 +365,135 @@ pub fn ownership(axis: &str, value: &str) -> Result<String, Error> {
     Ok(format!("{}:{axis}{value}", axis.len()))
 }
 
-fn contributions<T: 'static>() -> Result<Arc<Names<T>>, Error> {
-    Scope::get::<Names<T>>().map_err(Error::Scope)
+fn mapping<T: 'static>() -> Result<Arc<Mapping>, Error> {
+    if Scope::current().map_err(Error::Scope)?.is_closed() {
+        return Err(Error::Scope(ScopeError::Closed));
+    }
+    let binding = Scope::get::<Binding<T>>().map_err(Error::Scope)?;
+    binding.0.get().cloned().ok_or(Error::NoSource)
 }
 
 pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
-    let keys = crate::scope_keys::<T>()
-        .and_then(|keys| keys.current())
-        .map_err(Error::Scope)?;
+    let mapping = mapping::<T>()?;
+    let keys = mapping
+        .fields
+        .iter()
+        .map(|(&name, value)| Ok((name, value().map_err(Error::Scope)?)))
+        .collect::<Result<_, Error>>()?;
     let tenant = Scope::get::<Tenant>().ok().map(|t| *t);
-    resolve::<T>(Partition::new(tenant, keys))
+    mapping.resolve(Partition::new(tenant, keys))
 }
 
-pub(super) fn resolve<T: 'static>(mut partition: Partition) -> Result<Partition, Error> {
-    let names = contributions::<T>()?;
-    // Evaluate every author against the same facts before realizing any of them.
-    let mut active = Vec::new();
-    for c in names.0.get().ok_or(Error::NoSource)? {
-        if let Some(value) = (c.resolve)(&partition)? {
-            active.push((c, value));
-        }
+/// An administrator supplies published coordinates without impersonating a member.
+pub(super) fn explicit<T: 'static>(keys: Vec<(&'static str, String)>) -> Result<Partition, Error> {
+    let mapping = mapping::<T>()?;
+    if !mapping
+        .fields
+        .keys()
+        .copied()
+        .eq(keys.iter().map(|(name, _)| *name))
+    {
+        return Err(Error::IncompleteCoverage);
     }
-    for (c, value) in active {
-        if c.key {
-            partition.discharge(c.name)?;
-        }
-        partition.component(if c.key { "s" } else { "n" }, Some(c.name), &value)?;
-    }
-    partition.add_path()?;
-    Ok(partition)
+    mapping.resolve(Partition::new(None, keys))
 }
 
-/// Does this use need container identity? An external index that cannot carry
-/// this identity must refuse even if the current key set is empty.
-pub fn uses_containers<T: 'static>() -> bool {
-    Scope::get::<Path>().is_ok_and(|path| !path.0.is_empty())
-        || Scope::get::<Names<T>>()
-            .is_ok_and(|names| names.0.get().is_some_and(|all| !all.is_empty()))
+impl Mapping {
+    fn resolve(&self, mut partition: Partition) -> Result<Partition, Error> {
+        // Every author sees the same facts before any are discharged.
+        let mut active = Vec::new();
+        for (&name, (by_key, resolve)) in &self.names {
+            if let Some(value) = resolve(&partition)? {
+                active.push((name, *by_key, value));
+            }
+        }
+        for (name, by_key, value) in active {
+            if by_key {
+                partition.discharge(name)?;
+            }
+            partition.component(if by_key { "s" } else { "n" }, Some(name), &value)?;
+        }
+        partition.add_path()?;
+        Ok(partition)
+    }
+}
+
+/// Does the managed mapping need identity beyond the legacy tenant and ID?
+/// An external index must also refuse an unbound or closed host.
+pub fn uses_containers<T: 'static>() -> Result<bool, Error> {
+    let mapping = mapping::<T>()?;
+    Ok(!mapping.fields.is_empty()
+        || !mapping.names.is_empty()
+        || Scope::get::<Path>().is_ok_and(|path| !path.0.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn here(account: &str, market: &str) -> Result<Partition, Error> {
+        let mut place = Partition::new(
+            Some(Tenant(7)),
+            vec![("tenant", account.into()), ("region", "north".into())],
+        );
+        place.dedicate("tenant", account)?;
+        place.component("n", Some("market"), market)?;
+        place.add_path()?;
+        Ok(place)
+    }
+
+    #[test]
+    fn only_the_builtin_path_may_differ() {
+        let app = kor::App::builder().build().unwrap();
+        let run = app.scope(async {
+            let ordinary = here("a", "home")?;
+            let archive = with(partition("archive"), async {
+                let archive = here("a", "home")?;
+                assert!(ordinary.different_path_only(&archive));
+                assert!(!ordinary.different_path_only(&here("b", "home")?));
+                assert!(!ordinary.different_path_only(&here("a", "other")?));
+
+                let mut tenant = archive.clone();
+                tenant.tenant = None;
+                assert!(!ordinary.different_path_only(&tenant));
+                let mut fields = archive.clone();
+                fields.keys = Arc::default();
+                assert!(!ordinary.different_path_only(&fields));
+
+                let nested = with(partition("2026"), async { here("a", "home") }).await?;
+                assert!(archive.different_path_only(&nested));
+                let same =
+                    with(partition("archive").replace(), async { here("a", "home") }).await?;
+                assert!(!archive.different_path_only(&same));
+                let fail = with(unpartitioned(), async {
+                    assert!(ordinary == here("a", "home")?);
+                    Err::<(), _>(Error::Conflict)
+                })
+                .await;
+                assert!(matches!(fail, Err(Error::Conflict)));
+                assert!(archive == here("a", "home")?);
+
+                let canceled = with(unpartitioned(), async {
+                    assert!(ordinary == here("a", "home")?);
+                    std::future::pending::<Result<(), Error>>().await
+                });
+                assert!(
+                    pin!(canceled)
+                        .poll(&mut Context::from_waker(Waker::noop()))
+                        .is_pending()
+                );
+                assert!(archive == here("a", "home")?);
+                Ok(archive)
+            })
+            .await?;
+            assert!(archive.different_path_only(&here("a", "home")?));
+            Ok::<_, Error>(())
+        });
+        assert!(matches!(
+            pin!(run).poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(Ok(())))
+        ));
+    }
 }

@@ -4,8 +4,8 @@
 mod support;
 
 use futures_executor::block_on;
-use kor::{App, LinqSource, ScopeKey};
-use kor_data::{Error, Manage, Record, Store, Stores, rules};
+use kor::{App, LinqSource, Scope};
+use kor_data::{Container, Error, Manage, Record, Store, Stores, rules, transaction};
 use kor_data_relational::{Database, Value};
 use linqr::policy::Policy;
 use p1_domain::Country;
@@ -35,8 +35,8 @@ fn postgres() -> Test {
     block_on(async { contract(p1_relational::isolated_postgres("lifetime_delete").await?).await })
 }
 
-// Read committed stamps independently of KoR's private observations. Never
-// assume a particular starting value or require consecutive allocations.
+// Read the database's committed work revisions directly. Never assume a
+// particular starting value or require consecutive allocations.
 async fn revision(db: &Database, table: &'static str) -> Result<i64, Box<dyn std::error::Error>> {
     let rows = db
         .run(move |s| {
@@ -83,7 +83,7 @@ async fn contract(db: Database) -> Test {
         let high = revision(&db, TABLE).await?;
         let latest = Country::require("BR").await?;
         let stale = stale_delete.delete().await.unwrap_err();
-        assert!(matches!(stale.reason, Error::Conflict));
+        assert!(matches!(stale.reason, Error::UnsavedChanges));
         assert_eq!(stale.proposal.name, "Original");
 
         // The database refuses COMMIT after the delete statement succeeds.
@@ -140,20 +140,25 @@ async fn contract(db: Database) -> Test {
         let mut other = country("CA", "First").save().await?;
         other.name = "Pending".into();
         first.name = "My proposal".into();
-        assert!(matches!(
-            kor_data::save_together([&mut other, &mut first]).await,
-            Err(Error::Conflict)
-        ));
+        let duplicate = transaction(async {
+            other.save().await?;
+            first.insert().await?;
+            Ok(())
+        })
+        .await;
+        assert!(matches!(duplicate, Err(Error::Conflict)));
         assert_eq!(Country::require("CA").await?.name, "First");
         other.save().await?;
         assert_eq!(Country::require("CA").await?.name, "Pending");
-        assert!(matches!(first.save().await, Err(Error::Conflict)));
         assert_eq!(first.name, "My proposal");
         assert!(matches!(
             latest.delete().await.unwrap_err().reason,
-            Error::Conflict
+            Error::UnsavedChanges
         ));
         assert_eq!(Country::require("BR").await?.name, "New");
+        // An older read has no special status. Saving uses the supplied key.
+        first.save().await?;
+        assert_eq!(Country::require("BR").await?.name, "My proposal");
         next.name = "Newer".into();
         next.save().await?;
         let newest = revision(&db, TABLE).await?;
@@ -166,7 +171,7 @@ async fn contract(db: Database) -> Test {
         table.change_rules(&before, &after).await?;
         table.verify_with(&after).await?;
         assert!(matches!(
-            country("BR", "Old host").upsert().await.unwrap_err().reason,
+            country("BR", "Old host").upsert().await.err().unwrap().reason,
             Error::Incompatible
         ));
         table.change_rules(&after, &before).await?;
@@ -178,7 +183,7 @@ async fn contract(db: Database) -> Test {
         let updated = country("BR", "Again").upsert().await?;
         assert!(matches!(
             replacement.delete().await.unwrap_err().reason,
-            Error::Conflict
+            Error::UnsavedChanges
         ));
         assert_eq!(Country::require("BR").await?.name, "Again");
         let mut dirty = updated;
@@ -187,9 +192,13 @@ async fn contract(db: Database) -> Test {
         assert!(matches!(refusal.reason, Error::UnsavedChanges));
         assert_eq!(refusal.proposal.name, "Unpublished");
         assert_eq!(Country::require("BR").await?.name, "Again");
-        let mut recovered = refusal.proposal;
+        let recovered = refusal.proposal;
         recovered.save().await?;
         recovered.delete().await?;
+        // Matching contents suffice even after the key has been reused.
+        country("BR", "Original").insert().await?;
+        stale.proposal.delete().await?;
+        assert!(Country::find("BR").await?.is_none());
 
         // No future lifetime can start beyond the last representable stamp.
         country("BR", "At the limit").save().await?;
@@ -225,8 +234,8 @@ async fn addresses(db: &Database) -> Test {
                 .at(OTHER, other.clone())
                 .prefer(HOME),
         )
-        .with(ScopeKey::<Country>::new("region", |region: &Region| {
-            region.0.into()
+        .with(Container::<Country>::discriminator("region", || {
+            Ok(Scope::get::<Region>()?.0.into())
         }))
         .build()?;
     app.scope(home.ensure()).await??;
@@ -248,7 +257,7 @@ async fn addresses(db: &Database) -> Test {
         .with(Region("east"))
         .await?
         .unwrap_err();
-    assert!(matches!(changed.reason, Error::KeyChanged));
+    assert!(matches!(changed.reason, Error::Conflict));
     assert_eq!(changed.proposal.code, "PT");
     let mut local = changed.proposal;
     local.code = "BR".into();
@@ -257,29 +266,31 @@ async fn addresses(db: &Database) -> Test {
         .with(Region("west"))
         .await?
         .unwrap_err();
-    assert!(matches!(moved.reason, Error::RouteChanged));
+    assert!(matches!(moved.reason, Error::UnsavedChanges));
     let moved = app
         .scope(moved.proposal.delete())
         .with(Region("east"))
         .with(OTHER)
         .await?
         .unwrap_err();
-    assert!(matches!(moved.reason, Error::RouteChanged));
-    app.scope(moved.proposal.delete())
-        .with(Region("east"))
-        .await??;
+    assert!(matches!(moved.reason, Error::UnsavedChanges));
+    // The caller chooses the scope. A proposal with matching contents is
+    // enough to delete there, regardless of the scope where it was read.
+    let mut proposal = moved.proposal;
+    proposal.name = "West".into();
+    app.scope(proposal.delete()).with(Region("west")).await??;
     assert!(
         app.scope(Country::find("BR"))
-            .with(Region("east"))
+            .with(Region("west"))
             .await??
             .is_none()
     );
     assert_eq!(
         app.scope(Country::require("BR"))
-            .with(Region("west"))
+            .with(Region("east"))
             .await??
             .name,
-        "West"
+        "Home"
     );
     assert_eq!(
         app.scope(Country::require("BR"))
@@ -298,7 +309,7 @@ fn child() -> Test {
 }
 
 // Each role owns a fresh process and connection factory. The deleting
-// process is gone before either writer can recreate the retired identity.
+// process is gone before another writer reuses its retired identity.
 async fn participant(db: Database, dir: &Path, role: &str) -> Test {
     const TABLE: &str = "lifetime_reopened";
     let table = db.named_table::<Country>(TABLE)?;
@@ -319,26 +330,19 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
             let retired = fs::read_to_string(previous)?.parse::<i64>()?;
             assert!(revision(&db, TABLE).await? > retired);
             assert_eq!(Country::require("BR").await?.name, "Reopened");
-            if support::winner(dir)? == "north" {
-                assert!(Country::find("DE").await?.is_none());
-            } else {
-                assert_eq!(Country::require("DE").await?.name, "Edited");
-            }
+            support::winner(dir)?;
+            assert!(Country::find("DE").await?.is_none());
             return Ok(());
         }
         if role == "north" {
             assert!(Country::find("BR").await?.is_none());
             country("BR", "Reopened").upsert().await?;
         }
-        let mut row = Country::require("DE").await?;
+        // Two independent deletes can remove the same row only once.
+        let row = Country::require("DE").await?;
         assert_eq!(row.name, "Race");
         support::ready(dir, role)?;
-        let result = if role == "north" {
-            row.delete().await.map_err(|e| e.reason)
-        } else {
-            row.name = "Edited".into();
-            row.save().await
-        };
+        let result = row.delete().await.map_err(|e| e.reason);
         assert!(
             matches!(result, Ok(()) | Err(Error::Conflict)),
             "{result:?}"

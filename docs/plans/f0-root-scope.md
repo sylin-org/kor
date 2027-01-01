@@ -1,34 +1,24 @@
 # F0 · App and the root scope
 
-[Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Nine founding laws](../../VISION.md#nine-founding-laws)
+[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Ten founding laws](../../VISION.md#ten-founding-laws)
 
 Can a team use Accounting on its own, then put it inside an ERP without changing Accounting or accidentally starting another host?
 
-Each `App` establishes one root scope. The [current library](../../core/kor/README.md) implements F0 and [F1](foundation.md#f1--retain-declarations-and-their-owners). See [what the implementation proved](#what-the-implementation-proved) for the checks and limits.
+The [host builder](../../core/kor/src/lib.rs) establishes one root. The F0 examples used `App::new()`, which now returns an `AppBuilder`. New compositions start with `App::builder()` and use `build()` to obtain the validated `App`. See the [F7.1 record](foundation.md#f71-verification) for discovery and inventory. These are historical experiments. The current work is [paused](delivery.md#working-goal).
 
 ### The first thing an author should try
 
-Under [law eight](../../VISION.md#make-intent-executable-in-practice), start with “run my function” or “reuse Accounting in this app.” Give the author a function or a reusable definition. Show the root and installation path when the question changes to “which Accounting did this call use?” Building a second host must never switch the first caller's active application. The [foundation review](foundation.md#revisit-the-foundation-from-the-call-site) repeats this question with scopes, asynchronous work and independent contributors.
+Can an author call an ordinary function, reuse the same Accounting definition in another host and explain which installation each call used? Try the function directly before adding a host. The [foundation review](foundation.md#revisit-the-foundation-from-the-call-site) repeats this question for asynchronous work and independent contributors.
 
 ### What a nested consumer inherits
 
-An independent author adds a fiscal calendar to Accounting. In a second project, the same team puts Accounting inside an ERP. Why would the ERP author have to know that Invoicing also reads that calendar?
+Imagine Accounting offers a conventional fiscal calendar. An independent contributor supplies a replacement to one installation inside an ERP. An invoice and a report both need the same result. A sibling should still get its own convention. Ask a newcomer to predict both choices, then remove the contribution and compare the outcome. This is a [composition question](../architecture/open-decisions.md) for an outside consumer. The original F0 experiments established ownership and traversal only.
 
-[Open decisions, inherited composition](../architecture/open-decisions.md) gives Accounting responsibility for its calendar convention and the public way to supply another one. F0 provides the owner and path for each installation. [Later stages](foundation.md#open-decisions-across-the-foundation) determine which inputs are visible, who chooses among them and when a caller supplies a value.
-
-Use this as an outside review case. The original F0 tests cover ownership and traversal. The calendar variations below still need an independent consumer.
-
-| Reuse | Evidence to require |
-| --- | --- |
-| F0.0 to F0.3 | Build the ordinary definition and its conventional calendar without an ERP, a calendar extension or a running host. The optional crate adds no obligation when absent. |
-| F0.4 to F0.6 | Add an outside calendar to one Accounting installation. A nested invoice and a report both inherit it through Accounting. Adding the report requires no second registration. A sibling keeps its convention. |
-| F0.7 to F0.9 | Run the same paths in a second host. Check which owner supplied each result, drop either host, then remove the extension. The surviving host keeps its own calendar. The rebuilt host resumes its convention. |
-
-A path identifies a placement in that host. Keep calendar names, priorities and business dates with their author. Adding a new calendar to a running contributor's own inventory should leave the host's installation tree intact. The [review before M0.4](delivery.md#review-before-m04) asks the same question of named stores.
+A path identifies a placement inside one host. The calendar author owns business dates and the meaning of a default. [Later stages](foundation.md#open-decisions-across-the-foundation) explore which inputs are visible, who chooses among them and when a caller supplies a value.
 
 ## F0.0 Portable workspace
 
-At F0.0 the [virtual workspace](../../Cargo.toml) named one [library](../../core/kor/Cargo.toml). Rust 1.89, edition 2024 and resolver 3 match LinqR's baseline. The [crate root](../../core/kor/src/lib.rs) forbids unsafe code. At F0.0 the library exported no operations and had no dependencies. F0.8 added LinqR 0.4.1 for structural inspection.
+At F0.0 the [virtual workspace](../../Cargo.toml) named one [library](../../core/kor/Cargo.toml). Rust 1.89, edition 2024 and resolver 3 match LinqR's baseline. The [crate root](../../core/kor/src/lib.rs) forbids unsafe code. At F0.0 the library exported no operations and had no dependencies. F0.8 added LinqR 0.4.1 for structural inspection. The [later migration](delivery.md#m03d-evidence) moved to 0.4.2.
 
 The first local run used the F0.0 working tree on top of `a8b201f`. The observations in this table describe that initial baseline.
 
@@ -61,38 +51,20 @@ flowchart TD
     Q --> R
 ```
 
-The shortest path to a useful call joins F0.1 and F0.3 at F0.5. Prove that path before generalizing how nested modules participate. F0.4 can proceed alongside installation. F0.7 and F0.8 exercise the same result independently.
-
 ## Work packages
 
-| Step | Needs | Work and exit proof |
-| --- | --- | --- |
-| F0.0 | None | [Verified locally](#f00-portable-workspace). Build the portable library and consume it from a separate project on native Rust and `wasm32-unknown-unknown` without a runtime or drivers. |
-| F0.1 | F0.0 | Construct, move and drop two empty hosts in one process in either order. Each `App::new()` establishes its own root without asking for a name or starting work. F0.5 makes that ownership observable through a value. |
-| F0.2 | F0.0 | Start with a value such as `struct Caption(String)` and a function that borrows it. Move it into an ordinary Rust owner. Keep this direct version for comparison. Require no `Clone`, serialization, query derive or framework lifecycle method on the value. |
-| F0.3 | F0.2 | Supply the value from a reusable definition. Try an ordinary function or factory first. Produce two fresh contributions using the same definition. Neither can capture an implicit current application. Record any need for a framework type or trait. |
-| F0.4 | F0.3 | Compose two children and place that composition inside another. Do this before creating any app. Preserve parentage and ownership through moves. Constructing the tree must not create any scope. |
-| F0.5 | F0.1, F0.3 | Install one contribution. Borrow its value in a synchronous call, end the borrow and move the app. Repeat the call. The same host still owns the value. An unrelated app cannot resolve it by type or name. |
-| F0.6 | F0.4, F0.5 | Install the nested composition through the same public operation. Verify the path through the enclosing modules. All descendants inherit the root scope by default. |
-| F0.7 | F0.6 | Run the two-host cases below in both construction and destruction orders. Show that identical definitions and paths in separate apps have independent owners. |
-| F0.8 | F0.6 | Expose a read-only description of the installed structure. Query it with LinqR and compare it with direct traversal. Inspection must leave the caller's current scope unchanged and create no live observation. |
-| F0.9 | F0.7, F0.8 | Remove the example modules. Re-run the retained cases with unrelated Rust values through the same public surface. Account for each remaining abstraction by the specific failure that returns without it. Compare the result with F0.2. |
+F0.1 and F0.3 met at installation in F0.5. One experiment built a nested definition before creating a host. Another borrowed an installed value, moved the host once that borrow ended and borrowed the value again. F0.6 joined the two. F0.7 checked ownership across two hosts. F0.8 introduced a detached query and F0.9 replaced the domain types with standard library values.
 
 ## Two hosts, one definition
 
-Use the [Accounting example](../architecture/capability-graph.md#app-establishes-the-root-scope). Give the two installations different caption values through ordinary Rust construction. The labels below help a reader follow the paths. KoR can distinguish owners through ordinary Rust ownership without requiring global IDs or inferring names from local variables.
+The [composition cases](../../core/kor/tests/composition.rs) gave the two installations different captions through ordinary Rust construction. These names describe the example. The actual paths use child positions.
 
 | Installation path | Depth | Effective scope | Example value |
 | --- | ---: | --- | --- |
 | `standalone / Accounting / Invoicing` | 2 | `standalone` root | `Invoice` |
 | `suite / ERP / Accounting / Invoicing` | 3 | `suite` root | `Sales invoice` |
 
-Exercise these cases through public operations. A synchronous borrow is enough to test the relationship. Leave the mechanism for carrying context across `await` to F7.
-
-1. **Construction during a call.** While working in the first app, create and inspect the second. Read the first caption again. Any change exposes an implicit switch to the most recently constructed host.
-2. **Deliberate entry.** From the first call, invoke the second installation. It sees its own caption. Return an error from the inner operation. The outer call still sees the first caption. Repeat with a successful return.
-3. **Regrouping.** Install Accounting directly and under a wrapper in separate runs. In each run compare the effective scope of Invoicing to its own host's root. The path grows by one level while the scope remains the root. Counting roots alone would miss an unnecessary child scope.
-4. **Release.** Drop one host and use the other. Check that each owned value drops once with its owner. Rebuild the first app using the same names. Nothing from the prior installation should reappear.
+An inner call could fail or succeed without changing the outer caption. Moving Accounting under a wrapper increased the path depth by one and kept the same root. Releasing either host dropped each of its values once. A new host could reuse the path without recovering the previous value.
 
 ## First structural question
 
