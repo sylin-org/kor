@@ -118,7 +118,9 @@ impl Placement {
             owner.has_tenant(),
             "library, size, checksum, payload",
         );
-        let rows = db.run(move |s| s.query(&sql, &key)).await?;
+        let rows = db
+            .session(crate::Access::ReadOnly, move |s| s.query(&sql, &key))
+            .await?;
         let mut rows = rows.into_iter();
         let Some(row) = rows.next() else {
             return Err(Refusal::Unavailable);

@@ -22,6 +22,35 @@ pub fn content_fields<T: HasKey>() -> Vec<FieldId> {
     Vec::new()
 }
 
+/// Optional administration on one configured mapping. Verification
+/// does not imply the ability to change the installed contract.
+pub trait Catalog<T: HasKey>: Send + Sync {
+    fn verify<'a>(
+        &'a self,
+        partition: &'a Partition,
+        policy: &'a linqr::policy::Policy<T>,
+    ) -> BoxFuture<'a, Result<(), Error>>;
+
+    fn change_rules<'a>(
+        &'a self,
+        _partition: &'a Partition,
+        _old: &'a linqr::policy::Policy<T>,
+        _new: &'a linqr::policy::Policy<T>,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async { Err(Error::IncompleteCoverage) })
+    }
+}
+
+/// Use the host's complete rules when inside a host. Only standalone
+/// administration may fall back to a model's own declaration.
+pub fn installed_rules<T: HasKey>()
+-> Result<Option<std::sync::Arc<linqr::policy::Policy<T>>>, crate::AccessError> {
+    match crate::rules::<T>() {
+        Err(crate::AccessError::Scope(kor::ScopeError::Outside)) => Ok(None),
+        rules => rules.map(Some),
+    }
+}
+
 /// Fields declared individually unique within the selected tenant.
 /// The provider chooses how to enforce this requirement across writers.
 pub fn unique_fields<T: HasKey>() -> impl Iterator<Item = &'static linqr::entity::ColumnDef> {

@@ -70,7 +70,11 @@ impl Placement {
         }
         let model = model.to_owned();
         let dialect = db.dialect();
-        let owner = db.run(move |s| namespace(s, dialect, &model)).await?;
+        let owner = db
+            .session(crate::Access::ReadOnly, move |s| {
+                namespace(s, dialect, &model)
+            })
+            .await?;
         Ok(Some(lib.access(owner).await.map_err(storage_error)?))
     }
 }
@@ -82,7 +86,7 @@ impl<T: HasKey> Table<T> {
     where
         T: kor_data::Entity,
     {
-        self.reclaim_with(&T::model_policy()?).await
+        self.reclaim_with(&*self.effective_policy()?).await
     }
 
     /// Check the installed rules before retiring any references.
@@ -96,7 +100,8 @@ impl<T: HasKey> Table<T> {
     where
         T: kor_data::Entity,
     {
-        self.reclaim_from_with(library, &T::model_policy()?).await
+        self.reclaim_from_with(library, &*self.effective_policy()?)
+            .await
     }
 
     /// Verify the active policy before collecting an earlier placement.
@@ -114,7 +119,8 @@ impl<T: HasKey> Table<T> {
         previous: Option<&Library>,
     ) -> Result<usize, Error> {
         let required = self.requirements(policy)?;
-        let model = self.layout.clone();
+        let model = self.effective_layout()?;
+        let work = self.work_layout()?;
         let layout = self.content_layout()?.ok_or(Error::Unsupported)?;
         let dialect = self.db.dialect();
         let mut libraries = HashMap::new();
@@ -148,7 +154,12 @@ impl<T: HasKey> Table<T> {
             return Err(Error::Unsupported);
         }
         let name = model.name.clone();
-        let owner = self.db.run(move |s| namespace(s, dialect, &name)).await?;
+        let owner = self
+            .db
+            .session(crate::Access::ReadOnly, move |s| {
+                namespace(s, dialect, &name)
+            })
+            .await?;
         let mut guards = Vec::new();
         for (key, lib) in libraries {
             guards.push((
@@ -160,14 +171,14 @@ impl<T: HasKey> Table<T> {
         let retired = previous.is_some();
         let guards = self
             .db
-            .in_transaction(barrier(dialect)?, move |s| {
+            .in_transaction(barrier(dialect)?, crate::Access::ReadWrite, move |s| {
                 // A process may lose its file guard while PostgreSQL is still
                 // completing its last COMMIT. Drain that session as well.
                 contract::drain(s, dialect, &model.name, &required)?;
                 if namespace(s, dialect, &model.name)? != owner {
                     return Err(Error::Incompatible);
                 }
-                model.verify(s)?;
+                model.verify_all(s, work.as_slice())?;
                 layout.verify(s)?;
                 if !retired {
                     for place in &placements {

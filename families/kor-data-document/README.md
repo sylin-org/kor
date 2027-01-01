@@ -2,7 +2,11 @@
 
 An ordinary collection stores the model and its revision. With [contributed scope keys](../../poc/0/document/tests/partitions.rs), a customer can share a collection or have a separate one. A branch key can still distinguish documents within either collection. Native managed counts currently run on the [SQL family](../../poc/0/relational/tests/count.rs).
 
-`collection.ensure().await?` uses the model’s own declarations. Use `ensure_with(&policy)` for the complete policy assembled by a host that adds rules. [The MongoDB cases](../../poc/0/document/tests/embedded.rs) check a local invariant, an optional draft and a view that selects just one of its fields.
+Inside an application, `collection.ensure().await?` uses the host's scope declarations and assembled policy. Outside an application it uses the model's declarations. Use `ensure_with(&policy)` for an explicit policy. [The MongoDB cases](../../poc/0/document/tests/embedded.rs) check a local invariant, an optional draft and a view that selects just one of its fields.
+
+An owner can [inspect the collection](../../poc/0/document/tests/partitions.rs) without supplying a member's identity. `collection.verify().await?` checks the physical layout and indexes. `collection.verify_with(&policy).await?` also compares the installed writer requirements. Both leave missing collections and missing contracts alone. A partition such as `partition("archive")` selects a different collection. It does not enable retention.
+
+For configured locations use `databases.verify::<Page>().await?` in the app scope. A conditional name needs a specific selection. For example, `databases.at(store).key("tenant", "C").key("branch", "East").verify::<Page>().await?` checks one such mapping. Supplying those coordinates for inspection gives no access to the documents.
 
 An article can have a draft. The draft belongs to the article and has no ID of its own.
 
@@ -35,6 +39,6 @@ Managed reads and writes reject retention before opening a session. This family 
 
 ## Contribute a provider
 
-Implement `Provider` and pass it to `Database::new`. The family submits a complete compiled pipeline for a read and the expected writer requirement for a save. A provider handles its native values, schema checks, conditional update and commit. The current boundary runs synchronous native operations on a blocking worker. Applications await the same `Record` methods as on other families.
+Implement `Provider` and pass it to `Database::new`. Implement `verify` as a passive check. The owner can ask `make_available` to run the same `ensure` as authorized first use, followed by `verify`. An incompatible collection requires a separate decision. The family submits a complete compiled pipeline for a read and the expected writer requirement for a save. A provider handles its native values, schema checks, conditional update and commit. The current boundary runs synchronous native operations on a blocking worker. Applications await the same `Record` methods as on other families.
 
 See [the MongoDB adapter](../../adapters/kor-data-mongodb/README.md) and [the outside checks](../../poc/0/document/README.md). This family has no SQL dependency. Its current scope is a single managed collection per operation.

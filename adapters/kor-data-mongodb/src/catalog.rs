@@ -70,6 +70,29 @@ pub(super) fn contract(layout: &Layout, required: &Requirement) -> Result<Docume
     Ok(doc! {"_id":&layout.name,"schema":&layout.fingerprint,"unique":&layout.unique,"rule":rule})
 }
 
+fn installed(db: &Database, layout: &Layout) -> Result<Option<Document>, Error> {
+    db.collection::<Document>(WRITERS)
+        .find_one(doc! {"_id": &layout.name})
+        .run()
+        .map_err(driver)
+}
+
+/// Inspect both declarations without entering the creation path. MongoDB
+/// lists validators and indexes separately. Writes recheck their own rules.
+pub(super) fn inspect(
+    db: &Database,
+    layout: &Layout,
+    required: Option<&Requirement>,
+) -> Result<(), Error> {
+    verify(db, layout)?;
+    if let Some(required) = required
+        && installed(db, layout)? != Some(contract(layout, required)?)
+    {
+        return Err(Error::Incompatible);
+    }
+    Ok(())
+}
+
 pub(super) fn ensure(
     db: &Database,
     layout: &Layout,
@@ -78,12 +101,7 @@ pub(super) fn ensure(
     let spec = validator(layout)?;
     let proposal = contract(layout, required)?;
     let collection = db.collection::<Document>(&layout.name);
-    let writers = db.collection::<Document>(WRITERS);
-    let installed = writers
-        .find_one(doc! {"_id":&layout.name})
-        .run()
-        .map_err(driver)?;
-    let change = if let Some(old) = installed {
+    let change = if let Some(old) = installed(db, layout)? {
         if old != proposal {
             return Err(Error::Incompatible);
         }
@@ -118,7 +136,10 @@ pub(super) fn ensure(
             return Err(Error::Incompatible);
         }
         verify(db, layout)?;
-        writers.insert_one(proposal).run().map_err(driver)?;
+        db.collection::<Document>(WRITERS)
+            .insert_one(proposal)
+            .run()
+            .map_err(driver)?;
         return Ok(SchemaChange::Created);
     };
     verify(db, layout)?;

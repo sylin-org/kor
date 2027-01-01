@@ -26,9 +26,16 @@ fn the_installed_writer_checks_parameters_and_rejects_earlier_hosts() -> Test {
         };
         let installed = forbid("Reserved")?;
         let different = forbid("Held")?;
+        assert_eq!(model()?.verify().await, Err(ProviderError::Schema));
         assert_eq!(
             model()?.ensure_with(&installed).await?,
             SchemaChange::Created
+        );
+        model()?.verify().await?;
+        model()?.verify_with(&installed).await?;
+        assert_eq!(
+            model()?.verify_with(&different).await,
+            Err(ProviderError::Incompatible)
         );
         assert_eq!(
             model()?.ensure_with(&installed).await?,
@@ -89,6 +96,10 @@ fn removing_a_required_index_or_validator_closes_the_binding() -> Test {
         .drop_index(email.options.unwrap().name.unwrap())
         .run()?;
     assert_eq!(
+        block_on(db.named_collection::<Customer>("customers")?.verify()),
+        Err(ProviderError::Schema)
+    );
+    assert_eq!(
         block_on(db.named_collection::<Customer>("customers")?.ensure()),
         Err(ProviderError::Schema)
     );
@@ -107,6 +118,10 @@ fn removing_a_required_index_or_validator_closes_the_binding() -> Test {
     native
         .run_command(doc! {"collMod":"tasks","validationLevel":"off"})
         .run()?;
+    assert_eq!(
+        block_on(db.named_collection::<Todo>("tasks")?.verify()),
+        Err(ProviderError::Schema)
+    );
     let refused = block_on(reader.scope(Todo::records().all()))?
         .err()
         .unwrap();

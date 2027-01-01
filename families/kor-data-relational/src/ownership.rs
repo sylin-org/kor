@@ -26,7 +26,7 @@ impl Database {
         };
         let mut assigned = self.clone();
         assigned.owner = Some(token.as_str().into());
-        self.transaction(move |session| {
+        self.provision(move |session| {
             if !session.query(check, &[])?.is_empty() {
                 return Err(Error::Incompatible);
             }

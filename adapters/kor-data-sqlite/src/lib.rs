@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use kor_data_relational::{Adapter, Column, Database, Dialect, Error, Session, Settings, Value};
+use kor_data_relational::{
+    Access, Adapter, Column, Database, Dialect, Error, Session, Settings, Value,
+};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, ffi, params_from_iter};
 
@@ -35,9 +37,13 @@ pub fn sqlite(path: impl Into<PathBuf>) -> Database {
     } else {
         std::path::absolute(path).map_err(|_| Error::Unavailable)
     };
-    Database::new(Dialect::SqliteHeadless, move || {
+    Database::with_access(Dialect::SqliteHeadless, move |access| {
         let path = path.as_ref().map_err(Clone::clone)?;
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+        let flags = match access {
+            Access::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY,
+            Access::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,
+            Access::Provision => OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        };
         let db = Connection::open_with_flags(path, flags).map_err(failure)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(failure)?;
         db.pragma_update(None, "foreign_keys", true)

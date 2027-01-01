@@ -87,6 +87,11 @@ fn driver(error: mongodb::error::Error) -> Error {
 
 impl Provider for Mongo {
     const DIALECT: DocDialect = DocDialect::MONGODB;
+
+    fn verify(&self, layout: &Layout, required: Option<&Requirement>) -> Result<(), Error> {
+        catalog::inspect(&self.client()?.database(&self.name), layout, required)
+    }
+
     fn ensure(&self, layout: &Layout, required: &Requirement) -> Result<SchemaChange, Error> {
         catalog::ensure(&self.client()?.database(&self.name), layout, required)
     }

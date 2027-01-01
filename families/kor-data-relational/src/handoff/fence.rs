@@ -69,7 +69,7 @@ fn inventory(
         _ => return Err(Error::Incompatible),
     };
     if entries.len() != bindings.len() {
-        return Err(Error::Incompatible);
+        return Err(Error::IncompleteCoverage);
     }
     for b in bindings {
         let (layout, expected) = if direction == OUT {
@@ -77,10 +77,10 @@ fn inventory(
         } else {
             (&b.target, &b.required)
         };
-        layout.verify(session)?;
         let Some(actual) = entries.remove(&layout.name) else {
-            return Err(Error::Incompatible);
+            return Err(Error::IncompleteCoverage);
         };
+        layout.verify(session)?;
         if !match blocked {
             Some(id) => actual == inactive(direction, id, expected),
             None => actual == *expected,
@@ -113,15 +113,21 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
         })
         .await?;
     let tables = plan.clone();
-    let id = plan
-        .to
-        .transaction(move |s| {
-            if let Some(id) = prior {
+    if let Some(id) = prior {
+        // A retry must find the reservation. It cannot create a new target.
+        return plan
+            .to
+            .snapshot(move |s| {
                 if inventory(s, &tables.bindings, IN)? != Some(id) {
                     return Err(Error::Incompatible);
                 }
-                return Ok(id);
-            }
+                Ok(id)
+            })
+            .await;
+    }
+    let id = plan
+        .to
+        .provision(move |s| {
             // An active source always needs a fresh target. It must never be
             // able to claim another transfer's reserved destination.
             if !s.columns("__kor_writers")?.is_empty() {
@@ -143,28 +149,26 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
             Ok(id)
         })
         .await?;
-    if prior.is_none() {
-        let tables = plan.clone();
-        plan.from
-            .transaction(move |s| {
-                if inventory(s, &tables.bindings, OUT)?.is_some() {
-                    return Err(Error::Incompatible);
-                }
-                // Existing writes hold a shared lock on their requirement.
-                // Replacing every requirement waits for these writers to finish.
-                for b in &tables.bindings {
-                    contract::change(
-                        s,
-                        from,
-                        &b.source.name,
-                        b.original.clone(),
-                        inactive(OUT, id, &b.original),
-                    )?;
-                }
-                mark(s, from, OUT, id)
-            })
-            .await?;
-    }
+    let tables = plan.clone();
+    plan.from
+        .transaction(move |s| {
+            if inventory(s, &tables.bindings, OUT)?.is_some() {
+                return Err(Error::Incompatible);
+            }
+            // Existing writes hold a shared lock on their requirement.
+            // Replacing every requirement waits for these writers to finish.
+            for b in &tables.bindings {
+                contract::change(
+                    s,
+                    from,
+                    &b.source.name,
+                    b.original.clone(),
+                    inactive(OUT, id, &b.original),
+                )?;
+            }
+            mark(s, from, OUT, id)
+        })
+        .await?;
     Ok(id)
 }
 

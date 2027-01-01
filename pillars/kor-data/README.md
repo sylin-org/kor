@@ -25,6 +25,24 @@ A provider describes how to use a location. Adding it alone opens no connection.
 
 An owner can inspect `app.run(Databases::providers)?` and `app.run(Databases::stores)?`, then [add a location, set a default or retire a name](../../poc/0/databases/tests/choice.rs). Use `Store::new(name)` for names read at runtime. An operation holds its selected binding through completion. A retired name stays unavailable in that host, even if it was the default. A change of destination refuses a tracked edit. Durable assignments still need their owner's placement contribution.
 
+## Make storage available
+
+An application can wait for the first operation. An owner can also prepare one location before inviting users. Use the same host and the same model in both cases.
+
+```rust,ignore
+use kor_data::{Databases, Store};
+
+let db = app.run(|db: &Databases| db.clone())?;
+let home = db.at(Store::named("sqlite"));
+app.scope(home.make_available::<Todo>()).await??;
+```
+
+[Preparation](../../poc/0/databases/tests/choice.rs) shares the first-use work for that location, model and partition. With `.create_if_missing()`, SQLite can create a file, SQL can install a missing table in the selected database and MongoDB can create a managed collection. The PostgreSQL database must already exist. Without the grant, the adapter checks existing storage. Every request checks the result. If a prepared binding loses its storage, this host reports the failure. It will not replace it with an empty store or try the default.
+
+Use `home.verify::<Todo>()` for inspection alone, even when creation is allowed. Use `db.verify::<Todo>()` to check the current partition on every active location in one inventory snapshot. An error identifies the location. These operations run in the app scope so the adapter sees the same declarations and rules as a save.
+
+A [placement that depends on the caller](../../poc/0/databases/tests/containers.rs) needs an explicit address. Supply every declared coordinate with `.key("branch", "east")` and its peers. The address selects the table or collection. It grants no membership or row access. Missing coverage fails. On SQL, `home.change_rules(&next)` changes the contract for the entire selected table, including every region sharing it. Each change checks the running host's old rules. It leaves other tables and the running host's declarations alone.
+
 ## Combine rules
 
 An application can collect checks from several authors without asking them to edit the model. A supplier returns an ordinary LinqR `Policy<T>`. The application chooses the models it manages and which declarations to install.

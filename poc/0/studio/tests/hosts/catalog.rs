@@ -4,7 +4,7 @@ use kor::{App, AppBuilder, LinqSource};
 use kor_data::{Manage, Record, rules};
 use kor_marketing::Campaign;
 use kor_media::library::{Artwork, ArtworkId};
-use relational::{Column, Database, Error, SchemaChange, Session, Value};
+use relational::{Column, Database, Dialect, Error, SchemaChange, Session, Value};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -129,7 +129,13 @@ async fn prepare(
 
     // This host explicitly approves creation. A normal open only verifies.
     let rules = app.run(rules::<Artwork>)??;
-    assert_eq!(catalog.verify_with(&rules).await, Err(Error::Schema));
+    // SQLite starts without a file. PostgreSQL starts with an empty database.
+    let missing = match db.dialect() {
+        Dialect::SqliteHeadless => Error::Unavailable,
+        Dialect::Postgres => Error::Schema,
+        _ => unreachable!(),
+    };
+    assert_eq!(catalog.verify_with(&rules).await, Err(missing));
     assert_eq!(catalog.ensure_with(&rules).await?, SchemaChange::Created);
     catalog.verify_with(&rules).await?;
     assert!(opens.load(Ordering::Relaxed) > 0);

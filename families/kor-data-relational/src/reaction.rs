@@ -47,7 +47,11 @@ impl<T: HasKey> Table<T> {
     where
         T: kor_data::Entity,
     {
-        let mut next = destination.named_table::<T>(self.name())?;
+        let mut next = if self.fixed {
+            destination.named_table::<T>(self.name())?
+        } else {
+            destination.table::<T>()?
+        };
         for r in &self.reactions {
             next = next.with(Reaction {
                 name: r.name.clone(),

@@ -63,7 +63,7 @@ let policy = app.run(rules::<Artwork>)??;
 catalog.verify_with(&policy).await?;
 ```
 
-Building and inspecting the app open no database sessions. Verification opens the database, checks the layout and compares the installed writer requirements. On a new SQLite path this can create an empty file. If an operator approves creation, `catalog.ensure_with(&policy).await?` can install a missing table. A failed check leaves provisioning or migration up to the host. Each save rechecks the writer contract.
+Building and inspecting the app open no database sessions. Verification opens the database, checks the layout and compares the installed writer requirements. A missing SQLite file stays absent and returns `Unavailable`. A missing table in a reachable database returns `Schema`. If an operator approves creation, `catalog.ensure_with(&policy).await?` can install a missing table. A failed check leaves provisioning or migration up to the host. Each save rechecks the writer contract.
 
 The examples use inline bytes. For external storage the host also chooses the field, such as `|a| a.image.bytes`, and the libraries. [Changing the library behind a name](../marketing/tests/approval.rs) can leave every column intact and still invalidate the writer. Discovery does not grant access to a model, start inference or publish the page.
 

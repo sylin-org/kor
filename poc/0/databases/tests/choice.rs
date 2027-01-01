@@ -227,6 +227,106 @@ fn a_bad_change_leaves_the_working_choice_intact() -> Test {
 }
 
 #[test]
+fn prepare_one_location_without_writing_a_record() -> Test {
+    let dir = p1_relational::scratch()?;
+    let path = dir.path().join("home.sqlite");
+    let away = dir.path().join("away.sqlite");
+    let limited = kor::app!(using = [manage::<Todo>()])?
+        .with(Database::new("sqlite", path.to_string_lossy().into_owned()).named(HOME))
+        .build()?;
+    let permitted = kor::app!(using = [manage::<Todo>()])?
+        .with(sqlite(&path).named(HOME))
+        .with(sqlite(&away).named(AWAY))
+        .default_store(AWAY)
+        .build()?;
+    let db = permitted.run(|db: &Databases| db.clone())?;
+    let existing = limited.run(|db: &Databases| db.clone())?;
+    let item = todo("First");
+    let id = item.id;
+    block_on(async {
+        assert!(
+            limited
+                .scope(existing.at(HOME).make_available::<Todo>())
+                .await?
+                .is_err()
+        );
+        assert!(limited.scope(Todo::find(id)).await?.is_err());
+        assert!(limited.scope(todo("Denied").save()).await?.is_err());
+        assert!(
+            !path.exists(),
+            "an operation created a file without permission"
+        );
+        assert!(
+            permitted
+                .scope(db.at(HOME).verify::<Todo>())
+                .await?
+                .is_err()
+        );
+        assert!(!path.exists(), "verification provisioned storage");
+
+        permitted
+            .scope(db.at(HOME).make_available::<Todo>())
+            .await?
+            .expect("preparation did not create the requested mapping");
+        assert!(path.is_file(), "the adapter did not prepare storage");
+        limited
+            .scope(existing.at(HOME).make_available::<Todo>())
+            .await??;
+        assert!(limited.scope(Todo::find(id)).await??.is_none());
+        permitted.scope(item.save()).with(HOME).await??;
+        permitted
+            .scope(db.at(HOME).make_available::<Todo>())
+            .await??;
+        assert_eq!(limited.scope(Todo::require(id)).await??.title, "First");
+        assert!(
+            !away.exists(),
+            "prepared the default instead of the requested location"
+        );
+        std::fs::rename(&path, dir.path().join("backup.sqlite"))?;
+        assert!(
+            permitted
+                .scope(db.at(HOME).make_available::<Todo>())
+                .await?
+                .is_err(),
+            "recreated storage after a successful preparation"
+        );
+        assert!(!path.exists());
+        Ok(())
+    })
+}
+
+#[test]
+fn preparation_can_retry_and_share_a_first_save() -> Test {
+    let dir = p1_relational::scratch()?;
+    let root = dir.path().join("volume");
+    let path = root.join("todos.sqlite");
+    let app = kor::app!(using = [manage::<Todo>()])?
+        .with(sqlite(&path).named(HOME))
+        .build()?;
+    let db = app.run(|db: &Databases| db.clone())?;
+    let prepare = || block_on(app.scope(db.at(HOME).make_available::<Todo>())).unwrap();
+    assert!(prepare().is_err());
+    assert!(!root.exists(), "the adapter created the missing volume");
+
+    std::fs::create_dir(&root)?;
+    let start = std::sync::Barrier::new(2);
+    let id = std::thread::scope(|threads| {
+        let owner = threads.spawn(|| {
+            start.wait();
+            prepare().unwrap();
+        });
+        start.wait();
+        let saved = block_on(app.scope(todo("On arrival").save()))
+            .unwrap()
+            .unwrap();
+        owner.join().unwrap();
+        saved.id
+    });
+    assert_eq!(block_on(app.scope(Todo::require(id)))??.title, "On arrival");
+    Ok(())
+}
+
+#[test]
 fn concurrent_first_uses_provision_once_for_the_binding() -> Test {
     let dir = p1_relational::scratch()?;
     let path = dir.path().join("original.sqlite");

@@ -17,6 +17,7 @@ use std::sync::Arc;
 struct Move {
     model: Arc<Layout>,
     content: Layout,
+    work: Option<Layout>,
     dialect: Dialect,
     from: Placement,
     to: Placement,
@@ -41,7 +42,7 @@ impl<T: HasKey> Table<T> {
     where
         T: kor_data::Entity,
     {
-        self.relocate_with(next, &T::model_policy()?).await
+        self.relocate_with(next, &*self.effective_policy()?).await
     }
 
     /// Keep the installed write rules while moving one field.
@@ -85,7 +86,8 @@ impl<T: HasKey> Table<T> {
             return Err(Error::Unsupported);
         }
         let plan = Arc::new(Move {
-            model: self.layout.clone(),
+            model: self.effective_layout()?,
+            work: self.work_layout()?,
             content: self.content_layout()?.ok_or(Error::Unsupported)?,
             dialect: self.db.dialect(),
             from: from.clone(),
@@ -104,7 +106,7 @@ impl<T: HasKey> Table<T> {
         let begin = super::maintenance::barrier(plan.dialect)?;
         let (count, _pins) = self
             .db
-            .in_transaction(begin, move |s| {
+            .in_transaction(begin, crate::Access::ReadWrite, move |s| {
                 let count = plan.switch(s, snapshot)?;
                 Ok((count, (source, target)))
             })
@@ -159,14 +161,8 @@ impl Move {
     }
 
     fn read(&self, s: &mut dyn Session) -> Result<Snapshot, Error> {
-        self.model.verify(s)?;
-        self.content.verify(s)?;
-        let required = format!(
-            "SELECT required FROM __kor_writers WHERE model={}",
-            slot(self.dialect, 0)
-        );
-        let contract = s.query(&required, &[Value::Text(self.model.name.clone())])?;
-        if contract != [vec![Value::Bytes(self.previous.clone())]] {
+        self.verify_layout(s)?;
+        if contract::inspect(s, self.dialect, &self.model.name)? != self.previous {
             return Err(Error::Incompatible);
         }
         let owners = self.owners(s)?;
@@ -205,7 +201,13 @@ impl Move {
         })
     }
 
+    fn verify_layout(&self, s: &mut dyn Session) -> Result<(), Error> {
+        self.model.verify_all(s, self.work.as_slice())?;
+        self.content.verify(s)
+    }
+
     fn switch(&self, s: &mut dyn Session, snapshot: Snapshot) -> Result<usize, Error> {
+        self.verify_layout(s)?;
         contract::change(
             s,
             self.dialect,

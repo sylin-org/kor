@@ -3,15 +3,17 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, rules};
-use kor_data_relational::{Database, Error as SqlError, SchemaChange};
-use linqr::{guard::Permit, policy::Policy};
-use p1_archive::{ArchiveRecord, Restore, archive};
+use kor_data::{Error, Manage, Record, Tracked, rules, save_together};
+use kor_data_relational::{Audit, Database, Error as SqlError, SchemaChange};
+use linqr::{Under, guard::Permit, policy::Policy};
+use p1_archive::{Archive, ArchiveRecord, InspectArchive, Restore, archive};
 use p1_branches::{Account, Directory, branches};
 use p1_staffing::{Agent, Ticket, staffing};
 use std::{num::NonZeroUsize, sync::Arc};
 
-type Test = Result<(), Box<dyn std::error::Error>>;
+mod observe;
+
+type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 #[cfg(feature = "sqlite")]
 #[test]
@@ -41,79 +43,305 @@ async fn contract(db: Database) -> Test {
     parent_only_writer(&db).await?;
 
     let db = db.keys_per_query(NonZeroUsize::MIN);
+    group_contract(&db).await?;
+    for (name, scoped, retained) in [
+        ("ordinary", false, false),
+        ("branches", true, false),
+        ("bin", false, true),
+        ("branch_bin", true, true),
+    ] {
+        exercise(&db, name, scoped, retained).await?;
+    }
+    Ok(())
+}
+
+async fn exercise(db: &Database, name: &str, scoped: bool, retained: bool) -> Test {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let sessions = Arc::new(AtomicUsize::new(0));
+    let count = sessions.clone();
+    let db = db.clone().wrap_sessions(move |real| {
+        count.fetch_add(1, SeqCst);
+        observe::Observed(real)
+    });
     let pair = || -> Result<_, Box<dyn std::error::Error>> {
-        Ok(db
-            .named_table::<Agent>("branch_bin_agents")?
-            .related(db.named_table::<Ticket>("branch_bin_tickets")?, staffing()?)?)
+        Ok(db.named_table::<Agent>(format!("{name}_agents"))?.related(
+            db.named_table::<Ticket>(format!("{name}_tickets"))?,
+            staffing()?,
+        )?)
     };
     let (agents, tickets) = pair()?.into_tables();
     let (agents, tickets) = (Arc::new(agents), Arc::new(tickets));
+    let desk = || {
+        let mut app = App::builder()
+            .store_shared(agents.clone())
+            .store_shared(tickets.clone());
+        if scoped {
+            app = app.with(branches::<Agent>()).with(branches::<Ticket>());
+        }
+        if retained {
+            app = app.with(archive::<Agent>()).with(archive::<Ticket>());
+        }
+        app
+    };
+    let app = desk().build()?;
+    let team = Directory::new([("Sam", "East"), ("Jo", "West")]);
+    let east = team.membership("Sam", "East").unwrap();
+    let account = Account("Desk".into());
+    let old = app.run(rules::<Ticket>)??;
+    let next = Policy::<Ticket>::new().must("reserved", "Choose another subject", |t| {
+        t.subject != "Reserved"
+    })?;
+
+    // No account, branch membership or bin inspection grant during administration.
+    app.scope(async {
+        if scoped {
+            assert!(matches!(
+                Ticket::records().count().await,
+                Err(Error::Scope(_))
+            ));
+        }
+        assert_eq!(tickets.verify().await, Err(SqlError::Schema));
+        assert_eq!(
+            agents.ensure_related(&tickets).await?,
+            SchemaChange::Created
+        );
+        let before = sessions.load(SeqCst);
+        agents.verify().await?;
+        assert_eq!(sessions.load(SeqCst) - before, 1);
+        agents.verify_with(rules::<Agent>()?.as_ref()).await?;
+        assert_eq!(sessions.load(SeqCst) - before, 2);
+        tickets.verify_with(&old).await?;
+        assert_eq!(
+            tickets.verify_with(&next).await,
+            Err(SqlError::Incompatible)
+        );
+        Test::Ok(())
+    })
+    .await??;
+
+    let west = ticket("A west", None);
+    let west_id = west.id;
+    if scoped {
+        app.scope(west.save())
+            .with(account.clone())
+            .with(team.membership("Jo", "West").unwrap())
+            .await??;
+    }
+    let (mut edit, pending) = app
+        .scope(serve(west_id, retained))
+        .with(account.clone())
+        .with(east.clone())
+        .await??;
+
+    app.scope(async {
+        assert_eq!(pair()?.audit().await?, Audit::default());
+        tickets.change_rules(&old, &next).await?;
+        assert_eq!(
+            tickets.change_rules(&old, &next).await,
+            Err(SqlError::Incompatible)
+        );
+        assert_eq!(tickets.verify_with(&old).await, Err(SqlError::Incompatible));
+        tickets.verify_with(&next).await?;
+        Test::Ok(())
+    })
+    .await??;
+
+    let filed_id = pending.as_ref().map(|filed| filed.id);
+    // The old host must fail even for an edit that satisfies the new rule.
+    app.scope(async {
+        edit.subject = "Allowed".into();
+        assert!(matches!(edit.save().await, Err(Error::Incompatible)));
+        if let Some(filed) = pending {
+            let refusal = filed.restore().await.unwrap_err();
+            assert!(matches!(refusal.reason, Error::Incompatible));
+        }
+        Test::Ok(())
+    })
+    .with(account.clone())
+    .with(east.clone())
+    .with(Restore)
+    .await??;
+
+    let revised = desk().with(next).build()?;
+    assert_eq!(
+        revised.scope(agents.ensure_related(&tickets)).await??,
+        SchemaChange::Unchanged
+    );
+    revised
+        .scope(async {
+            let mut current = Ticket::require(edit.id).await?;
+            assert_eq!(current.subject, "Edited");
+            current.subject = "Reserved".into();
+            assert!(
+                matches!(current.save().await, Err(Error::Rejected(codes)) if codes == ["reserved"])
+            );
+            if let Some(id) = filed_id {
+                let archived = Ticket::archived().find(id).await?.unwrap();
+                let restored = archived.restore().await?;
+                assert!(!restored.is_archived());
+                assert_eq!(Ticket::require(id).await?.subject, "B filed");
+            }
+            Test::Ok(())
+        })
+        .with(account)
+        .with(east)
+        .with(InspectArchive)
+        .with(Restore)
+        .await??;
+    assert_eq!(revised.scope(pair()?.audit()).await??, Audit::default());
+    Ok(())
+}
+
+async fn serve(
+    west_id: Id<Ticket>,
+    retained: bool,
+) -> Test<(Tracked<Ticket>, Option<Tracked<Ticket>>)> {
+    let mut agent = new!(Agent {
+        name: "Sam".into(),
+        capacity: 2
+    })
+    .save()
+    .await?;
+    let filed = ticket("B filed", Some(agent.id));
+    let filed_id = filed.id;
+    let pending = if retained {
+        Some(filed.save().await?.archive().await?)
+    } else {
+        None
+    };
+    let private = ticket("C private", Some(agent.id)).save().await?;
+    let visible = ticket("D visible", Some(agent.id)).save().await?;
+    let last = ticket("E last", None).save().await?;
+
+    // A, B and C must each disappear before pagination. One key per
+    // statement makes the batch exercise every restriction repeatedly.
+    let permit = Permit::from(Ticket::rule(|t| t.subject != "C private"));
+    let live = || Ticket::records().under(&permit);
+    assert_eq!(live().count().await?, 2, "count lost a required predicate");
+    assert!(live().find(private.id).await?.is_none());
+    assert!(live().find(filed_id).await?.is_none());
+    assert!(live().find(west_id).await?.is_none());
+    let mut edit = live().find(visible.id).await?.unwrap();
+    assert_eq!(edit.subject, "D visible");
+    assert_eq!(
+        live()
+            .order_by(|t| t.subject)
+            .select(|t| t.subject)
+            .all()
+            .await?,
+        ["D visible", "E last"]
+    );
+    assert_eq!(
+        live()
+            .order_by(|t| t.subject)
+            .skip(1)
+            .take(1)
+            .select(|t| t.subject)
+            .all()
+            .await?,
+        ["E last"]
+    );
+    let keys = [
+        visible.id, west_id, filed_id, private.id, last.id, visible.id,
+    ];
+    let batch = Ticket::find_many(keys).under(&permit).await?;
+    let rows: Vec<_> = batch
+        .iter()
+        .map(|row| row.as_ref().map(|t| t.subject.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            Some("D visible"),
+            None,
+            None,
+            None,
+            Some("E last"),
+            Some("D visible")
+        ]
+    );
+
+    // The hidden assignment still counts. No partial edit may escape a
+    // group that needs a final-state relationship check.
+    agent.capacity = 1;
+    assert!(matches!(agent.save().await, Err(Error::Rejected(codes)) if codes == ["over_limit"]));
+    edit.subject = "Edited".into();
+    edit.assigned = false;
+    assert!(matches!(
+        save_together([&mut agent, &mut edit]).await,
+        Err(Error::Incompatible)
+    ));
+    assert_eq!(Agent::require(agent.id).await?.capacity, 2);
+    assert_eq!(Ticket::require(edit.id).await?.subject, "D visible");
+    edit.save().await?;
+    Ok((edit, pending))
+}
+
+// These two models have no relationship. The second writer's contract
+// changes after verification and the first update must roll back with it.
+async fn group_contract(db: &Database) -> Test {
+    let agents = Arc::new(db.named_table::<Agent>("group_people")?);
+    let tickets = Arc::new(db.named_table::<Ticket>("group_requests")?);
     let app = App::builder()
         .with(branches::<Agent>())
         .with(branches::<Ticket>())
-        .with(archive::<Agent>())
         .with(archive::<Ticket>())
-        .context(Account("Desk".into()))
         .store_shared(agents.clone())
         .store_shared(tickets.clone())
         .build()?;
-    app.scope(agents.ensure_related(&tickets)).await??;
-
-    let team = Directory::new([("Sam", "East"), ("Jo", "West")]);
-    let west = app
-        .scope(ticket("West", None).save())
-        .with(team.membership("Jo", "West").unwrap())
-        .await??;
-    app.scope(async {
-        let agent = new!(Agent {
-            name: "Sam".into(),
-            capacity: 1
-        })
-        .save()
-        .await?;
-        let filed = ticket("Filed", Some(agent.id))
+    app.scope(agents.ensure_managed()).await??;
+    app.scope(tickets.ensure_managed()).await??;
+    let account = Account("Desk".into());
+    let east = Directory::new([("Sam", "East")])
+        .membership("Sam", "East")
+        .unwrap();
+    let (mut member, mut request) = app
+        .scope(async {
+            let member = new!(Agent {
+                name: "Sam".into(),
+                capacity: 1
+            })
             .save()
-            .await?
-            .archive()
             .await?;
-        let private = ticket("Private", None).save().await?;
-        let visible = ticket("Visible", Some(agent.id)).save().await?;
-
-        // Separate statements must each enforce branch, retention and permit.
-        let permit = Permit::from(Ticket::rule(|t| t.subject != "Private"));
-        let keys = [visible.id, west.id, filed.id, private.id, visible.id];
-        let batch = Ticket::find_many(keys).under(&permit).await?;
-        let rows: Vec<_> = batch
-            .iter()
-            .map(|row| row.as_ref().map(|t| t.subject.as_str()))
-            .collect();
-        assert_eq!(rows, [Some("Visible"), None, None, None, Some("Visible")]);
-        Test::Ok(())
-    })
-    .with(team.membership("Sam", "East").unwrap())
-    .await??;
-
-    // Until M0.3f shares the managed layout, administration must refuse
-    // this store without replacing the installed writer contract.
+            let request = ticket("Open", None).save().await?;
+            Test::<_>::Ok((member, request))
+        })
+        .with(account.clone())
+        .with(east.clone())
+        .await??;
+    let old = app.run(rules::<Ticket>)??;
+    let next =
+        Policy::<Ticket>::new().must("open", "Keep this ticket open", |t| t.subject != "Closed")?;
+    app.scope(tickets.verify_with(&old)).await??;
+    app.scope(tickets.change_rules(&old, &next)).await??;
+    member.capacity = 2;
+    request.subject = "Pending".into();
     app.scope(async {
-        let old = rules::<Ticket>()?;
-        let next = Policy::<Ticket>::new().must("reserved", "Choose another subject", |t| {
-            t.subject != "Reserved"
-        })?;
-        assert_eq!(agents.verify().await, Err(SqlError::Schema));
-        assert_eq!(tickets.verify_with(&old).await, Err(SqlError::Schema));
-        assert_eq!(pair()?.audit().await, Err(SqlError::Schema));
-        assert_eq!(
-            tickets.change_rules(&old, &next).await,
-            Err(SqlError::Schema)
+        assert!(
+            matches!(
+                save_together([&mut member, &mut request]).await,
+                Err(Error::Incompatible)
+            ),
+            "group accepted an obsolete writer"
         );
-        assert_eq!(
-            agents.ensure_related(&tickets).await?,
-            SchemaChange::Unchanged
-        );
+        assert_eq!(Agent::require(member.id).await?.capacity, 1);
+        assert_eq!(Ticket::require(request.id).await?.subject, "Open");
         Test::Ok(())
     })
-    .await?
+    .with(account.clone())
+    .with(east.clone())
+    .await??;
+    app.scope(tickets.change_rules(&next, &old)).await??;
+    app.scope(async {
+        save_together([&mut member, &mut request]).await?;
+        assert_eq!(Agent::require(member.id).await?.capacity, 2);
+        assert_eq!(Ticket::require(request.id).await?.subject, "Pending");
+        Test::Ok(())
+    })
+    .with(account)
+    .with(east)
+    .await??;
+    Ok(())
 }
 
 // The capacity editor has no Ticket store or Archive registration. It must
@@ -136,7 +364,22 @@ async fn parent_only_writer(db: &Database) -> Test {
         .with(archive::<Ticket>())
         .build()?;
     desk.scope(agents.ensure_related(&tickets)).await??;
-    let editor = App::builder().store(pair()?.0).build()?;
+    let roster = Arc::new(pair()?.0);
+    let editor = App::builder().store_shared(roster.clone()).build()?;
+    let old = editor.run(rules::<Agent>)??;
+    let next =
+        Policy::<Agent>::new().must("limit", "Assign at most 10 tickets", |a| a.capacity <= 10)?;
+    editor.scope(roster.verify_with(&old)).await??;
+    editor.scope(roster.change_rules(&old, &next)).await??;
+    editor.scope(roster.verify_with(&next)).await??;
+    assert_eq!(
+        editor.scope(roster.verify_with(&old)).await?,
+        Err(SqlError::Incompatible)
+    );
+
+    // Reopen with the new parent policy. Its writer still has to honor the
+    // archived state of the children, even though this app cannot read them.
+    let editor = App::builder().store(pair()?.0).with(next).build()?;
     let mut agent = editor
         .scope(
             new!(Agent {

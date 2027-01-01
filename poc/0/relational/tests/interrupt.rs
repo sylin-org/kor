@@ -113,6 +113,18 @@ async fn resume(name: &str, fault: Fault) -> Test {
         Err(Error::Incompatible | Error::Schema)
     ));
 
+    let absent = dir.path().join("absent.sqlite");
+    let wrong = kor_data_sqlite::sqlite(&absent).with_legacy_tenants();
+    assert!(
+        source
+            .handoff_to(&wrong)
+            .include(todos()?)?
+            .transfer()
+            .await
+            .is_err()
+    );
+    assert!(!absent.exists(), "retry created a new destination");
+
     // Resume with the original connection factory and the same physical target.
     source
         .handoff_to(&target)
@@ -170,7 +182,7 @@ fn leaving_out_a_managed_table_refuses_the_handoff_before_fencing() -> Test {
             .scope(todo(TodoId::fresh(), "Still active").save())
             .await??;
         let transfer = source.handoff_to(&target).include(todos)?.transfer().await;
-        assert_eq!(transfer, Err(Error::Incompatible));
+        assert_eq!(transfer, Err(Error::IncompleteCoverage));
         row.done = true;
         app.scope(row.save()).await??;
         dir.close()?;

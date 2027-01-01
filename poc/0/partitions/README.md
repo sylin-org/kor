@@ -90,7 +90,9 @@ A writer can call `ticket.archive().await?`. In a scope with `InspectArchive`, a
 
 The [read and write cases](tests/archive.rs) put three tickets ahead of the first visible one. One belongs to another branch, one is archived and one is private. The [staffing cases](tests/archive_capacity.rs) show why visibility cannot answer whether a slot is free. Every live assignment counts. The [queue](../live/tests/archive.rs) follows both lists through a round trip.
 
-[Additional checks](tests/archive_bindings.rs) restrict each statement in a one-key batch, even with repeated IDs. A separate capacity editor honors the child table's retention choice. Administrative verification, relationship audits and rule changes on branched, retained tables currently refuse with a schema error. The [delivery plan](../../../docs/plans/delivery.md#review-before-m04) requires these operations to use the same assembled mapping.
+[Additional checks](tests/archive_bindings.rs) restrict each statement in a one-key batch, even with repeated IDs. A separate capacity editor honors the child table's retention choice. An owner can verify or change that contract without presenting a branch membership.
+
+[The relationship audit](tests/audit_scope.rs) counts hidden live assignments, excludes archived rows and keeps repeated IDs separate across every scope dimension. [The transfer](tests/managed_handoff.rs) refuses an incomplete inventory, then moves the complete selection between databases. Choosing an archive partition only changes where an operation looks. Archiving a row changes its membership in the current table.
 
 ## Change the composition
 

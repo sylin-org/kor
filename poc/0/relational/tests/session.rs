@@ -10,6 +10,16 @@ use p1_domain::{Country, Todo, TodoId};
 fn file() {
     let dir = p1_relational::scratch().unwrap();
     let db = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+    assert_eq!(
+        block_on(db.table::<Todo>().unwrap().verify()),
+        Err(Error::Unavailable)
+    );
+    assert!(
+        !dir.path().join("records.sqlite").exists(),
+        "inspection created a file"
+    );
+    // An existing, empty file is accessible but has no matching table.
+    block_on(db.run(|_| Ok(()))).unwrap();
     block_on(contract(db.clone())).unwrap();
     block_on(async {
         for (column, key) in [(" COLLATE NOCASE", ""), ("", " COLLATE NOCASE")] {

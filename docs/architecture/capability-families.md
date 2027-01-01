@@ -53,7 +53,7 @@ Selecting another store never copies data. A tracked edit belongs to the binding
 
 **Through M0.3c.** The [MongoDB application](../../adapters/kor-data-mongodb/README.md) explicitly selects a database, provisions a collection and binds it to the model. [Named stores](../../pillars/kor-data/src/route.rs) are fixed at build. A callback can choose among them for each request. Without an applicable selection or default, several destinations are ambiguous.
 
-**Adopted target.** In a conventionally launched application already using Data, adding `kor-data-mongodb` as a direct Cargo dependency and supplying applicable configuration should suffice to make MongoDB available for ordinary saves. The application keeps its entry point, models and queries. The contributor describes its offer. Configuration identifies eligible resources. The current scope can narrow the choice. Demand opens the selected resource. Schema changes still require the application's authorization.
+**From M0.3e.** A [conventional application](../../poc/0/document/tests/discovery.rs) can add `kor-data-mongodb` as a direct Cargo dependency and supply its connection settings. The application keeps its entry point, models and queries. The contributor describes its offer. Configuration identifies eligible resources. The current scope can narrow the choice. Demand opens the selected resource. Schema changes still require the application's authorization.
 
 | Decision | Who supplies the answer? |
 | --- | --- |
@@ -61,13 +61,15 @@ Selecting another store never copies data. A tracked edit belongs to the binding
 | Which database or library? | The host or a contributor supplies named resources. Use an explicit choice, a designated default or the sole eligible resource. If several remain and no convention can safely identify the destination, ask for that one decision. |
 | What changes while the app runs? | A contributor can update the inventory of named resources for an installed provider. Resolve new requests against that inventory without rebuilding the module graph. Preserve existing allocations. An unavailable destination must never redirect an edit, watch or retry to a different record. |
 
+[M0.3f](../plans/delivery.md#m03f-evidence) uses this same selection for administration. An owner can ask `db.at(home).verify::<Todo>()` to inspect a mapping or `db.at(home).make_available::<Todo>()` to prepare it under the existing creation grant and check the result. For example, SQL supplies the table definition. SQLite knows when the connection may create a file. Neither an application nor a dashboard needs a native setup script.
+
 An explicit choice that cannot satisfy the operation gets a refusal. A new provider winning the default for fresh work leaves the existing catalog where it is. Changing its home needs an explicit [handoff](../plans/prototype.md#p1-offline-handoff-evidence).
 
 ## Which dimensions does a store separate?
 
 Under [law nine](open-decisions.md#partitioning-belongs-with-data), Data must supply partitioning. A fresh model uses its ordinary destination. A [History contributor](../../VISION.md#open-decisions-in-practice) can choose a separate partition for earlier versions and inherit the model’s naming and placement conventions. A tenancy contributor can require an account. A different contributor can require a branch. [Core](../../core/kor/src/scope_keys.rs) supplies the complete identity to each consumer. The [attachment library](../../poc/0/library/src/lib.rs) uses that identity to distinguish names even if Data uses a separate database for each account.
 
-The [review before M0.4](../plans/delivery.md#review-before-m04) calls for a fresh application without tenancy to incur no tenant column, fallback value or predicate. Today's [tenant coordinate](../../pillars/kor-data/src/record.rs) defaults to zero and [relational mapping](../../families/kor-data-relational/src/mapping.rs) adds columns for every supplied scope key. Existing stores need a deliberate transition.
+A [fresh application](../../poc/0/databases/tests/containers.rs) without tenancy has no tenant column, fallback value or predicate. The [relational mapping](../../families/kor-data-relational/src/mapping.rs) stores only coordinates still needed inside the table. An owner can open an older numeric tenant layout explicitly with `with_legacy_tenants()`.
 
 For each dimension, the host or its contributor chooses the required separation. The family maps it on the selected binding. The adapter verifies what the provider can enforce.
 

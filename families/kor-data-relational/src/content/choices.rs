@@ -121,7 +121,9 @@ impl Placement {
         }
         let sql = lookup(table, db.dialect(), db.legacy_tenants, "library");
         let key = key.to_owned();
-        let rows = db.run(move |s| s.query(&sql, &key)).await?;
+        let rows = db
+            .session(crate::Access::ReadOnly, move |s| s.query(&sql, &key))
+            .await?;
         let (_, library) = self.matching(&rows)?;
         Ok(self.bound_to(library))
     }
@@ -155,7 +157,9 @@ impl Placement {
             slot(d, 0)
         );
         args.push(Value::I64(revision));
-        let rows = db.run(move |s| s.query(&sql, &args)).await?;
+        let rows = db
+            .session(crate::Access::ReadOnly, move |s| s.query(&sql, &args))
+            .await?;
         if rows.is_empty() {
             return Err(Refusal::Conflict);
         }

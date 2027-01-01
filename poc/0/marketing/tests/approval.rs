@@ -4,7 +4,7 @@
 use futures_executor::block_on;
 use kor::App;
 use kor_data::Manage;
-use kor_data_relational::{Database, Error, SchemaChange};
+use kor_data_relational::{Database, Dialect, Error, SchemaChange};
 use kor_media::library::{Artwork, Gallery};
 use std::path::Path;
 use std::sync::Arc;
@@ -47,7 +47,13 @@ async fn approval(db: Database, root: &Path) -> Test {
         .store_shared(approved.clone())
         .build()?;
     let rules = app.run(kor_data::rules::<Artwork>)??;
-    assert_eq!(approved.verify_with(&rules).await, Err(Error::Schema));
+    // SQLite starts without a file. PostgreSQL starts with an empty database.
+    let missing = match db.dialect() {
+        Dialect::SqliteHeadless => Error::Unavailable,
+        Dialect::Postgres => Error::Schema,
+        _ => unreachable!(),
+    };
+    assert_eq!(approved.verify_with(&rules).await, Err(missing));
     assert_eq!(approved.ensure_with(&rules).await?, SchemaChange::Created);
 
     // Same schema and gallery names. Only the physical press library differs.

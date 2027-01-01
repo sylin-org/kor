@@ -35,6 +35,12 @@ fn sqlite() -> Test {
             native: kor_data_sqlite::sqlite(path),
         }
     };
+    let assigned = site("assigned.sqlite");
+    let db = block_on(assigned.native.dedicate("tenant", "d"))?;
+    let original = dir.path().join("assigned.sqlite");
+    std::fs::rename(&original, dir.path().join("backup.sqlite"))?;
+    assert!(block_on(db.run(|_| Ok(()))).is_err());
+    assert!(!original.exists(), "recreated a missing dedicated database");
     block_on(contract(site("shared.sqlite"), site("dedicated.sqlite")))
 }
 
@@ -100,8 +106,15 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
         .build()?;
     app.scope(async {
         let mut base = note("ordinary").save().await?;
+        let catalog = app.run(|db: &Databases| db.clone())?;
+        catalog.verify::<Note>().await?;
+        assert!(
+            in_archive(catalog.verify::<Note>()).await?.is_err(),
+            "verified base instead of archive"
+        );
         in_archive(async {
             note("archive").save().await?;
+            catalog.verify::<Note>().await?;
             base.text = "wrong".into();
             assert!(matches!(base.save().await, Err(Error::RouteChanged)));
             partition("2026")
@@ -172,6 +185,10 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
         .build()?;
     market.scope(in_archive(note("west").save())).await???;
     market.scope(in_archive(read("west"))).await???;
+    let inventory = market.run(|db: &Databases| db.clone())?;
+    market
+        .scope(in_archive(inventory.verify::<Note>()))
+        .await???;
     app.scope(in_archive(read("archive"))).await???;
     layout(&shared.native, "notes__k_nmarket_west__k_parchive", &[]).await?;
 
@@ -359,6 +376,47 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     }
 
     let home = Account("d".into());
+    let db = app.run(|db: &Databases| db.clone())?;
+    // No Membership, Account or Region is installed for administration. A
+    // catalog address never enters the application's operational scope.
+    let at = |store, tenant: &str, branch: &str| {
+        db.at(store)
+            .key("branch", branch)
+            .key("tenant", tenant)
+            .key("region", "ca")
+    };
+    app.scope(async {
+        assert!(matches!(db.verify::<Entry>().await,
+            Err(Error::AtStore(_, e)) if matches!(*e, Error::IncompleteCoverage)));
+        assert!(matches!(
+            db.at(BASIC).key("tenant", "a").verify::<Entry>().await,
+            Err(Error::IncompleteCoverage)
+        ));
+        at(BASIC, "a", "east").verify::<Entry>().await?;
+        at(BASIC, "b", "east").verify::<Entry>().await?;
+        at(PRIVATE, "d", "east").verify::<Entry>().await?;
+        assert!(matches!(
+            at(BASIC, "d", "east").verify::<Entry>().await,
+            Err(Error::StoreDenied)
+        ));
+        assert!(Entry::find(7).await.is_err());
+        // This branch has no separate table. Inspecting it must not create
+        // one, even though ordinary first use has permission to provision.
+        assert!(at(PRIVATE, "d", "north").verify::<Entry>().await.is_err());
+        Test::Ok(())
+    })
+    .await??;
+    assert!(
+        owned
+            .run(|s| s.columns("entries__k_sbranch_north"))
+            .await?
+            .is_empty()
+    );
+    app.scope(at(PRIVATE, "d", "north").make_available::<Entry>())
+        .await??;
+    app.scope(at(PRIVATE, "d", "north").verify::<Entry>())
+        .await??;
+
     let mut archived = app
         .scope(in_archive(async {
             Entry {
@@ -414,6 +472,12 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         "another owner read the dedicated database"
     );
     assert!(
+        app.scope(at(ALIAS, "e", "east").verify::<Entry>())
+            .await?
+            .is_err(),
+        "another owner inspected the dedicated database"
+    );
+    assert!(
         dedicated.native.run(|_| Ok(())).await.is_err(),
         "shared alias opened a dedicated database"
     );
@@ -440,6 +504,49 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         .is_err(),
         "split a tenant-wide unique key across branches"
     );
+    // Change one physical mapping. Its sibling and the built-in archive
+    // still use the original writer contract.
+    let next = kor::linqr::policy::Policy::<Entry>::new().must(
+        "reserved",
+        "Choose a different text",
+        |e| e.text != "Reserved",
+    )?;
+    app.scope(async {
+        at(PRIVATE, "d", "east").change_rules(&next).await?;
+        assert!(matches!(
+            at(PRIVATE, "d", "east").verify::<Entry>().await,
+            Err(Error::Incompatible)
+        ));
+        assert!(matches!(
+            at(PRIVATE, "d", "east").change_rules(&next).await,
+            Err(Error::Incompatible)
+        ));
+        at(PRIVATE, "d", "west").verify::<Entry>().await?;
+        at(BASIC, "b", "east").verify::<Entry>().await?;
+        in_archive(at(PRIVATE, "d", "east").verify::<Entry>()).await??;
+        Test::Ok(())
+    })
+    .await??;
+    // A rule belongs to the table, including rows in other regions.
+    for region in ["ca", "us"] {
+        let stale = app
+            .scope(
+                Entry {
+                    id: 10,
+                    text: "Old host".into(),
+                }
+                .save(),
+            )
+            .with(home.clone())
+            .with(member("east"))
+            .with(Region(region))
+            .await?;
+        assert!(
+            matches!(stale, Err(e) if matches!(e.reason, Error::Incompatible)),
+            "changed the wrong container"
+        );
+    }
+
     // Hold a real writer lock while the owner retires this location.
     let (ready, locked) = std::sync::mpsc::channel();
     let (release, wait) = std::sync::mpsc::channel();

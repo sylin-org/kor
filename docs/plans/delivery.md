@@ -345,7 +345,7 @@ python -B scripts/check_prototype.py --mutate --postgres --mongodb
 
 #### Review before M0.4
 
-The [ninth law](../architecture/open-decisions.md) changes the order of work. M0.3c proved that an outside author could change membership while a caller kept the same query. It also left Data assuming a tenant, application code assembling stores and administrative paths reconstructing only part of the binding. Expanding the writer surface now would spread those assumptions. The following is a review of existing code and reported experiments. [M0.3d](#m03d-evidence) has run. M0.3e and M0.3f are planned.
+The [ninth law](../architecture/open-decisions.md) changes the order of work. M0.3c proved that an outside author could change membership while a caller kept the same query. It also left Data assuming a tenant, application code assembling stores and administrative paths reconstructing only part of the binding. The review below led to [M0.3d](#m03d-evidence), [M0.3e](#provider-and-resource-evidence) and [M0.3f](#m03f-evidence). Those sections record the behavior that now carries into M0.4.
 
 | Checkpoint | Keep | Reopen |
 | --- | --- | --- |
@@ -379,7 +379,7 @@ Use the [specialist review](../README.md#check-the-evidence) and its counterexam
 
 **What does this cost?** A retained observation keeps the original scalar values so an edit followed by an exact undo can still be archived. An ordinary observation keeps only its key scalars. The [baseline test](../../pillars/kor-data/src/record.rs) checks a 64 KiB non-key value and compares the size of the stored baseline with the old key and flag. Both occupied 32 bytes on Windows x86-64, excluding heap data. The check measures representation size only. The [single and grouped checks](../../poc/0/partitions/tests/archive.rs) advance the baseline only on success. SQLite and PostgreSQL opened zero sessions for an otherwise valid dirty archive or restore. The caller recovered the proposal with `UnsavedChanges`. A stale, unchanged value still reached the writer and returned `Conflict`.
 
-**What still reaches the host?** [One-key batches](../../poc/0/partitions/tests/archive_bindings.rs) preserve branch, membership, permit and duplicate positions. A host editing only capacity still honors retention installed solely on the child. On both engines, `verify`, `verify_with`, `Related::audit` and `change_rules` refuse a managed branch and archive layout with `Schema`. Rechecking its installed contract shows no change. The [supervisor](../../poc/0/live/tests/restricted_watch.rs) can read the permitted SQL projection but cannot register a whole-record watch with a local projection. Carry those refusals into M0.3f and M0.6. M1 must demonstrate the permitted answer before publishing a queue.
+**What still reaches the host?** [One-key batches](../../poc/0/partitions/tests/archive_bindings.rs) preserve branch, membership, permit and duplicate positions. A host editing only capacity still honors retention installed solely on the child. At M0.3d, `verify`, `verify_with`, `Related::audit` and `change_rules` refused a managed branch and archive layout with `Schema` on both engines. [M0.3f](#m03f-evidence) closed that gap. The [supervisor](../../poc/0/live/tests/restricted_watch.rs) can read the permitted SQL projection but cannot register a whole-record watch with a local projection. Carry the watch refusal into M0.6. M1 must demonstrate the permitted answer before publishing a queue.
 
 **Verification.** Windows x86-64, Rust 1.89.0 and stable. Both compilers passed the workspace with default features disabled and with all features, the three independent host workspaces with all features, bootstrap and subtraction checks. Stable passed Clippy and rustdoc with warnings denied. WebAssembly builds covered the domain and Core. The portable tree contains only KoR and LinqR with default features off. The [Studio checks](../../poc/0/studio/README.md#run-from-the-repository-root) passed with and without the contributor.
 
@@ -433,7 +433,7 @@ A conditional name can vary by branch even when its component is the tenant ID. 
 
 **What remains after removing Archive?** A caller can use `partition("archive").scope(work)` directly. The SQL and document families share the same scoped input, naming rules and rejection of unsupported splits. Data has no dependency on a recycle bin or tenant registry. No additional host lifecycle or global interception mechanism was needed.
 
-**What still reaches the host?** The host names its models and supplies provider settings, permission to provision and any explicit placement rules. A contributor adding a partition has to handle the scope result as well as the operation result. The resource holds one binding per model and resolved name until retirement. A workload with unbounded names needs a lifetime decision before using that convention. Administrative work still needs a way to describe which placements it covers.
+**What still reaches the host?** The host names its models and supplies provider settings, permission to provision and any explicit placement rules. A contributor adding a partition has to handle the scope result as well as the operation result. The resource holds one binding per model and resolved name until retirement. A workload with unbounded names needs a lifetime decision before using that convention. This led to [explicit coverage for administrative work](#m03f-evidence).
 
 **Reproduce the checks.** Run the [database host](../../poc/0/databases/README.md), [MongoDB cases](../../poc/0/document/README.md) and the reduced workspace with `python -B scripts/check_prototype.py --mutate --postgres --mongodb`. The reduced run detected 39 deliberate faults. The independent hosts exercise discovery without the database application. The [capability graph](../architecture/capability-graph.md#four-stars-one-entity-operation) keeps endpoint publication separate.
 
@@ -448,6 +448,43 @@ Derive the binding for each configured placement from the same declarations used
 * Repeat equality, count, projection, ordered windows and split key lookups with the same permit. Cover edits, grouped refusals and restore. Vary independently the container, a required predicate, a writer contract and the audit grouping. Each deliberate fault must make the relevant outside assertion fail.
 
 **Exit.** Record real provider results, unavailable prerequisites, remaining refusals and the cost of the unscoped path. Repeat the [workspace checks](../../CONTRIBUTING.md#rust-checks), bootstrap and subtraction checks and `python -B scripts/check_prototype.py --mutate --postgres --mongodb`. Keep artifacts disposable. The results must distinguish today's archive flag, selecting a partition and actually transferring data.
+
+###### M0.3f evidence
+
+**What can an independent author do?** An operator can prepare a location before admitting a user. The same model can go straight to `save`. Both paths use the adapter the application already has.
+
+```rust,ignore
+use kor::prelude::*;
+use kor_data::{Database, Databases, Record, Store, manage};
+
+#[entity]
+struct Todo { title: String }
+
+let app = kor::app!(using = [manage::<Todo>()])?
+    .with(Database::new("sqlite", "todos.sqlite").create_if_missing())
+    .build()?;
+let db = app.run(|db: &Databases| db.clone())?;
+app.scope(db.at(Store::named("sqlite")).make_available::<Todo>()).await??;
+app.scope(new!(Todo { title: "Ship it".into() }).save()).await??;
+```
+
+[SQLite](../../poc/0/databases/tests/choice.rs), [PostgreSQL](../../poc/0/databases/tests/providers.rs) and [MongoDB](../../poc/0/document/tests/partitions.rs) take the same request. The adapter can create an unassigned SQLite file, install tables in an existing PostgreSQL database or initialize a MongoDB collection with its validator, indexes and writer requirements. Creating a server, adopting an existing unmanaged collection and replacing a missing dedicated database each require other decisions.
+
+**What can we remove?** The operator needs no test record, impersonated session, alternate schema or separate startup routine. Preparation and ordinary first use share one acquisition per host binding. In the [retry case](../../poc/0/databases/tests/choice.rs) a missing volume prevents preparation. After the volume appears, the same host can prepare the mapping concurrently with its first save. Without the creation grant, `make_available` only checks existing storage. A successful binding does not repeat provisioning on a later request. The owner still gets a fresh check. [Inspection](../../pillars/kor-data/src/databases/catalog.rs) can address a particular mapping or check the current partition on a snapshot of all active locations. It stops on the first failure and identifies the store. Each provider checks its own database. There is no common instant across databases.
+
+[One contributor](../../poc/0/databases/tests/containers.rs) varies the location, table name and remaining fields. The owner can supply all coordinates to inspect a dynamic address without granting access to its rows. Omitting one fails. The same change of SQL rules stops an old writer in both regions sharing the table. A sibling branch, the archive partition and another database keep their original contracts. A different host cannot use the inventory as its own.
+
+[The outside SQL tests](../../poc/0/partitions/tests/archive_bindings.rs) measure one session per verification with or without a writer check on ordinary, branched, retained and combined bindings. The ordinary case reuses the base layout. The catalog adds a factory function per eligible model and provider. It adds no verification round trip to a regular save. A fresh ordinary table needs no tenant or archive column. The tests compare filtered reads, counts, projections, ordered windows and one-key batches under the same permit. A failed grouped edit rolls back. The caller keeps the edit for a retry.
+
+[Auditing](../../poc/0/partitions/tests/audit_scope.rs) groups both ends of a relationship by the complete business identity. A hidden live assignment counts. An archived assignment does not. Repeated IDs in different branches remain independent. A failed adoption leaves both previous writers usable. A successful adoption excludes both. A deliberately broken branch produces the expected totals without returning the affected keys.
+
+[Choosing a partition](../../poc/0/databases/tests/containers.rs) selects a name. [Archiving](../../poc/0/partitions/tests/archive.rs) changes membership in place. [Handoff](../../poc/0/partitions/tests/managed_handoff.rs) transfers data. The complete SQL inventory includes each managed partition. The copy preserves binary scope values, revisions, archive flags, uniqueness and supported pending work. [Omitting a work table](../../poc/0/relational/tests/interrupt.rs) leaves the source open for repair. Retrying an interrupted transfer requires the original reservation.
+
+**What still reaches the owner?** A placement function can answer a particular question without knowing the set of all possible addresses. That set belongs to the contributor with the inventory. The current owner supplies dynamic coordinates explicitly. An SQL rule change affects a whole table and compares the installed writer requirement inside its transaction. There is no atomic change across databases. [MongoDB inspection](../../adapters/kor-data-mongodb/README.md) reads the validator, indexes and contract separately. It cannot fence older writers for a rule replacement. Unsupported coverage returns a refusal. A handoff cannot transfer owned blobs. [Maintenance](../../poc/0/placement/tests/relocate.rs) refuses placements whose auxiliary records cannot preserve the full identity. No administrative operation automatically becomes an endpoint.
+
+**Verification.** The root workspace and independent hosts passed on Rust 1.89.0 and 1.100.1. Both toolchains passed bootstrap and subtraction, the database and partition suites on SQLite and PostgreSQL, and all 20 MongoDB cases. The stable runs also covered placement, live reads, Media, Marketing and Studio, including Studio without its optional contributors. Formatting, Clippy, documentation, portable WebAssembly builds and link checks passed. Cargo still reports the existing optional `kor-storage-file` dependency warning in `p4-assets`.
+
+`python -B scripts/check_prototype.py --mutate --postgres --mongodb` isolated 17 dependency trees, passed 28 test commands and caught all 46 deliberate faults. The [deliberate changes](../../scripts/check_prototype.py) include dropping the partition, skipping preparation, creating a file without permission, merging scope groups, accepting stale writers, omitting part of a transfer and ignoring an installed document contract. Carry the same checks into M0.4 before extending persistence.
 
 ##### What M0.4 inherits
 

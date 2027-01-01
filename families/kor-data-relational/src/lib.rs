@@ -46,6 +46,7 @@ pub enum Error {
     InvalidValue,
     Unsupported,
     Incomplete,
+    IncompleteCoverage,
     Schema,
     UnknownCommit,
     Conflict,
@@ -68,7 +69,16 @@ pub trait Session {
     fn unique_keys(&mut self, table: &str) -> Result<Vec<Vec<String>>, Error>;
 }
 
-type Open = dyn Fn(Option<&str>) -> Result<Box<dyn Session>, Error> + Send + Sync;
+/// A snapshot can inspect existing storage without creating it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    ReadWrite,
+    /// The owner permits first creation. Existing contents are never replaced.
+    Provision,
+}
+
+type Open = dyn Fn(Option<&str>, Access) -> Result<Box<dyn Session>, Error> + Send + Sync;
 #[derive(Clone)]
 pub struct Database {
     dialect: Dialect,
@@ -94,6 +104,12 @@ impl kor_data::provider::Database for Database {
         Ok(table)
     }
 
+    fn catalog<T: kor_data::Entity>(
+        binding: Self::Binding<T>,
+    ) -> Result<Box<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
+        Ok(Box::new(binding))
+    }
+
     async fn provision<T: kor_data::Entity>(
         binding: &Self::Binding<T>,
         partition: &kor_data::provider::Partition,
@@ -108,6 +124,13 @@ impl Database {
         dialect: Dialect,
         open: impl Fn() -> Result<S, Error> + Send + Sync + 'static,
     ) -> Self {
+        Self::with_access(dialect, move |_| open())
+    }
+
+    pub fn with_access<S: Session + 'static>(
+        dialect: Dialect,
+        open: impl Fn(Access) -> Result<S, Error> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             dialect,
             legacy_tenants: false,
@@ -115,8 +138,13 @@ impl Database {
             keys_per_query: NonZeroUsize::new(128).unwrap(),
             #[cfg(feature = "watch")]
             interval: std::time::Duration::from_secs(1),
-            open: Arc::new(move |owner| {
-                let mut session = open()?;
+            open: Arc::new(move |owner, access| {
+                // Every use of a dedicated database depends on its existing assignment.
+                let access = match (owner, access) {
+                    (Some(_), Access::Provision) => Access::ReadWrite,
+                    _ => access,
+                };
+                let mut session = open(access)?;
                 ownership::verify(&mut session, owner, dialect)?;
                 Ok(Box::new(session))
             }),
@@ -144,7 +172,7 @@ impl Database {
         wrap: impl Fn(Box<dyn Session>) -> S + Send + Sync + 'static,
     ) -> Self {
         let open = self.open;
-        self.open = Arc::new(move |owner| Ok(Box::new(wrap(open(owner)?))));
+        self.open = Arc::new(move |owner, access| Ok(Box::new(wrap(open(owner, access)?))));
         self
     }
 
@@ -153,13 +181,22 @@ impl Database {
     }
 
     /// Run one native operation in its own session on a blocking worker.
+    /// This raw entry point allows opening a new, unassigned SQLite file.
     pub async fn run<R: Send + 'static>(
         &self,
         operation: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
     ) -> Result<R, Error> {
+        self.session(Access::Provision, operation).await
+    }
+
+    async fn session<R: Send + 'static>(
+        &self,
+        access: Access,
+        operation: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
+    ) -> Result<R, Error> {
         let open = self.open.clone();
         let owner = self.owner.clone();
-        blocking::unblock(move || operation(open(owner.as_deref())?.as_mut())).await
+        blocking::unblock(move || operation(open(owner.as_deref(), access)?.as_mut())).await
     }
 }
 
@@ -176,6 +213,7 @@ impl std::fmt::Display for Error {
             Self::Unavailable => "Could not access this store. Check its location and credentials.",
             Self::Rules(error) => return error.fmt(f),
             Self::InvalidValue => "A value is outside the supported column domain.",
+            Self::IncompleteCoverage => "The selection does not cover every required table. Include each placement before making changes.",
             Self::Incomplete => "This mapping cannot preserve every declared field. Check for skipped or unrecognized values.",
             Self::Unsupported => "This operation needs a capability the binding cannot supply.",
             Self::Schema => "The catalog does not match the requested mapping. Verify the table before writing.",
@@ -207,12 +245,27 @@ impl Database {
         &self,
         work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
     ) -> Result<R, Error> {
+        self.modify(Access::ReadWrite, work).await
+    }
+
+    async fn provision<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
+    ) -> Result<R, Error> {
+        self.modify(Access::Provision, work).await
+    }
+
+    async fn modify<R: Send + 'static>(
+        &self,
+        access: Access,
+        work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
+    ) -> Result<R, Error> {
         let begin = match self.dialect {
             Dialect::SqliteHeadless => "BEGIN IMMEDIATE",
             Dialect::Postgres => "BEGIN ISOLATION LEVEL SERIALIZABLE",
             _ => return Err(Error::Unsupported),
         };
-        self.in_transaction(begin, work).await
+        self.in_transaction(begin, access, work).await
     }
 
     async fn snapshot<R: Send + 'static>(
@@ -224,15 +277,16 @@ impl Database {
             Dialect::Postgres => "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
             _ => return Err(Error::Unsupported),
         };
-        self.in_transaction(begin, work).await
+        self.in_transaction(begin, Access::ReadOnly, work).await
     }
 
     async fn in_transaction<R: Send + 'static>(
         &self,
         begin: &'static str,
+        access: Access,
         work: impl FnOnce(&mut dyn Session) -> Result<R, Error> + Send + 'static,
     ) -> Result<R, Error> {
-        self.run(move |session| {
+        self.session(access, move |session| {
             session.execute(begin, &[])?;
             match work(session) {
                 Ok(value) => match session.execute("COMMIT", &[]) {
@@ -256,6 +310,7 @@ impl From<Error> for kor_data::Error {
             Error::Unique | Error::Conflict | Error::Busy => Self::Conflict,
             Error::InvalidValue => Self::InvalidValue,
             Error::Incompatible => Self::Incompatible,
+            Error::IncompleteCoverage => Self::IncompleteCoverage,
             Error::MissingParent => Self::Rejected(vec!["missing_parent".into()]),
             Error::OverLimit => Self::Rejected(vec!["over_limit".into()]),
             Error::UnknownCommit => Self::UnknownCommit,

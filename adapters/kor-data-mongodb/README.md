@@ -15,6 +15,8 @@ Use a replica set with transaction support. [Provisioning](src/catalog.rs) creat
 
 Keep the schema stable while applications run. The adapter checks the native catalog before each operation. Each [write](src/write.rs) compares its required contract in `__kor_writers` within the same transaction as the change. The contract includes compiled local rules with their arguments. Keep that collection private. This version has no automatic migrations or rule upgrades.
 
+An owner can inspect [the layout and installed rules](../../poc/0/document/tests/catalog.rs) without creating or repairing anything. MongoDB reports the validator, indexes and writer document through separate reads. Verification cannot reserve that state for later work. KoR refuses a managed rule change here because the adapter has no barrier to exclude older writers.
+
 MongoDB supplies the physical `_id`. The domain key remains under `right`. An edit matches that key, any required scope fields and the full stored revision. An explicit replacement advances the revision. Unknown commit results need reconciliation before retry.
 
 A fresh collection has no tenant field. To open a numeric tenant collection from an earlier Prelude build, use `mongodb(uri, name).with_legacy_tenants()`. The [partition checks](../../poc/0/document/tests/partitions.rs) inspect actual documents, validators and indexes and confirm that an ordinary host refuses the older layout.

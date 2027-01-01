@@ -13,7 +13,7 @@ use crate::{Column, Database, Dialect, Error, Session, Value};
 pub struct Table<T: HasKey> {
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
-    fixed: bool,
+    pub(crate) fixed: bool,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
     pub(crate) reactions: Vec<crate::reaction::Compiled<T>>,
     #[cfg(feature = "blob")]
@@ -376,7 +376,11 @@ impl Layout {
         )
     }
 
-    fn verify_all(&self, session: &mut dyn Session, auxiliary: &[Layout]) -> Result<(), Error> {
+    pub(crate) fn verify_all(
+        &self,
+        session: &mut dyn Session,
+        auxiliary: &[Layout],
+    ) -> Result<(), Error> {
         self.verify(session)?;
         for table in auxiliary {
             table.verify(session)?;
@@ -463,6 +467,27 @@ impl<T: HasKey> Table<T> {
         Ok(bytes)
     }
 
+    /// Administration has no member. It can still determine every residual
+    /// key and retention column from the running application's declarations.
+    pub(crate) fn effective_layout(&self) -> Result<Arc<Layout>, Error> {
+        let Some(shape) = Partition::declared::<T>().map_err(administrative_error)? else {
+            return Ok(self.layout.clone());
+        };
+        let retain = kor_data::retains::<T>().map_err(administrative_error)?;
+        self.partition_layout(&shape, retain)
+            .map_err(administrative_error)
+    }
+
+    pub(crate) fn effective_policy(&self) -> Result<Arc<Policy<T>>, Error>
+    where
+        T: kor_data::Entity,
+    {
+        match kor_data::provider::installed_rules::<T>().map_err(|_| Error::Incompatible)? {
+            Some(policy) => Ok(policy),
+            None => Ok(Arc::new(T::model_policy()?)),
+        }
+    }
+
     /// The resolved physical name, including an explicit override.
     pub fn name(&self) -> &str {
         &self.layout.name
@@ -470,10 +495,10 @@ impl<T: HasKey> Table<T> {
 
     /// Check the physical layout without requiring a managed writer.
     pub async fn verify(&self) -> Result<(), Error> {
-        let layout = self.layout.clone();
+        let layout = self.effective_layout()?;
         let auxiliary = self.auxiliary()?;
         self.db
-            .run(move |session| layout.verify_all(session, &auxiliary))
+            .snapshot(move |session| layout.verify_all(session, &auxiliary))
             .await
     }
 
@@ -481,14 +506,24 @@ impl<T: HasKey> Table<T> {
     /// This never creates tables or installs rules. Each subsequent write
     /// still checks the active contract inside its own transaction.
     pub async fn verify_with(&self, policy: &Policy<T>) -> Result<(), Error> {
-        let layout = self.layout.clone();
+        self.verify_layout(self.effective_layout()?, policy).await
+    }
+
+    async fn verify_layout(&self, layout: Arc<Layout>, policy: &Policy<T>) -> Result<(), Error> {
         let auxiliary = self.auxiliary()?;
+        let limit = self.limit.clone();
         let required = self.requirements(policy)?;
         let dialect = self.db.dialect;
         self.db
             .snapshot(move |session| {
                 layout.verify_all(session, &auxiliary)?;
-                contract::inspect(session, dialect, &layout.name, &required)
+                let actual = contract::inspect(session, dialect, &layout.name)?;
+                if let Some(limit) = limit {
+                    limit.retention(&layout, &required, &actual)?;
+                } else if actual != required {
+                    return Err(Error::Incompatible);
+                }
+                Ok(())
             })
             .await
     }
@@ -498,22 +533,19 @@ impl<T: HasKey> Table<T> {
     where
         T: kor_data::Entity,
     {
-        self.ensure_with(&T::model_policy()?).await
+        self.ensure_with(&*self.effective_policy()?).await
     }
 
     /// Install the initial writer requirements or confirm they are unchanged.
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
-        self.install(self.layout.clone(), policy).await
+        self.install(self.effective_layout()?, policy).await
     }
 
     /// Provision this table with the running host's declared keys and checks.
     /// No request, membership or actual key value is needed to check the layout.
     pub async fn ensure_managed(&self) -> Result<SchemaChange, Error> {
-        let keys = kor_data::scope_keys::<T>().map_err(|_| Error::Incompatible)?;
         let policy = kor_data::rules::<T>().map_err(|_| Error::Incompatible)?;
-        let retain = kor_data::retains::<T>().map_err(|_| Error::Incompatible)?;
-        self.install(self.scoped_layout(keys.names(), retain)?, &policy)
-            .await
+        self.ensure_with(&policy).await
     }
 
     pub(crate) async fn ensure_partition(
@@ -537,24 +569,78 @@ impl<T: HasKey> Table<T> {
         let required = self.local_requirements(policy)?;
         let work = self.auxiliary()?;
         self.db
-            .transaction(move |session| layout.ensure(session, dialect, required, work))
+            .provision(move |session| layout.ensure(session, dialect, required, work))
             .await
     }
 
     /// Deliberately switch writer requirements only if the old rules still match.
     /// Audit existing violations separately. Changing the contract leaves existing rows intact.
     pub async fn change_rules(&self, old: &Policy<T>, new: &Policy<T>) -> Result<(), Error> {
-        let layout = self.layout.clone();
+        self.change_layout_rules(self.effective_layout()?, old, new)
+            .await
+    }
+
+    async fn change_layout_rules(
+        &self,
+        layout: Arc<Layout>,
+        old: &Policy<T>,
+        new: &Policy<T>,
+    ) -> Result<(), Error> {
         let dialect = self.db.dialect;
-        let expected = self.requirements(old)?;
-        let required = self.requirements(new)?;
+        let auxiliary = self.auxiliary()?;
+        let limit = self.limit.clone();
+        let mut expected = self.requirements(old)?;
+        let mut required = self.requirements(new)?;
         self.db
             .transaction(move |session| {
-                layout.verify(session)?;
+                layout.verify_all(session, &auxiliary)?;
+                if let Some(limit) = limit {
+                    // Changing local rules must keep the other writer's
+                    // retention obligations, even in a one-sided host.
+                    let actual = contract::inspect(session, dialect, &layout.name)?;
+                    let retention = limit.retention(&layout, &expected, &actual)?;
+                    retention.attach(&mut expected);
+                    retention.attach(&mut required);
+                }
                 contract::change(session, dialect, &layout.name, expected, required)?;
                 Ok(())
             })
             .await
+    }
+}
+
+impl<T: HasKey> kor_data::provider::Catalog<T> for Table<T> {
+    fn verify<'a>(
+        &'a self,
+        partition: &'a Partition,
+        policy: &'a Policy<T>,
+    ) -> linqr::BoxFuture<'a, Result<(), kor_data::Error>> {
+        Box::pin(async move {
+            let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
+            Ok(self.verify_layout(layout, policy).await?)
+        })
+    }
+
+    fn change_rules<'a>(
+        &'a self,
+        partition: &'a Partition,
+        old: &'a Policy<T>,
+        new: &'a Policy<T>,
+    ) -> linqr::BoxFuture<'a, Result<(), kor_data::Error>> {
+        Box::pin(async move {
+            let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
+            Ok(self.change_layout_rules(layout, old, new).await?)
+        })
+    }
+}
+
+fn administrative_error(error: kor_data::Error) -> Error {
+    match error {
+        kor_data::Error::IncompleteCoverage => Error::IncompleteCoverage,
+        kor_data::Error::Provider(error) => error
+            .downcast::<Error>()
+            .map_or(Error::Incompatible, |e| *e),
+        _ => Error::Incompatible,
     }
 }
 

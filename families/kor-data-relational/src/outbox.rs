@@ -48,6 +48,7 @@ pub struct Outbox<T> {
 impl<T: HasKey> Table<T> {
     /// Obtain a reader before handing this table to the application.
     pub fn outbox(&self) -> Result<Outbox<T>, Error> {
+        self.effective_layout()?;
         let work = self.work_layout()?.ok_or(Error::Unsupported)?;
         Ok(Outbox {
             db: self.db.clone(),
@@ -71,7 +72,7 @@ where
         let work = self.work.clone();
         let rows = self
             .db
-            .run(move |session| {
+            .snapshot(move |session| {
                 work.verify(session)?;
                 let fields = work
                     .columns

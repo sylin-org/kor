@@ -110,7 +110,15 @@ async fn run(db: Database, root: &Path, phase: &str) -> Test {
     match phase {
         "create" => {
             inline.ensure().await?;
-            let app = host(inline)?;
+            // An unsupported partition must never maintain the base table.
+            let app = host(documents(&db)?)?;
+            app.scope(kor_data::partition("archive").scope(async {
+                assert_eq!(inline.relocate_to(&external).await, Err(Error::Unsupported));
+                assert_eq!(external.reclaim().await, Err(Error::Unsupported));
+                assert!(matches!(inline.outbox(), Err(Error::Unsupported)));
+                Test::Ok(())
+            }))
+            .await???;
             let mut versions = Vec::new();
             for (id, bytes) in CONTENT {
                 let row = Document {

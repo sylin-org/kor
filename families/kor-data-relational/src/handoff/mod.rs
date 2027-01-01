@@ -6,7 +6,7 @@ mod fence;
 use std::sync::Arc;
 
 use crate::limit::Bound;
-use crate::mapping::Layout;
+use crate::mapping::{ARCHIVED, Layout};
 use crate::{Database, Error, Related, Table};
 use copy::CopyTable;
 use kor_data::{Entity, Record};
@@ -14,6 +14,9 @@ use linqr::ir::{ValueKind, ValueType};
 use linqr::policy::Policy;
 
 /// Describe the managed tables to carry to a fresh, isolated store.
+/// Include each table inside its administration scope. The resulting
+/// description owns the resolved names and layouts, never a user session.
+/// Transfer checks that the source catalog contains exactly this set.
 #[must_use]
 pub struct Handoff {
     from: Database,
@@ -47,7 +50,8 @@ impl Database {
 impl Handoff {
     /// Keep this table's physical name, keys and reactions.
     pub fn include<T: Entity>(self, table: Table<T>) -> Result<Self, Error> {
-        self.include_with(table, &T::model_policy()?)
+        let policy = table.effective_policy()?;
+        self.include_with(table, &policy)
     }
 
     /// Recompile the local requirements against both dialects.
@@ -60,7 +64,8 @@ impl Handoff {
             return Err(Error::Incompatible);
         }
         let next = table.retarget(&self.to)?;
-        self.add(table, next, policy)?;
+        let binding = self.bind(table, next, policy)?;
+        self.bindings.push(binding);
         Ok(self)
     }
 
@@ -69,7 +74,9 @@ impl Handoff {
         self,
         pair: Related<P, C>,
     ) -> Result<Self, Error> {
-        self.include_related_with(pair, &P::model_policy()?, &C::model_policy()?)
+        let parent = pair.parent.effective_policy()?;
+        let children = pair.children.effective_policy()?;
+        self.include_related_with(pair, &parent, &children)
     }
 
     /// Retain the individual requirements on both members of the pair.
@@ -83,43 +90,64 @@ impl Handoff {
             .parent
             .retarget(&self.to)?
             .related(pair.children.retarget(&self.to)?, pair.rule)?;
-        self.checks.push((pair.bound, next.bound));
-        self.add(pair.parent, next.parent, parent)?;
-        self.add(pair.children, next.children, children)?;
+        let mut parent = self.bind(pair.parent, next.parent, parent)?;
+        let mut children = self.bind(pair.children, next.children, children)?;
+        let source = pair
+            .bound
+            .administer(parent.source.clone(), children.source.clone())?;
+        let target = next
+            .bound
+            .administer(parent.target.clone(), children.target.clone())?;
+        for binding in [&mut parent, &mut children] {
+            source.attach_retention(&mut binding.original);
+            target.attach_retention(&mut binding.required);
+        }
+        self.checks.push((source, target));
+        self.bindings.extend([parent, children]);
         Ok(self)
     }
 
-    fn add<T: Entity>(
+    fn bind<T: Entity>(
         &mut self,
         table: Table<T>,
         next: Table<T>,
         policy: &Policy<T>,
-    ) -> Result<(), Error> {
+    ) -> Result<Binding, Error> {
         // A row copy alone cannot transfer owned content.
         if !kor_data::provider::content_fields::<T>().is_empty() {
             return Err(Error::Unsupported);
         }
+        let source = table.effective_layout()?;
+        let target = next.effective_layout()?;
         if !Arc::ptr_eq(&table.db.open, &self.from.open)
             || table.db.owner != self.from.owner
             || self.from.owner != self.to.owner
-            || table.layout.has_tenant() != self.from.legacy_tenants
-            || table.layout.has_tenant() != next.layout.has_tenant()
+            || source.has_tenant() != self.from.legacy_tenants
+            || source.has_tenant() != target.has_tenant()
+            || source.name != target.name
             || self
                 .bindings
                 .iter()
-                .any(|b| b.source.name.eq_ignore_ascii_case(table.name()))
+                .any(|b| b.source.name.eq_ignore_ascii_case(&source.name))
         {
             return Err(Error::Incompatible);
         }
         let work = next.work_layout()?;
         let int = ValueType::of(ValueKind::I64, false);
-        let mut types = vec![int; table.layout.offset()];
+        let mut types = vec![int; source.offset()];
         types.extend(T::schema().columns.iter().map(|c| c.value_type()));
-        self.copies.push(CopyTable::new(
-            table.layout.clone(),
-            next.layout.clone(),
-            types,
-        )?);
+        // Scope values are exact binary identities. Archive membership is
+        // independent of the revision, even on SQLite where both are integers.
+        for column in &source.columns[types.len()..] {
+            let kind = if column.name == ARCHIVED {
+                ValueKind::Bool
+            } else {
+                ValueKind::Bytes
+            };
+            types.push(ValueType::of(kind, false));
+        }
+        self.copies
+            .push(CopyTable::new(source.clone(), target.clone(), types)?);
         if let Some(original) = table.work_layout()? {
             let mut types = vec![int; usize::from(original.has_tenant())];
             types.extend([ValueType::of(ValueKind::Str, false), int]);
@@ -132,14 +160,13 @@ impl Handoff {
             self.copies
                 .push(CopyTable::new(Arc::new(original), Arc::new(target), types)?);
         }
-        self.bindings.push(Binding {
+        Ok(Binding {
             original: table.requirements(policy)?,
             required: next.requirements(policy)?,
-            source: table.layout,
-            target: next.layout,
+            source,
+            target,
             work,
-        });
-        Ok(())
+        })
     }
 
     /// Stop managed writes at the source and transfer all committed rows.

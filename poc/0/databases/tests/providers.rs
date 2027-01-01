@@ -84,6 +84,28 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
             owner.scope(async { Bulletin::route() }).await??,
             Route::Model(SERVER)
         );
+        // Inspect all locations even when one is not the default. Probing
+        // an absent SQLite database must not create so much as a file.
+        let inventory = owner.run(|db: &Databases| db.clone())?;
+        owner
+            .scope(inventory.at(SERVER).verify::<Reminder>())
+            .await??;
+        assert!(matches!(owner.scope(inventory.verify::<Reminder>()).await?,
+            Err(kor_data::Error::AtStore(store, _)) if store == LOCAL));
+        assert!(!path.exists(), "verification created the missing file");
+        assert!(
+            owner
+                .scope(inventory.at(SERVER).verify::<Bulletin>())
+                .await?
+                .is_err()
+        );
+        owner
+            .scope(inventory.at(SERVER).make_available::<Bulletin>())
+            .await??;
+        owner
+            .scope(inventory.at(SERVER).verify::<Bulletin>())
+            .await??;
+        assert!(!path.exists(), "preparing PostgreSQL touched SQLite");
         let private = Reminder {
             id,
             title: "Personal".into(),
@@ -99,6 +121,11 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
             "Shared"
         );
         assert!(path.is_file());
+        owner.scope(inventory.verify::<Reminder>()).await??;
+        assert!(
+            matches!(reversed.scope(inventory.verify::<Reminder>()).await?,
+            Err(kor_data::Error::AtStore(_, e)) if matches!(*e, kor_data::Error::Incompatible))
+        );
 
         let news = new!(Bulletin {
             text: "For everyone".into()

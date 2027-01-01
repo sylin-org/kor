@@ -42,6 +42,15 @@ pub(crate) struct Source<T: HasKey> {
     pub write: Option<Arc<dyn Write<T>>>,
 }
 
+impl<T: HasKey> Source<T> {
+    pub(super) async fn prepare(&self) -> Result<(), Error> {
+        if let Some(first) = &self.create {
+            first.ensure().await?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Selected<T: HasKey> {
     pub source: Arc<Source<T>>,
     pub partition: Partition,
@@ -243,9 +252,7 @@ pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
         source.read.read_many(&scope, &question, &request.keys)
     };
     Box::pin(async move {
-        if let Some(create) = &source.create {
-            create.ensure().await?;
-        }
+        source.prepare().await?;
         pending
             .await?
             .into_iter()
@@ -271,6 +278,8 @@ pub enum Error {
     UnknownStore(Store),
     UnknownProvider(String),
     AmbiguousStore,
+    IncompleteCoverage,
+    AtStore(Store, Box<Error>),
     AmbiguousContainer(&'static str),
     StoreDenied,
     SplitTransaction,
@@ -302,6 +311,8 @@ impl fmt::Display for Error {
             Self::UnknownProvider(provider) => write!(f,"No direct database adapter supplies {provider:?}."),
             Self::UnknownStore(store) => write!(f, "Bind a store named {:?} for this model or choose a configured store.", store.name()),
             Self::AmbiguousContainer(model) => write!(f,"Give each container contribution for {model} a distinct name."),
+            Self::AtStore(store, reason) => write!(f, "Checking store {:?} failed. {reason}", store.name()),
+            Self::IncompleteCoverage => f.write_str("This operation cannot cover every location. Select an explicit placement or supply the missing mapping."),
             Self::AmbiguousStore => f.write_str("Use distinct nonempty store names and choose one default or placement for this model."),
             Self::StoreDenied => f.write_str("The application does not allow this store for the current scope."),
             Self::SplitTransaction => f.write_str("Save these edits together through one transaction owner."),
@@ -352,6 +363,7 @@ impl std::error::Error for Error {
         match self {
             Self::Access(e) => Some(e),
             Self::Scope(e) => Some(e),
+            Self::AtStore(_, reason) => Some(reason.as_ref()),
             Self::Provider(e) => Some(e.as_ref()),
             _ => None,
         }
@@ -553,9 +565,7 @@ async fn commit<T: Record>(
     let (mut receipt, work) = prepare(value, observed, intent, |writer, proposal| {
         Ok(writer.write(proposal))
     })?;
-    if let Some(create) = &receipt.source.create {
-        create.ensure().await?;
-    }
+    receipt.source.prepare().await?;
     let revision = work.await?;
     if revision <= receipt.stamp.revision {
         return Err(Error::UnknownCommit);

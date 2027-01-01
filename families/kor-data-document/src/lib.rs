@@ -31,6 +31,7 @@ pub enum Error {
     InvalidValue,
     Unsupported,
     Incomplete,
+    IncompleteCoverage,
     Schema,
     Decode,
     Conflict,
@@ -46,6 +47,9 @@ impl std::fmt::Display for Error {
             Self::InvalidValue => "A value cannot be stored in this document.",
             Self::Unsupported => "The collection cannot execute this operation.",
             Self::Incomplete => "Check for skipped fields or nested structs without #[value].",
+            Self::IncompleteCoverage => {
+                "The declared scope cannot identify every collection. Select a specific placement."
+            }
             Self::Schema => "Verify the collection shape and scoped indexes.",
             Self::Decode => "The document does not match the requested shape.",
             Self::Conflict => "The document changed or the key was taken. Read it again.",
@@ -78,6 +82,7 @@ impl From<Error> for kor_data::Error {
             Error::InvalidValue => Self::InvalidValue,
             Error::Decode => Self::Decode,
             Error::Incompatible => Self::Incompatible,
+            Error::IncompleteCoverage => Self::IncompleteCoverage,
             Error::UnknownCommit => Self::UnknownCommit,
             other => Self::Provider(Box::new(other)),
         }
@@ -94,6 +99,9 @@ pub struct Requirement {
 /// and LinqR compilation. Each call runs on a blocking worker.
 pub trait Provider: Send + Sync + 'static {
     const DIALECT: DocDialect;
+    /// Check the native layout and, if supplied, the installed writer contract.
+    /// Never create a collection, repair an index or install rules here.
+    fn verify(&self, layout: &Layout, required: Option<&Requirement>) -> Result<(), Error>;
     fn ensure(&self, layout: &Layout, required: &Requirement) -> Result<SchemaChange, Error>;
     fn query(
         &self,
@@ -127,16 +135,19 @@ impl<P: Provider> kor_data::provider::Database for Database<P> {
         Ok(binding)
     }
 
+    fn catalog<T: Entity>(
+        binding: Self::Binding<T>,
+    ) -> Result<Box<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
+        Ok(Box::new(binding))
+    }
+
     async fn provision<T: Entity>(
         binding: &Self::Binding<T>,
         partition: &Partition,
     ) -> Result<(), kor_data::Error> {
-        if kor_data::retains::<T>()? {
-            return Err(kor_data::Error::Incompatible);
-        }
         let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
         binding
-            .install(binding.resolve(partition)?, &policy)
+            .install(binding.admin_layout(partition)?, &policy)
             .await?;
         Ok(())
     }
@@ -190,6 +201,20 @@ pub struct Collection<T, P> {
     model: PhantomData<fn() -> T>,
 }
 
+impl<T: Entity, P: Provider> kor_data::provider::Catalog<T> for Collection<T, P> {
+    fn verify<'a>(
+        &'a self,
+        partition: &'a Partition,
+        policy: &'a Policy<T>,
+    ) -> BoxFuture<'a, Result<(), kor_data::Error>> {
+        Box::pin(async move {
+            let layout = self.admin_layout(partition)?;
+            self.inspect(layout, Some(policy)).await?;
+            Ok(())
+        })
+    }
+}
+
 impl<T: HasKey, P: Provider> Collection<T, P> {
     pub fn name(&self) -> &str {
         &self.layout.name
@@ -226,15 +251,58 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
         })
     }
 
+    fn admin_layout(&self, partition: &Partition) -> Result<Arc<Layout>, kor_data::Error> {
+        if kor_data::retains::<T>()? {
+            return Err(kor_data::Error::Incompatible);
+        }
+        self.resolve(partition)
+    }
+
+    fn effective_layout(&self) -> Result<Arc<Layout>, Error> {
+        match Partition::declared::<T>().and_then(|shape| match shape {
+            Some(shape) => self.admin_layout(&shape),
+            None => Ok(self.layout.clone()),
+        }) {
+            Ok(layout) => Ok(layout),
+            Err(kor_data::Error::IncompleteCoverage) => Err(Error::IncompleteCoverage),
+            Err(kor_data::Error::Provider(error)) => Err(error
+                .downcast::<Error>()
+                .map_or(Error::Incompatible, |e| *e)),
+            Err(_) => Err(Error::Incompatible),
+        }
+    }
+
+    /// Check the declared collection and indexes without creating them.
+    pub async fn verify(&self) -> Result<(), Error> {
+        self.inspect(self.effective_layout()?, None).await
+    }
+
+    /// Also compare the installed writer rules, including captured values.
+    pub async fn verify_with(&self, policy: &Policy<T>) -> Result<(), Error> {
+        self.inspect(self.effective_layout()?, Some(policy)).await
+    }
+
+    async fn inspect(&self, layout: Arc<Layout>, policy: Option<&Policy<T>>) -> Result<(), Error> {
+        let required = policy.map(|p| self.requirement(p)).transpose()?;
+        let backend = self.provider.clone();
+        blocking::unblock(move || backend.verify(&layout, required.as_ref())).await
+    }
+
+    /// Use the host's assembled declarations, or the model alone outside a host.
     pub async fn ensure(&self) -> Result<SchemaChange, Error>
     where
         T: kor_data::Entity,
     {
-        self.ensure_with(&T::model_policy()?).await
+        let policy =
+            match kor_data::provider::installed_rules::<T>().map_err(|_| Error::Incompatible)? {
+                Some(policy) => policy,
+                None => Arc::new(T::model_policy()?),
+            };
+        self.ensure_with(&policy).await
     }
 
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
-        self.install(self.layout.clone(), policy).await
+        self.install(self.effective_layout()?, policy).await
     }
 
     async fn install(

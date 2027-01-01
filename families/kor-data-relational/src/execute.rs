@@ -55,7 +55,7 @@ impl<T: HasKey> Read<T> for Table<T> {
             let (plan, params) = lowered?;
             let statement = compile::<T>(&layout, &plan, &params, dialect, tracked, &keys)?;
             let rows = db
-                .run(move |session| {
+                .session(crate::Access::ReadOnly, move |session| {
                     layout.verify(session)?;
                     session.query(&statement.sql, &statement.params)
                 })

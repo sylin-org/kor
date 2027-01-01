@@ -1,5 +1,8 @@
 //! Adapters describe kinds of databases. An owner supplies their locations.
-use crate::provider::{Partition, Read, Write};
+mod catalog;
+pub use catalog::DatabaseLocation;
+
+use crate::provider::{Catalog, Partition, Read, Write};
 use crate::record::Source;
 use crate::route::{Choose, Sources, decide};
 use crate::{Error, Manage, Placement, Route, Store, Writer};
@@ -13,6 +16,10 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 pub trait DatabaseProvider: Send + Sync + 'static {
     type Binding<T: Entity>: Read<T> + Write<T>;
     fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, Error>;
+    /// Supply an administrative view without acquiring a writer or provisioning.
+    fn catalog<T: Entity>(_binding: Self::Binding<T>) -> Result<Box<dyn Catalog<T>>, Error> {
+        Err(Error::IncompleteCoverage)
+    }
     fn provision<T: Entity>(
         binding: &Self::Binding<T>,
         partition: &Partition,
@@ -369,11 +376,25 @@ impl<T: Entity> Offer<T> for Module {
 
 impl<T: Entity, D: DatabaseProvider> Offer<T> for Adapter<D> {
     fn offer(&self, model: &mut Model<T>) {
-        model.bind.insert(self.id, bind::<T, D>);
+        model.bind.insert(
+            self.id,
+            Factory {
+                open: bind::<T, D>,
+                catalog: |db, partition| {
+                    let driver = db.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
+                    D::catalog::<T>(driver.bind::<T>(partition)?)
+                },
+            },
+        );
     }
 }
 
-type Bind<T> = fn(&Instance, &Partition) -> Result<Arc<Source<T>>, Error>;
+type Build<B> = fn(&Instance, &Partition) -> Result<B, Error>;
+
+struct Factory<T: HasKey> {
+    open: Build<Arc<Source<T>>>,
+    catalog: Build<Box<dyn Catalog<T>>>,
+}
 fn bind<T: Entity, D: DatabaseProvider>(
     db: &Instance,
     partition: &Partition,
@@ -424,7 +445,7 @@ impl Provision {
 #[must_use]
 pub struct Model<T: HasKey> {
     databases: Arc<OnceLock<Databases>>,
-    bind: BTreeMap<&'static str, Bind<T>>,
+    bind: BTreeMap<&'static str, Factory<T>>,
     preferred: Option<Store>,
     place: Option<Box<Choose>>,
     repeated: bool,
@@ -492,6 +513,10 @@ impl<T: HasKey> Model<T> {
         if let Some((axis, value)) = &instance.owner {
             partition.dedicate(axis, value)?;
         }
+        Ok((self.source(&instance, partition)?, route))
+    }
+
+    fn source(&self, instance: &Instance, partition: &Partition) -> Result<Arc<Source<T>>, Error> {
         let key = (TypeId::of::<T>(), partition.suffix().to_owned());
         let cached = instance.sources.lock().unwrap().get(&key).cloned();
         let erased = match cached {
@@ -503,15 +528,14 @@ impl<T: HasKey> Model<T> {
                     .ok_or(Error::Incompatible)?;
                 // A family sees only the layout. It must not retain the first
                 // caller's residual field values or run under the cache lock.
-                let source = bind(&instance, &partition.shape())?;
+                let source = (bind.open)(instance, &partition.shape())?;
                 let mut sources = instance.sources.lock().unwrap();
                 // Keep a losing binding alive until the lock has been released.
                 sources.entry(key).or_insert_with(|| source.clone()).clone()
             }
         };
-        let source = erased
+        erased
             .downcast::<Source<T>>()
-            .map_err(|_| Error::Incompatible)?;
-        Ok((source, route))
+            .map_err(|_| Error::Incompatible)
     }
 }

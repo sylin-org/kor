@@ -18,7 +18,7 @@ mod watch;
 #[cfg(feature = "blob")]
 pub use blob::{Blob, Destination};
 pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers};
-pub use databases::{Database, Databases, Model, manage, module};
+pub use databases::{Database, DatabaseLocation, Databases, Model, manage, module};
 pub use kor::{Entity, scope_keys};
 pub use limit::{CountLimit, LimitError};
 pub use query::Records;

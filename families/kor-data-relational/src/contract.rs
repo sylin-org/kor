@@ -74,8 +74,7 @@ pub(crate) fn inspect(
     session: &mut dyn Session,
     dialect: Dialect,
     table: &str,
-    expected: &[u8],
-) -> Result<(), Error> {
+) -> Result<Vec<u8>, Error> {
     if session.columns("__kor_writers")?.is_empty() {
         return Err(Error::Incompatible);
     }
@@ -84,7 +83,7 @@ pub(crate) fn inspect(
         Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1",
         _ => return Err(Error::Unsupported),
     };
-    verify(session, sql, table, expected)
+    read(session, sql, table)
 }
 
 pub(crate) fn check(
@@ -132,6 +131,7 @@ pub(crate) fn drain(
     }
 }
 
+#[cfg(feature = "storage")]
 fn verify(session: &mut dyn Session, sql: &str, table: &str, expected: &[u8]) -> Result<(), Error> {
     if read(session, sql, table)? == expected {
         Ok(())

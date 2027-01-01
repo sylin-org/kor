@@ -150,6 +150,46 @@ impl Partition {
         }
     }
 
+    /// Resolve the declared shape for an explicit table or collection. No
+    /// subject, membership lookup, or fabricated key value is needed. A
+    /// runtime-dependent name cannot be inferred from a declaration alone.
+    /// Only a call outside a host has no declarations at all.
+    pub fn declared<T: 'static>() -> Result<Option<Self>, Error> {
+        let keys = match crate::scope_keys::<T>() {
+            Err(kor::ScopeError::Outside) => return Ok(None),
+            result => result.map_err(Error::Scope)?,
+        };
+        if !contributions::<T>()?
+            .0
+            .get()
+            .ok_or(Error::NoSource)?
+            .is_empty()
+        {
+            // With no keys, a contributor can resolve its name using exactly
+            // the same empty set of facts as an ordinary operation.
+            if keys.names().len() == 0 {
+                return resolve::<T>(Self::new(None, vec![])).map(Some);
+            }
+            return Err(Error::IncompleteCoverage);
+        }
+        let mut shape = Self::new(
+            None,
+            keys.names().map(|name| (name, String::new())).collect(),
+        );
+        shape.facts = Arc::default();
+        shape.add_path()?;
+        Ok(Some(shape))
+    }
+
+    fn add_path(&mut self) -> Result<(), Error> {
+        if let Ok(path) = Scope::get::<Path>() {
+            for part in &path.0 {
+                self.component("p", None, part)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn get(&self, name: &str) -> Option<&str> {
         self.facts
             .iter()
@@ -198,6 +238,10 @@ impl Partition {
         if self.get(axis) != Some(value) {
             return Err(Error::StoreDenied);
         }
+        self.assign(axis, value)
+    }
+
+    pub(super) fn assign(&mut self, axis: &'static str, value: &str) -> Result<(), Error> {
         self.discharge(axis)?;
         self.dedicated = Some(axis);
         self.owner = Some(ownership(axis, value)?);
@@ -256,13 +300,20 @@ pub fn ownership(axis: &str, value: &str) -> Result<String, Error> {
     Ok(format!("{}:{axis}{value}", axis.len()))
 }
 
+fn contributions<T: 'static>() -> Result<Arc<Names<T>>, Error> {
+    Scope::get::<Names<T>>().map_err(Error::Scope)
+}
+
 pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
     let keys = crate::scope_keys::<T>()
         .and_then(|keys| keys.current())
         .map_err(Error::Scope)?;
     let tenant = Scope::get::<Tenant>().ok().map(|t| *t);
-    let mut partition = Partition::new(tenant, keys);
-    let names = Scope::get::<Names<T>>().map_err(Error::Scope)?;
+    resolve::<T>(Partition::new(tenant, keys))
+}
+
+pub(super) fn resolve<T: 'static>(mut partition: Partition) -> Result<Partition, Error> {
+    let names = contributions::<T>()?;
     // Evaluate every author against the same facts before realizing any of them.
     let mut active = Vec::new();
     for c in names.0.get().ok_or(Error::NoSource)? {
@@ -276,11 +327,7 @@ pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
         }
         partition.component(if c.key { "s" } else { "n" }, Some(c.name), &value)?;
     }
-    if let Ok(path) = Scope::get::<Path>() {
-        for part in &path.0 {
-            partition.component("p", None, part)?;
-        }
-    }
+    partition.add_path()?;
     Ok(partition)
 }
 

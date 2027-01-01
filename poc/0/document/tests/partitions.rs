@@ -3,9 +3,12 @@
 use futures_executor::block_on;
 use kor::{App, ScopeKey, prelude::*};
 use kor_data::{
-    Container, Database, Error, Manage, Record, Tenant, manage, partition, unpartitioned,
+    Container, Database, Databases, Error, Manage, Record, Store, Tenant, manage, partition,
+    unpartitioned,
 };
+use kor_data_document::{Error as DocumentError, SchemaChange};
 use kor_data_mongodb::mongodb;
+use linqr::policy::Policy;
 use mongodb::bson::{Document, doc};
 use mongodb::sync::Client;
 
@@ -213,6 +216,121 @@ struct Account(&'static str);
 struct Branch(&'static str);
 
 #[test]
+fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> Test {
+    let uri = std::env::var("KOR_TEST_MONGODB")?;
+    let native = Client::with_uri_str(&uri)?.database("inspection");
+    let pages = mongodb(&uri, "inspection").collection::<Page>()?;
+    let policy = |title: &str| {
+        Policy::<Page>::new().must("reserved", "Choose another title", |p| p.title != title)
+    };
+    let app = kor::app!(using = [manage::<Page>()])?
+        .with(
+            Database::new("mongodb", &uri)
+                .database("inspection")
+                .create_if_missing(),
+        )
+        .with(ScopeKey::<Page>::new("tenant", |a: &Account| a.0.into()))
+        .with(policy("Reserved")?)
+        .build()?;
+    let catalog = app.run(|db: &Databases| db.clone())?;
+    block_on(app.scope(async {
+        assert_eq!(pages.verify().await, Err(DocumentError::Schema));
+        assert!(catalog.verify::<Page>().await.is_err());
+        assert!(
+            native.list_collection_names().run()?.is_empty(),
+            "verification provisioned missing storage"
+        );
+        catalog
+            .at(Store::named("mongodb"))
+            .make_available::<Page>()
+            .await?;
+        catalog.verify::<Page>().await?;
+        assert_eq!(
+            native
+                .collection::<Document>("pages")
+                .count_documents(doc! {})
+                .run()?,
+            0
+        );
+        let rules = kor_data::rules::<Page>()?;
+        pages.verify_with(&rules).await?;
+        assert_eq!(
+            pages.verify_with(&policy("Held")?).await,
+            Err(DocumentError::Incompatible)
+        );
+        assert!(matches!(
+            catalog
+                .at(Store::named("mongodb"))
+                .change_rules::<Page>(&policy("Held")?)
+                .await,
+            Err(Error::IncompleteCoverage)
+        ));
+        catalog.verify::<Page>().await?;
+
+        partition("archive")
+            .scope(async {
+                assert_eq!(pages.verify().await, Err(DocumentError::Schema));
+                assert!(catalog.verify::<Page>().await.is_err());
+                assert_eq!(pages.ensure().await?, SchemaChange::Created);
+                catalog.verify::<Page>().await?;
+                pages.verify_with(&rules).await?;
+                Test::Ok(())
+            })
+            .await??;
+        assert!(matches!(Page::find(1).await, Err(Error::Scope(_))));
+        Test::Ok(())
+    }))??;
+    // The account writer sees exactly what the owner provisioned.
+    block_on(
+        app.scope(async {
+            page("Present").save().await?;
+            partition("archive").scope(page("Earlier").save()).await??;
+            assert_eq!(Page::require(1).await?.title, "Present");
+            Test::Ok(())
+        })
+        .with(Account("A")),
+    )??;
+
+    let name = native
+        .list_collection_names()
+        .run()?
+        .into_iter()
+        .find(|name| name != "pages" && name != "__kor_writers")
+        .unwrap();
+    let stored = native
+        .collection::<Document>(&name)
+        .find_one(doc! {})
+        .run()?
+        .unwrap();
+    assert_eq!(stored.get_document("right")?.get_str("title")?, "Earlier");
+    assert!(stored.get_document("left")?.contains_key("scope_tenant"));
+    // A valid layout alone does not establish that this writer can use it.
+    let writers = native.collection::<Document>("__kor_writers");
+    assert_eq!(
+        writers.delete_one(doc! {"_id": &name}).run()?.deleted_count,
+        1
+    );
+    block_on(app.scope(async {
+        catalog.verify::<Page>().await?;
+        partition("archive")
+            .scope(async {
+                pages.verify().await?;
+                assert_eq!(
+                    pages.verify_with(&policy("Reserved")?).await,
+                    Err(DocumentError::Incompatible)
+                );
+                incompatible(catalog.verify::<Page>().await);
+                assert_eq!(pages.ensure().await, Err(DocumentError::Incompatible));
+                Test::Ok(())
+            })
+            .await??;
+        Test::Ok(())
+    }))??;
+    assert!(writers.find_one(doc! {"_id": name}).run()?.is_none());
+    Ok(())
+}
+
+#[test]
 fn choosing_a_database_does_not_prove_its_exclusive_ownership() -> Test {
     let app = kor::app!(using = [manage::<Page>()])?
         .with(
@@ -269,6 +387,20 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
         }
     }
     let db = Client::with_uri_str(&uri)?.database("scope");
+    let pages = mongodb(&uri, "scope").collection::<Page>()?;
+    let catalog = app.run(|db: &Databases| db.clone())?;
+    block_on(app.scope(async {
+        assert_eq!(pages.verify().await, Err(DocumentError::IncompleteCoverage));
+        assert!(matches!(catalog.verify::<Page>().await, Err(Error::AtStore(_, why)) if matches!(*why, Error::IncompleteCoverage)));
+        for owner in ["A", "C"] {
+            catalog.at(Store::named("mongodb"))
+                .key("tenant", owner)
+                .key("branch", "East")
+                .verify::<Page>().await?;
+        }
+        assert!(matches!(Page::find(1).await, Err(Error::Scope(_))));
+        Test::Ok(())
+    }))??;
     let mut counts = Vec::new();
     for name in db.list_collection_names().run()? {
         if name == "__kor_writers" {

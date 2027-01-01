@@ -141,12 +141,29 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("pillars/kor-data/src/container.rs", "shape.add_path()?;", "",
+         "p1-databases", "containers", "sqlite", "verified base instead of archive"),
+        ("families/kor-data-relational/src/limit.rs", "coordinate(quote(&column.name), None);", "",
+         "p1-partitions", "audit_scope", "sqlite", "merged distinct business scopes"),
+        ("families/kor-data-relational/src/contract.rs", "if locked(session, dialect, table)? == expected {",
+         "if locked(session, dialect, table)? == expected || !expected.is_empty() {",
+         "p1-partitions", "archive_bindings", "sqlite", "group accepted an obsolete writer"),
+        ("families/kor-data-relational/src/handoff/fence.rs", "if entries.len() != bindings.len() {",
+         "if false && entries.len() != bindings.len() {", "p1-partitions", "managed_handoff", "sqlite",
+         "retired a catalog without its archive partition"),
         ("families/kor-data-relational/src/ownership.rs", "if actual == expected",
          "if !actual.is_empty()", "p1-databases", "containers", "sqlite",
          "another owner read the dedicated database"),
         ("families/kor-data-relational/src/mapping.rs", "if partition.is_split(axis)",
          "if false && partition.is_split(axis)", "p1-databases", "containers", "sqlite",
          "split a tenant-wide unique key across branches"),
+        ("pillars/kor-data/src/databases/catalog.rs", "model.source(&instance, &shape)?.prepare().await?;", "",
+         "p1-databases", "choice", "prepare_one_location_without_writing_a_record",
+         "preparation did not create the requested mapping"),
+        ("adapters/kor-data-sqlite/src/lib.rs", "Access::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,",
+         "Access::ReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,",
+         "p1-databases", "choice", "prepare_one_location_without_writing_a_record",
+         "an operation created a file without permission"),
         ("pillars/kor-data/src/databases.rs", "let _ = self.ready.set(lease);",
          "drop(lease);", "p1-databases", "choice", "concurrent_first_uses_provision_once_for_the_binding",
          "recreated missing storage after first use"),
@@ -206,7 +223,7 @@ def mutate(work, mongodb):
         ("pillars/kor-data/src/lib.rs", ".try_fold(T::model_policy()?", ".try_fold(Policy::new()",
          "p1-records", "model", "generic_hosts_combine_the_same_model_with_independent_contributions",
          "lost the model invariant"),
-        ("families/kor-data-relational/src/mapping.rs", "self.ensure_with(&T::model_policy()?)",
+        ("families/kor-data-relational/src/mapping.rs", "self.ensure_with(&*self.effective_policy()?)",
          "self.ensure_with(&Policy::new())",
          "p1-relational", "tickets", "sqlite", "reason: Incompatible"),
         ("families/kor-data-relational/src/execute.rs", "linqr_store::enum_value(meta, &s).ok_or(Decode)?",
@@ -236,7 +253,7 @@ def mutate(work, mongodb):
          "p1-relational", "writer", "check_the_operation_before_opening_the_store",
          "accepted an unsatisfied writer requirement"),
         ("families/kor-data-relational/src/mapping.rs",
-         "contract::inspect(session, dialect, &layout.name, &required)", "Ok(())",
+         "else if actual != required {", "else if false && actual != required {",
          "p1-relational", "approval", "sqlite", "right: Err(Incompatible)"),
         ("families/kor-data-relational/src/mapping.rs",
          "if actual != self.unique {", "if actual.len() > self.unique.len() {",
@@ -258,6 +275,13 @@ def mutate(work, mongodb):
          "p2-placement", "placement", "restart", "rename exited with"),
     ]
     if mongodb:
+        cases.append((
+            "adapters/kor-data-mongodb/src/catalog.rs",
+            "&& installed(db, layout)? != Some(contract(layout, required)?)",
+            "&& false && installed(db, layout)? != Some(contract(layout, required)?)",
+            "p1-document", "catalog", "the_installed_writer_checks_parameters_and_rejects_earlier_hosts",
+            "right: Err(Incompatible)",
+        ))
         cases.append((
             "core/kor/src/declared.rs", "T::protection(path).map(|child| marked || child)",
             "T::protection(path)", "p1-document", "embedded",
