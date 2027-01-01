@@ -413,6 +413,11 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let (partition, values, intent, policy) = proposal.into_parts();
+        // Deleting without a durable revision floor could let an old handle
+        // overwrite the next document created under the same key.
+        if !matches!(intent, Intent::Create | Intent::Replace | Intent::Edit(_)) {
+            return Box::pin(async { Err(kor_data::Error::Incompatible) });
+        }
         let layout = self.resolve(&partition);
         let required = self.requirement(policy);
         let backend = self.provider.clone();

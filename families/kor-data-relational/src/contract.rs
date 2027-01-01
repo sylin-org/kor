@@ -69,6 +69,40 @@ pub(crate) fn install(
     Ok(())
 }
 
+// Original requirements start with a length. Handoff reservations start
+// with 0xff. Only tables that retired a key carry this prefix. Older
+// writers comparing raw requirements stop at the first hard deletion.
+const SEEDED: u8 = 0xfc;
+
+pub(crate) fn unpack(mut bytes: Vec<u8>) -> Result<(i64, Vec<u8>), Error> {
+    if bytes.first() != Some(&SEEDED) {
+        return Ok((1, bytes));
+    }
+    let Some((seed, required)) = bytes[1..].split_first_chunk::<8>() else {
+        return Err(Error::Incompatible);
+    };
+    let seed = i64::from_be_bytes(*seed);
+    if !(2..i64::MAX).contains(&seed) || required.is_empty() {
+        return Err(Error::Incompatible);
+    }
+    bytes.drain(..9);
+    Ok((seed, bytes))
+}
+
+fn pack(seed: i64, required: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if seed == 1 {
+        return Ok(required);
+    }
+    if !(2..i64::MAX).contains(&seed) {
+        return Err(Error::InvalidValue);
+    }
+    let mut bytes = Vec::with_capacity(9 + required.len());
+    bytes.push(SEEDED);
+    bytes.extend(seed.to_be_bytes());
+    bytes.extend(required);
+    Ok(bytes)
+}
+
 /// Observe the installed contract without taking a writer's lock.
 pub(crate) fn inspect(
     session: &mut dyn Session,
@@ -78,6 +112,14 @@ pub(crate) fn inspect(
     if session.columns("__kor_writers")?.is_empty() {
         return Err(Error::Incompatible);
     }
+    Ok(installed(session, dialect, table)?.1)
+}
+
+fn installed(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+) -> Result<(i64, Vec<u8>), Error> {
     let sql = match dialect {
         Dialect::SqliteHeadless => "SELECT required FROM __kor_writers WHERE model = ?1",
         Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1",
@@ -92,7 +134,7 @@ pub(crate) fn check(
     table: &str,
     expected: &[u8],
 ) -> Result<(), Error> {
-    if locked(session, dialect, table)? == expected {
+    if locked(session, dialect, table, false)?.1 == expected {
         Ok(())
     } else {
         Err(Error::Incompatible)
@@ -103,9 +145,13 @@ pub(crate) fn locked(
     session: &mut dyn Session,
     dialect: Dialect,
     table: &str,
-) -> Result<Vec<u8>, Error> {
+    exclusive: bool,
+) -> Result<(i64, Vec<u8>), Error> {
     let sql = match dialect {
         Dialect::SqliteHeadless => "SELECT required FROM __kor_writers WHERE model = ?1",
+        Dialect::Postgres if exclusive => {
+            "SELECT required FROM __kor_writers WHERE model = $1 FOR UPDATE"
+        }
         Dialect::Postgres => "SELECT required FROM __kor_writers WHERE model = $1 FOR SHARE",
         _ => return Err(Error::Unsupported),
     };
@@ -119,34 +165,20 @@ pub(crate) fn drain(
     table: &str,
     expected: &[u8],
 ) -> Result<(), Error> {
-    match dialect {
-        Dialect::SqliteHeadless => check(session, dialect, table, expected),
-        Dialect::Postgres => verify(
-            session,
-            "SELECT required FROM __kor_writers WHERE model = $1 FOR UPDATE",
-            table,
-            expected,
-        ),
-        _ => Err(Error::Unsupported),
-    }
-}
-
-#[cfg(feature = "storage")]
-fn verify(session: &mut dyn Session, sql: &str, table: &str, expected: &[u8]) -> Result<(), Error> {
-    if read(session, sql, table)? == expected {
+    if locked(session, dialect, table, true)?.1 == expected {
         Ok(())
     } else {
         Err(Error::Incompatible)
     }
 }
 
-fn read(session: &mut dyn Session, sql: &str, table: &str) -> Result<Vec<u8>, Error> {
+fn read(session: &mut dyn Session, sql: &str, table: &str) -> Result<(i64, Vec<u8>), Error> {
     let mut rows = session.query(sql, &[Value::Text(table.into())])?;
     if rows.len() == 1
         && rows[0].len() == 1
         && let Some(Value::Bytes(actual)) = rows[0].pop()
     {
-        return Ok(actual);
+        return unpack(actual);
     }
     Err(Error::Incompatible)
 }
@@ -179,6 +211,59 @@ pub(crate) fn encode(bytes: &mut Vec<u8>, values: Vec<Value>) -> Result<(), Erro
 }
 
 pub(crate) fn change(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    expected: Vec<u8>,
+    required: Vec<u8>,
+) -> Result<(), Error> {
+    // Include the seed in the compare-and-swap. A concurrent deletion
+    // can invalidate a rule change, but a change cannot rewind the seed.
+    let (seed, _) = installed(session, dialect, table)?;
+    replace(
+        session,
+        dialect,
+        table,
+        pack(seed, expected)?,
+        pack(seed, required)?,
+    )
+}
+
+/// A reserved transfer target has never retired a key.
+pub(crate) fn change_with_seed(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    expected: Vec<u8>,
+    required: Vec<u8>,
+    seed: i64,
+) -> Result<(), Error> {
+    replace(session, dialect, table, expected, pack(seed, required)?)
+}
+
+/// Deletion owns observed + 1, including any durable exit job.
+pub(crate) fn retire(
+    session: &mut dyn Session,
+    dialect: Dialect,
+    table: &str,
+    seed: i64,
+    required: Vec<u8>,
+    observed: i64,
+) -> Result<(), Error> {
+    let next = observed.checked_add(2).ok_or(Error::InvalidValue)?;
+    if next > seed {
+        replace(
+            session,
+            dialect,
+            table,
+            pack(seed, required.clone())?,
+            pack(next, required)?,
+        )?;
+    }
+    Ok(())
+}
+
+fn replace(
     session: &mut dyn Session,
     dialect: Dialect,
     table: &str,

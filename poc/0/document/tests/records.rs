@@ -48,6 +48,11 @@ fn reopened_records_keep_their_scope_and_revision() -> Test {
             first.save().await?;
             assert_eq!(stale.title, "Another");
             assert!(matches!(stale.save().await, Err(Error::Conflict)));
+            let mut deletion = Todo::require(id).await?;
+            deletion.title = "Must not replace".into();
+            let refused = deletion.delete().await.unwrap_err();
+            assert!(matches!(refused.reason, Error::Incompatible));
+            assert_eq!(refused.proposal.title, "Must not replace");
             assert_eq!(Todo::require(id).await?.title, "Edited");
             Test::Ok(())
         })

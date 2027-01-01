@@ -194,6 +194,25 @@ The shared tables here are `Arc<Table<Ticket>>`. The host provisions each one wi
 - An explicit choice applies to **every record operation** in its scope. A fixed unnamed binding cannot satisfy a name. An unknown store, denied placement or write to a `.read_only(...)` binding fails without fallback. A set containing a read-only store cannot meet an unconditional [writer requirement](#declare-a-write).
 - `Ticket::route()?` explains the current choice without opening a connection. `ticket.route()` reports the choice behind a tracked read or successful save. A new reason for choosing the same binding is fine. A different binding or partition rejects a tracked edit with `Error::RouteChanged`. The caller retains the proposal. Selecting a store copies no records and has no effect on the [placement of a blob](../../poc/0/placement/README.md).
 
+## Delete the record I read
+
+```rust
+use kor_data::Record;
+use linqr::Queryable;
+
+#[derive(Queryable)]
+struct Order { id: i64, units: i64 }
+
+async fn cancel(id: i64) -> Result<(), Box<dyn std::error::Error>> {
+    Order::require(id).await?.delete().await?;
+    Ok(())
+}
+```
+
+`delete` consumes a tracked record. If the store refuses the change, `error.proposal` gives the handle back with your edits. Save or undo unsaved changes first. Changing the key, switching to another store or leaving the original scope cannot redirect deletion. A detached value has no delete method.
+
+With [retention](../../poc/0/archive/README.md), the same request moves the record out of live answers and keeps its key. Use `archive` if you want the archived handle back. Without retention, SQLite and PostgreSQL remove the record permanently. A later use of the same key cannot revive an old edit, even [across a restart](../../poc/0/relational/tests/lifetimes.rs). The current document and owned-content bindings refuse permanent deletion.
+
 ## Save edits together
 
 ```rust,ignore
@@ -391,11 +410,13 @@ A [live answer](../../poc/0/live/tests/queue.rs) belongs to the source and parti
 
 ## Map a managed query
 
-Adapters that compile LinqR questions can enable `kor-data/store`. [The managed mapping](src/provider/managed.rs) checks column origins and the required fields of optional values, adds the tenant and any permit before caller stages, and requests a revision only for a complete editable record. Each family still supplies its own layout and compiler dialect. A contributor that only declares a rule needs neither compiler nor driver.
+Adapters that compile LinqR questions can enable `kor-data/store`. [The managed mapping](src/provider/managed.rs) checks column origins and the required fields of optional values, applies any required scope keys and permit before caller stages, and requests a revision only for a complete editable record. Each family still supplies its own layout and compiler dialect. A contributor that only declares a rule needs neither compiler nor driver.
 
 ## Supply a store
 
 Implement [`Read<T>`](src/provider.rs) to answer the supplied question. An editable answer needs one observation of the full row and revision. Implement `Write<T>` separately. Data submits a checked proposal. A provider compares its required contract with the application's and changes the record atomically. Only return the new revision after commit. An uncertain outcome needs reconciliation. See the [relational family](../../families/kor-data-relational/README.md) for an implementation.
+
+A store receives `Intent::Archive` when a contributor keeps a deleted record. Only `Intent::Delete` requests permanent removal. Check the observed revision and the submitted values before removing the row. Reserve a revision for the removal itself and keep every later use of that scoped key above it, including after restart or transfer. A provider that cannot do this returns `Error::Incompatible` before making changes. See [how the SQL family handles key reuse](../../families/kor-data-relational/README.md#delete-and-reuse-a-key).
 
 Before accepting an editable model, `provider::managed::owned_content::<T>()` checks the declared paths against the mapped leaves. It returns the fields whose binary contents the provider must preserve. A version alone cannot preserve the bytes. Use `Proposal::record()` to capture pending bytes before consuming the scalar parameters. Attach each observed version's reader in `Read::bind`. Data calls it once per complete row before duplicating a lookup result. A scalar projection skips this step. Use `Blob::bind_from` with a private origin type when a subsequent write must verify where a handle came from.
 

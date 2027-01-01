@@ -107,6 +107,8 @@ If you've used Active Record, this should feel familiar. The ticket gets an ID b
 
 You can supply a business key instead. An explicit `.upsert()` asks for replacement when a record already exists. [See what each save means.](docs/architecture/decisions.md#saving-a-value)
 
+On SQLite and PostgreSQL, `ticket.delete().await?` removes the ticket you read. Add [Archive](poc/0/archive/README.md) and the same call keeps it for restore. If someone deleted the original and reused its key, your [old copy](pillars/kor-data/README.md#delete-the-record-i-read) can’t delete the replacement.
+
 ## Give the team a live queue
 
 > Show us tickets still in triage with priority eight or higher.

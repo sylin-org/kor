@@ -50,6 +50,7 @@ pub enum Error {
     Schema,
     UnknownCommit,
     Conflict,
+    UnsavedChanges,
     Incompatible,
     MissingParent,
     OverLimit,
@@ -203,6 +204,7 @@ impl Database {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::UnsavedChanges => "Save or discard local changes before deleting this record.",
             Self::Conflict => "The observed row changed. Read it again before retrying.",
             Self::Incompatible => "The store requires a different write contract. Check the installed rules.",
             Self::Mismatch => "The transferred values differ. The destination remains inactive.",
@@ -308,6 +310,7 @@ impl From<Error> for kor_data::Error {
     fn from(error: Error) -> Self {
         match error {
             Error::Unique | Error::Conflict | Error::Busy => Self::Conflict,
+            Error::UnsavedChanges => Self::UnsavedChanges,
             Error::InvalidValue => Self::InvalidValue,
             Error::Incompatible => Self::Incompatible,
             Error::IncompleteCoverage => Self::IncompleteCoverage,

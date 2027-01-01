@@ -193,7 +193,9 @@ impl Content {
                     }
                     recorded
                 }
-                Intent::Archive(_) | Intent::Restore(_) => return Err(Refusal::Incompatible),
+                Intent::Archive(_) | Intent::Restore(_) | Intent::Delete(_) => {
+                    return Err(Refusal::Incompatible);
+                }
                 Intent::Create | Intent::Replace => {
                     place.select(field.value.destination().or(self.requested))?
                 }

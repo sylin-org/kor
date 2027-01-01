@@ -1,6 +1,9 @@
 //! Keep removed records under the original key. A contributor supplies
 //! the access decisions. Data combines these with the operation.
-use crate::{Error, Record, Records, provider::Rows};
+use crate::{
+    Error, Record, Records,
+    provider::{Intent, Rows},
+};
 use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
@@ -67,15 +70,30 @@ pub fn retains<T: 'static>() -> Result<bool, Error> {
     Ok(check::<T>()?.is_some())
 }
 
-pub(super) fn authorize<T: 'static>(action: Option<RetentionAction>) -> Result<bool, Error> {
+fn require(check: Option<Check>, action: RetentionAction) -> Result<(), Error> {
+    check.ok_or(Error::RetentionRequired)?(action).map_err(Error::Scope)
+}
+
+// Resolve the ordinary delete and its grant from one declaration. An
+// explicit archive or restore always requires that declaration.
+pub(super) fn write<T: 'static>(intent: Intent) -> Result<(Intent, bool), Error> {
     let check = check::<T>()?;
-    if let Some(action) = action {
-        check.ok_or(Error::RetentionRequired)?(action).map_err(Error::Scope)?;
+    let intent = match intent {
+        Intent::Delete(n) if check.is_some() => Intent::Archive(n),
+        other => other,
+    };
+    match intent {
+        Intent::Archive(_) => require(check, RetentionAction::Retain)?,
+        Intent::Restore(_) => require(check, RetentionAction::Release)?,
+        _ => {}
     }
-    Ok(check.is_some())
+    Ok((intent, check.is_some()))
 }
 
 pub(super) fn selection<T: 'static>(rows: Rows) -> Result<Option<Rows>, Error> {
-    let inspect = (rows != Rows::Live).then_some(RetentionAction::Inspect);
-    Ok(authorize::<T>(inspect)?.then_some(rows))
+    let check = check::<T>()?;
+    if rows != Rows::Live {
+        require(check, RetentionAction::Inspect)?;
+    }
+    Ok(check.map(|_| rows))
 }

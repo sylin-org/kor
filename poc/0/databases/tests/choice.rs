@@ -273,7 +273,7 @@ fn prepare_one_location_without_writing_a_record() -> Test {
             .scope(existing.at(HOME).make_available::<Todo>())
             .await??;
         assert!(limited.scope(Todo::find(id)).await??.is_none());
-        permitted.scope(item.save()).with(HOME).await??;
+        let saved = permitted.scope(item.save()).with(HOME).await??;
         permitted
             .scope(db.at(HOME).make_available::<Todo>())
             .await??;
@@ -282,7 +282,15 @@ fn prepare_one_location_without_writing_a_record() -> Test {
             !away.exists(),
             "prepared the default instead of the requested location"
         );
-        std::fs::rename(&path, dir.path().join("backup.sqlite"))?;
+        let backup = dir.path().join("backup.sqlite");
+        std::fs::rename(&path, &backup)?;
+        let failed = permitted
+            .scope(saved.delete())
+            .with(HOME)
+            .await?
+            .unwrap_err();
+        assert_eq!(failed.proposal.title, "First");
+        assert!(!path.exists(), "a deletion provisioned missing storage");
         assert!(
             permitted
                 .scope(db.at(HOME).make_available::<Todo>())
@@ -291,6 +299,14 @@ fn prepare_one_location_without_writing_a_record() -> Test {
             "recreated storage after a successful preparation"
         );
         assert!(!path.exists());
+        std::fs::rename(&backup, &path)?;
+        assert_eq!(limited.scope(Todo::require(id)).await??.title, "First");
+        permitted
+            .scope(failed.proposal.delete())
+            .with(HOME)
+            .await??;
+        assert!(limited.scope(Todo::find(id)).await??.is_none());
+        assert!(!away.exists(), "a deletion used the default location");
         Ok(())
     })
 }

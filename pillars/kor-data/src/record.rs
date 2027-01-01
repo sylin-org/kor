@@ -14,10 +14,7 @@ use linqr::query::{IntoFilter, Query};
 use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
 
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
-use crate::{
-    AccessError, Records, Retention, RetentionAction, Route, Store, retention, route::Sources,
-    rules,
-};
+use crate::{AccessError, Records, Retention, Route, Store, retention, route::Sources, rules};
 
 /// Compatibility coordinate for a store opened with `with_legacy_tenants()`.
 /// Fresh stores use only the required scope keys in their [`Partition`].
@@ -340,7 +337,7 @@ impl fmt::Display for Error {
             Self::DuplicateRetention(model) => write!(f, "Choose a single retention declaration for {model}."),
             Self::RetentionRequired => f.write_str("Enable retention for this model to change or inspect membership."),
             Self::UnsavedChanges => f.write_str(
-                "This operation only changes membership. Save or undo local edits first.",
+                "Save or undo local edits before removing or restoring the record.",
             ),
             Self::UnknownCommit => {
                 f.write_str("The commit result is unknown. Reconcile before retrying.")
@@ -498,11 +495,7 @@ fn prepare<T: Record, R>(
     {
         return Err(Error::Conflict);
     }
-    let retained = retention::authorize::<T>(match intent {
-        Intent::Archive(_) => Some(RetentionAction::Retain),
-        Intent::Restore(_) => Some(RetentionAction::Release),
-        _ => None,
-    })?;
+    let (intent, retained) = retention::write::<T>(intent)?;
     let writer = source.write.as_ref().ok_or(Error::ReadOnly)?;
     let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
     if let Some(old) = observed
@@ -565,7 +558,11 @@ async fn commit<T: Record>(
     let (mut receipt, work) = prepare(value, observed, intent, |writer, proposal| {
         Ok(writer.write(proposal))
     })?;
-    receipt.source.prepare().await?;
+    // A tracked operation already owns its binding. Losing that storage
+    // cannot turn an edit or a deletion into a request to create it.
+    if observed.is_none() {
+        receipt.source.prepare().await?;
+    }
     let revision = work.await?;
     if revision <= receipt.stamp.revision {
         return Err(Error::UnknownCommit);
@@ -624,6 +621,13 @@ impl<T: Record> Tracked<T> {
     #[cfg(feature = "watch")]
     pub(super) fn into_value(self) -> T {
         self.value
+    }
+
+    /// Remove this observation. A retention contributor keeps the record
+    /// under its key. Otherwise the store must support permanent deletion
+    /// without reusing this lifetime's revisions. A refusal returns the handle.
+    pub async fn delete(self) -> Result<(), Box<Refused<Self>>> {
+        self.transition(Intent::Delete).await.map(drop)
     }
 
     /// Keep the proposal on error. Advance this observation only after commit.

@@ -146,13 +146,76 @@ async fn contract(open: impl Fn() -> Database) -> Test {
     })
     .with(Tenant(3))
     .await??;
+    let prior = [
+        job(3, "entered", 1),
+        job(3, "entered", 19),
+        job(3, "exited", 18),
+        job(3, "prepare", 20),
+        job(5, "entered", 1),
+        job(5, "prepare", 1),
+    ];
+    assert_eq!(tasks(&open())?.outbox()?.pending().await?, prior);
+
+    // Interrupt after the database has removed the current request. The
+    // record, exit and request must still agree after rollback.
+    failing
+        .scope(async {
+            let refused = Todo::require(id).await?.delete().await.unwrap_err();
+            assert!(matches!(refused.reason, Refusal::Provider(e)
+                if e.downcast_ref::<Error>() == Some(&INTERRUPTED)));
+            assert!(Todo::find(id).await?.is_some());
+            Test::Ok(())
+        })
+        .with(Tenant(3))
+        .await??;
+    assert_eq!(work.pending().await?, prior);
+
+    app.scope(async {
+        let old = Todo::require(id).await?;
+        let mut edit = Todo::require(id).await?;
+        Todo::require(id).await?.delete().await?;
+        assert!(Todo::find(id).await?.is_none());
+        let stale = old.delete().await.unwrap_err();
+        assert!(matches!(stale.reason, Refusal::Conflict));
+        assert!(matches!(edit.save().await, Err(Refusal::Conflict)));
+        assert_eq!(
+            work.pending().await?,
+            [
+                job(3, "entered", 1),
+                job(3, "entered", 19),
+                job(3, "exited", 18),
+                job(3, "exited", 21),
+                job(5, "entered", 1),
+                job(5, "prepare", 1),
+            ],
+            "a deletion missed its exit or left current work behind"
+        );
+
+        // Reusing the key must leave the old exit intact. Even an identical
+        // value represents a fresh entry with its own current request.
+        todo(id).save().await?;
+        let refused = stale.proposal.delete().await.unwrap_err();
+        assert!(matches!(refused.reason, Refusal::Conflict));
+        Test::Ok(())
+    })
+    .with(Tenant(3))
+    .await??;
+    let jobs = tasks(&open())?.outbox()?.pending().await?;
+    let fresh = jobs
+        .iter()
+        .find(|j| j.tenant == Tenant(3) && j.name == "prepare")
+        .unwrap()
+        .revision;
+    assert!(fresh > 21, "recreation reused a deletion's work revision");
     assert_eq!(
-        tasks(&open())?.outbox()?.pending().await?,
+        jobs,
         [
             job(3, "entered", 1),
             job(3, "entered", 19),
+            job(3, "entered", fresh),
             job(3, "exited", 18),
-            job(3, "prepare", 20),
+            job(3, "exited", 21),
+            job(3, "prepare", fresh),
             job(5, "entered", 1),
             job(5, "prepare", 1),
         ]

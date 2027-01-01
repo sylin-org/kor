@@ -51,7 +51,7 @@ fn inventory(
     session: &mut dyn Session,
     bindings: &[Binding],
     direction: u8,
-) -> Result<Option<Id>, Error> {
+) -> Result<(Option<Id>, Vec<i64>), Error> {
     let mut entries = BTreeMap::new();
     for mut row in session.query("SELECT model, required FROM __kor_writers", &[])? {
         let (Some(Value::Bytes(bytes)), Some(Value::Text(model))) = (row.pop(), row.pop()) else {
@@ -71,6 +71,9 @@ fn inventory(
     if entries.len() != bindings.len() {
         return Err(Error::IncompleteCoverage);
     }
+    // A seed belongs to the physical binding even when it has no rows.
+    // Keep binding order independent of the provider's catalog scan order.
+    let mut seeds = Vec::with_capacity(bindings.len());
     for b in bindings {
         let (layout, expected) = if direction == OUT {
             (&b.source, &b.original)
@@ -80,6 +83,11 @@ fn inventory(
         let Some(actual) = entries.remove(&layout.name) else {
             return Err(Error::IncompleteCoverage);
         };
+        let (seed, actual) = contract::unpack(actual)?;
+        if direction == IN && blocked.is_some() && seed != 1 {
+            return Err(Error::Incompatible);
+        }
+        seeds.push(seed);
         layout.verify(session)?;
         if !match blocked {
             Some(id) => actual == inactive(direction, id, expected),
@@ -88,7 +96,7 @@ fn inventory(
             return Err(Error::Incompatible);
         }
     }
-    Ok(blocked)
+    Ok((blocked, seeds))
 }
 
 pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
@@ -100,7 +108,7 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
     let prior = plan
         .from
         .snapshot(move |s| {
-            let prior = inventory(s, &check.bindings, OUT)?;
+            let (prior, _) = inventory(s, &check.bindings, OUT)?;
             if prior.is_none() {
                 for table in &check.copies {
                     table.read(s, from)?;
@@ -118,7 +126,7 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
         return plan
             .to
             .snapshot(move |s| {
-                if inventory(s, &tables.bindings, IN)? != Some(id) {
+                if inventory(s, &tables.bindings, IN)?.0 != Some(id) {
                     return Err(Error::Incompatible);
                 }
                 Ok(id)
@@ -152,7 +160,7 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
     let tables = plan.clone();
     plan.from
         .transaction(move |s| {
-            if inventory(s, &tables.bindings, OUT)?.is_some() {
+            if inventory(s, &tables.bindings, OUT)?.0.is_some() {
                 return Err(Error::Incompatible);
             }
             // Existing writes hold a shared lock on their requirement.
@@ -172,26 +180,52 @@ pub(super) async fn retire(plan: &Arc<Handoff>) -> Result<Id, Error> {
     Ok(id)
 }
 
+pub(super) fn retired_seeds(
+    session: &mut dyn Session,
+    bindings: &[Binding],
+    id: Id,
+) -> Result<Vec<i64>, Error> {
+    let (retired, seeds) = inventory(session, bindings, OUT)?;
+    if retired != Some(id) {
+        return Err(Error::Incompatible);
+    }
+    Ok(seeds)
+}
+
 pub(super) fn accept(
     session: &mut dyn Session,
     dialect: Dialect,
     bindings: &[Binding],
     id: Id,
+    seeds: &[i64],
 ) -> Result<(), Error> {
-    if inventory(session, bindings, IN)? != Some(id) {
+    if seeds.len() != bindings.len() || inventory(session, bindings, IN)?.0 != Some(id) {
         return Err(Error::Incompatible);
     }
-    for b in bindings {
-        contract::change(
+    for (b, &seed) in bindings.iter().zip(seeds) {
+        contract::change_with_seed(
             session,
             dialect,
             &b.target.name,
             inactive(IN, id, &b.required),
             b.required.clone(),
+            seed,
         )?;
     }
     if session.execute("DELETE FROM __kor_writers WHERE model = ''", &[])? != 1 {
         return Err(Error::Incompatible);
+    }
+    Ok(())
+}
+
+pub(super) fn verify(
+    session: &mut dyn Session,
+    bindings: &[Binding],
+    seeds: &[i64],
+) -> Result<(), Error> {
+    let (reservation, actual) = inventory(session, bindings, IN)?;
+    if reservation.is_some() || actual != seeds {
+        return Err(Error::Mismatch);
     }
     Ok(())
 }

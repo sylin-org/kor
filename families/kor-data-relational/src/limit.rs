@@ -387,16 +387,6 @@ impl Bound {
         Ok(Some(params[owner].clone()))
     }
 
-    pub fn verify(
-        &self,
-        session: &mut dyn Session,
-        writing: &Layout,
-        required: &[u8],
-    ) -> Result<Retention, Error> {
-        let actual = contract::locked(session, self.dialect, &writing.name)?;
-        self.retention(writing, required, &actual)
-    }
-
     pub(crate) fn retention(
         &self,
         writing: &Layout,

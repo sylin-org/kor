@@ -140,11 +140,15 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
                     .await?;
                 assert_eq!(titles, ["Draft"]);
                 reads.expect(0);
-                let mut draft = Document::query(|d| d.title == "Draft")
+                let draft = Document::query(|d| d.title == "Draft")
                     .first()
                     .await?
                     .unwrap();
                 reads.expect(0);
+                let refused = draft.delete().await.unwrap_err();
+                assert!(matches!(refused.reason, Error::Incompatible));
+                reads.expect(0);
+                let mut draft = refused.proposal;
                 draft.title = "Filed".into();
                 draft.save().await?;
                 reads.expect(0);

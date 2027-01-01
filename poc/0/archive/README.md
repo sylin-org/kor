@@ -17,6 +17,8 @@ assert!(filed.is_archived());
 
 Ordinary questions then leave that version out. Grant `InspectArchive` in a trusted scope for `Ticket::archived()` or `Ticket::including_archived()`. On an existing source, `archived_only()` and `including_archived()` keep the caller's permit. Grant `Restore` separately for `filed.restore().await?`. Neither grant changes the partition.
 
+A caller can also use `item.delete().await?`. With this contributor installed, [the same call](../partitions/tests/archive.rs) keeps the record for an authorized restore. Without retention, a supporting store can delete it permanently. Use `item.archive().await?` to require retention explicitly and keep the resulting handle.
+
 An import gives callers the methods. It cannot install retention or grant access. A valid but unsaved field edit returns `Error::UnsavedChanges` with the proposal before a database session opens. Save the edit or undo it first. A clean observation that another writer has replaced returns `Error::Conflict`.
 
 [Data](../../../pillars/kor-data/README.md#give-a-model-a-recycle-bin) owns membership, the original observation and the conditional write. This contributor owns the vocabulary and grants. The [branch tests](../partitions/tests/archive.rs) exercise both sides, including a failed group followed by a successful edit.

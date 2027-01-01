@@ -213,6 +213,9 @@ pub enum Intent {
     Edit(i64),
     Archive(i64),
     Restore(i64),
+    /// Remove a live observation permanently. The writer must preserve the
+    /// last committed revision across later creates, including upserts.
+    Delete(i64),
 }
 
 /// A decision Data has checked against the current model, scope and rules.

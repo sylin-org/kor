@@ -181,21 +181,18 @@ impl Changes {
         }
     }
 
-    fn membership(
-        &self,
-        session: &mut dyn Session,
-        allow_missing: bool,
-    ) -> Result<Vec<bool>, Error> {
+    fn membership(&self, session: &mut dyn Session) -> Result<Option<Vec<bool>>, Error> {
         let rows = session.query(&self.select, &self.args)?;
         match rows.as_slice() {
-            [] if allow_missing => Ok(vec![false; self.jobs.len()]),
+            [] => Ok(None),
             [values] if values.len() == self.jobs.len() => values
                 .iter()
                 .map(|v| match v {
                     Value::I64(n @ (0 | 1)) => Ok(*n == 1),
                     _ => Err(Error::InvalidValue),
                 })
-                .collect(),
+                .collect::<Result<_, _>>()
+                .map(Some),
             _ => Err(Error::InvalidValue),
         }
     }
@@ -212,15 +209,19 @@ impl Changes {
         let start = self.args.len();
         self.select
             .push_str(&layout.key_filter(dialect, params, &mut self.args));
-        let was = if intent == Intent::Create {
-            vec![false; self.jobs.len()]
-        } else {
-            self.membership(session, intent == Intent::Replace)?
+        let was = match intent {
+            Intent::Create => vec![false; self.jobs.len()],
+            _ => match self.membership(session)? {
+                Some(was) => was,
+                None if intent == Intent::Replace => vec![false; self.jobs.len()],
+                None => return Err(Error::Conflict),
+            },
         };
         Ok(Before {
             changes: self,
             was,
             start,
+            deleted: matches!(intent, Intent::Delete(_)),
         })
     }
 }
@@ -229,6 +230,7 @@ pub(crate) struct Before {
     changes: Changes,
     was: Vec<bool>,
     start: usize,
+    deleted: bool,
 }
 
 impl Before {
@@ -237,8 +239,15 @@ impl Before {
             changes,
             was,
             start,
+            deleted,
         } = self;
-        let now = changes.membership(session, false)?;
+        // A deleted record leaves every matching set. A missing row after
+        // another kind of write is still a failure and rolls back the write.
+        let now = match (changes.membership(session)?, deleted) {
+            (Some(now), false) => now,
+            (None, true) => vec![false; was.len()],
+            _ => return Err(Error::InvalidValue),
+        };
         let identity = &changes.args[start..];
         for ((name, transition), (prior, current)) in
             changes.jobs.iter().zip(was.into_iter().zip(now))

@@ -56,7 +56,7 @@ impl<T: HasKey> Write<T> for Table<T> {
         let limit = self.limit.clone();
         let changes = self.changes();
         Box::pin(async move {
-            let write = prepared?;
+            let mut write = prepared?;
             let changes = changes?;
             #[cfg(feature = "blob")]
             let content =
@@ -75,7 +75,7 @@ impl<T: HasKey> Write<T> for Table<T> {
                             work.before(session, &write.layout, dialect, &write.params, intent)
                         })
                         .transpose()?;
-                    let stamp = write.execute(session)?;
+                    let stamp = write.execute(session, dialect)?;
                     if let (Some(limit), Some(parent)) = (limit, affected) {
                         limit.check(session, &partition, parent, retention)?;
                     }
@@ -120,6 +120,11 @@ impl<T: HasKey> Table<T> {
         intent: Intent,
         policy: &Policy<T>,
     ) -> Result<Prepared, kor_data::Error> {
+        if matches!(intent, Intent::Delete(_))
+            && (retained || !kor_data::provider::content_fields::<T>().is_empty())
+        {
+            return Err(kor_data::Error::Incompatible);
+        }
         let layout = self.partition_layout(partition, retained)?;
         let description = self.requirements(policy)?;
         let tenant = layout
@@ -144,25 +149,67 @@ impl<T: HasKey> Table<T> {
 
 impl Prepared {
     fn verify(
-        &self,
+        &mut self,
         session: &mut dyn Session,
         dialect: Dialect,
         limit: Option<&crate::limit::Bound>,
     ) -> Result<crate::limit::Retention, Error> {
-        self.layout.verify(session)?;
-        if let Some(limit) = limit {
-            return limit.verify(session, &self.layout, &self.description);
+        let layout = &self.layout;
+        layout.verify(session)?;
+        let deleting = matches!(self.intent, Intent::Delete(_));
+        let (seed, actual) = contract::locked(session, dialect, &layout.name, deleting)?;
+        let retention = match limit {
+            Some(limit) => limit.retention(layout, &self.description, &actual)?,
+            None if actual == self.description => crate::limit::Retention::default(),
+            None => return Err(Error::Incompatible),
+        };
+        match self.intent {
+            Intent::Create | Intent::Replace => {
+                self.params[layout.offset() - 1] = Value::I64(seed);
+            }
+            Intent::Delete(observed) => {
+                contract::retire(session, dialect, &layout.name, seed, actual, observed)?;
+            }
+            _ => {}
         }
-        contract::check(session, dialect, &self.layout.name, &self.description)?;
-        Ok(crate::limit::Retention::default())
+        Ok(retention)
     }
 
-    fn execute(&self, session: &mut dyn Session) -> Result<i64, Error> {
+    fn execute(&self, session: &mut dyn Session, dialect: Dialect) -> Result<i64, Error> {
         let rows = session.query(&self.sql, &self.params)?;
         if rows.is_empty() && self.intent == Intent::Replace && self.layout.retained() {
             return Err(Error::Conflict);
         }
-        revision(&rows, self.intent)
+        if let Intent::Delete(old) = self.intent {
+            return match rows.as_slice() {
+                [] => {
+                    // Only a failed delete pays for distinguishing a stale
+                    // observation from unsaved local edits. No extra baseline.
+                    let mut args = Vec::new();
+                    let key = self.layout.key_filter(dialect, &self.params, &mut args);
+                    let sql = format!(
+                        "SELECT {} FROM {} WHERE {key}",
+                        quote(REVISION),
+                        quote(&self.layout.name)
+                    );
+                    match session.query(&sql, &args)?.as_slice() {
+                        [row] if row.as_slice() == [Value::I64(old)] => Err(Error::UnsavedChanges),
+                        _ => Err(Error::Conflict),
+                    }
+                }
+                [row] if row.as_slice() == [Value::I64(old)] => {
+                    old.checked_add(1).ok_or(Error::InvalidValue)
+                }
+                _ => Err(Error::InvalidValue),
+            };
+        }
+        let stamp = revision(&rows, self.intent)?;
+        if self.intent == Intent::Create
+            && self.params[self.layout.offset() - 1] != Value::I64(stamp)
+        {
+            return Err(Error::InvalidValue);
+        }
+        Ok(stamp)
     }
 }
 
@@ -196,9 +243,9 @@ impl StagedWrite for StagedEdit {
             db.transaction(move |session| {
                 edits
                     .into_iter()
-                    .map(|edit| {
+                    .map(|mut edit| {
                         edit.verify(session, dialect, None)?;
-                        edit.execute(session)
+                        edit.execute(session, dialect)
                     })
                     .collect::<Result<Vec<_>, Error>>()
             })
@@ -218,7 +265,9 @@ fn bind<T: HasKey>(
 ) -> Result<Vec<Value>, Error> {
     let revision = match intent {
         Intent::Create | Intent::Replace => 1,
-        Intent::Edit(n) | Intent::Archive(n) | Intent::Restore(n) if (1..i64::MAX).contains(&n) => {
+        Intent::Edit(n) | Intent::Archive(n) | Intent::Restore(n) | Intent::Delete(n)
+            if (1..i64::MAX).contains(&n) =>
+        {
             n
         }
         _ => return Err(Error::InvalidValue),
@@ -288,7 +337,7 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect) -> String {
                 changes()
             )
         }
-        Intent::Archive(_) | Intent::Restore(_) => {
+        Intent::Archive(_) | Intent::Restore(_) | Intent::Delete(_) => {
             // Compare the complete proposal, including nullable fields. A dirty
             // handle must neither smuggle in edits nor discard them on success.
             let comparison = if dialect == Dialect::Postgres {
@@ -304,6 +353,9 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect) -> String {
                 .map(|(i, c)| format!("{} {comparison} {}", quote(&c.name), slot(i)))
                 .collect::<Vec<_>>()
                 .join(" AND ");
+            if matches!(intent, Intent::Delete(_)) {
+                return format!("DELETE FROM {table} WHERE {guards} RETURNING {revision}");
+            }
             let prior = if matches!(intent, Intent::Restore(_)) {
                 "TRUE"
             } else {
@@ -371,8 +423,7 @@ fn revision(rows: &[Vec<Value>], intent: Intent) -> Result<i64, Error> {
         return Err(Error::InvalidValue);
     };
     match intent {
-        Intent::Create if *n == 1 => Ok(*n),
-        Intent::Replace if *n > 0 => Ok(*n),
+        Intent::Create | Intent::Replace if *n > 0 => Ok(*n),
         Intent::Edit(expected) | Intent::Archive(expected) | Intent::Restore(expected)
             if expected.checked_add(1) == Some(*n) =>
         {

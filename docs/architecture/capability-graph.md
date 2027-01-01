@@ -39,11 +39,11 @@ flowchart TD
 
 Each capability resolves its own choices. An image operation can go straight to Media. A History contributor can use Data's partitioning and inherit the original scope. Neither needs a common routing service. An allocation can also determine which deployment accepts a request. No request needs to provision the whole inventory.
 
-| What we already have | What the [next review](../plans/delivery.md#review-before-m04) must prove |
+| What we already have | What the [next review](../plans/delivery.md#recurring-architectural-review) must prove |
 | --- | --- |
 | [F0–F12.3](../plans/foundation.md#open-decisions-across-the-foundation) gives modules common ownership, inspection, scoped work and public ways to contribute. | Keep installations stable while offers are selected for different uses. A change in a named resource must not create a new host. |
 | [P0–P8](../plans/prototype.md#recheck-the-prototype-under-the-ninth-law) provides direct comparisons, real adapters, preferences and consumers of other contributors. | Remove repeated registration. Vary one contributor at a time. Recheck the same upper-level caller and the baseline with the contributor absent. |
-| M0.1 through [M0.3f](../plans/delivery.md#m03f-evidence) connect rules, scope, eligible resources, physical names, remaining fields and membership to ordinary use and administration. | **M0.4** must preserve identity through deletion and recreation and check related changes together. |
+| M0.1 through [M0.3f](../plans/delivery.md#m03f-evidence) connect rules, scope, eligible resources, physical names, remaining fields and membership to ordinary use and administration. | [M0.4a](../plans/delivery.md#m04a-evidence) preserves identity across removal, reuse and transfer on SQL. Next, decide what a caller may learn after a conflict and check related changes together. |
 
 The [built-in partition operation](../../pillars/kor-data/README.md#choose-a-partition) contributes a name within the current scope. Clearing an archive suffix cannot remove a branch obligation. [Two stores holding the same branches](../../poc/0/partitions/tests/routes.rs) show why selecting a store cannot by itself discharge that obligation.
 
@@ -65,7 +65,7 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 | --- | --- | --- |
 | **Entity and dynamic adapter choice** | [Identity](../../core/kor/README.md#give-a-model-an-identity), queries and tracked edits work with [configured providers](../../poc/0/databases/README.md). A running host can add a location, [prepare it](../../pillars/kor-data/README.md#make-storage-available), verify it and choose a default. | Preserve existing customer assignments when the default changes. |
 | **Scope contributor** | [Branches](../../poc/0/branches/README.md) requires membership. [A scoped save](../../poc/0/databases/tests/containers.rs) can combine a dedicated SQL database, a branch table and a region field. The same defaults also work with [ordinary documents](../../poc/0/document/tests/partitions.rs) free of tenant metadata. | An owner can check one dynamic address without a user session. A contributor that knows all possible placements could supply the complete list. |
-| **Data pipeline** | [Managed saves](#what-a-managed-save-needs), restricted reads, outside rules and [relationship audits](../../poc/0/partitions/tests/audit_scope.rs) use the same physical mapping. | Carry placement and [membership](../../poc/0/archive/README.md) through retries and durable consequences. |
+| **Data pipeline** | [Managed saves](#what-a-managed-save-needs), [removals](../../pillars/kor-data/README.md#delete-the-record-i-read), restricted reads, outside rules and [relationship audits](../../poc/0/partitions/tests/audit_scope.rs) use the same physical mapping. | Carry placement and [membership](../../poc/0/archive/README.md) through retries and durable consequences. |
 | **EntityController experience** | The [serving study](../study/serving.md) is a proposal. Managing a model today assembles local rules. | Publish a conventional REST resource in one decision. A team can also offer just the triage queue and its assignment action. Web and MCP can each use that operation on their own. |
 
 [M0.1](../plans/delivery.md#m01-domain-evidence) gives the Entity two independent consumers. A [delivery contributor](../../core/kor/README.md#mark-a-field-for-a-delivery-contributor) can inspect a field hint before a host exists. Data uses the complete declared paths to check a mapping. A protected field can be absent from a query, and a queryable field can be protected. Neither fact decides who may see the value.
@@ -85,6 +85,8 @@ A [managed record](../../pillars/kor-data/README.md) already supports this edit 
 [M0.3e placement](../plans/delivery.md#container-and-placement-evidence) keeps every required fact with the operation. [Archive](../../poc/0/archive/src/lib.rs) asks for a partition. Data combines that choice with other name components. SQL checks [the actual database assignment](../../families/kor-data-relational/src/ownership.rs) before exposing a session. The family stores only the remaining coordinates. A conditional name that might divide a unique claim fails before use.
 
 [M0.3f](../plans/delivery.md#m03f-evidence) gives the owner two distinct requests. “Is it ready?” only inspects existing storage. “Make it available” lets the adapter do the same work as an authorized first use, then checks the result. Both requests inherit the physical mapping of a save. [A change of rules](../../poc/0/databases/tests/containers.rs) affects the whole selected table. [A transfer](../../poc/0/partitions/tests/managed_handoff.rs) needs the complete inventory. Publishing either operation to an audience remains a separate decision.
+
+[M0.4a](../plans/delivery.md#m04a-evidence) lets an author ask to delete the record they read. An installed retention contributor can keep it for restore or refuse the request. Without retention, the SQL family must distinguish the next use of that key from the record that disappeared. [Pending work](../../poc/0/relational/tests/ongoing.rs) and [transfer to a different database](../../poc/0/relational/tests/lifetime_handoff.rs) depend on the same distinction.
 
 The arrows point from a capability to something that uses it. This is a **development target**. The dashed arrows show optional contributions to routing and naming. A local edit needs neither publication nor a listener. An unpartitioned application needs no Branches crate.
 
@@ -117,6 +119,12 @@ flowchart TD
     Assignment --> Data
     Mapping --> Receipt["Tracked record · retain source, container and logical scope"]
     Receipt --> Edits["Data · check proposed edits"]
+    Receipt --> Removal["Data · remove this observation"]
+    Membership --> Removal
+    Removal --> Edits
+    Removal -->|permanent| Reuse["SQL · reserve the removal revision before key reuse"]
+    Reuse --> Steward
+    Reuse --> Changes
     Edits --> Owner["Family · verify one transaction owner before submission"]
     Declaration["Entity declaration · fields and keys"] --> Questions["LinqR · questions and predicates"]
     Declaration -->|model checks| Rules["Data · combine rules for this host"]
@@ -132,7 +140,7 @@ flowchart TD
     Owner --> Limits
     Questions -->|filter or select a view| Data
     Declaration -->|complete field paths| Data
-    Data --> Entity["Entity · require, query, save"]
+    Data --> Entity["Entity · require, query, save, delete"]
     Data --> Changes["Committed changes"]
     Changes --> Watch["Observe the permitted answer on demand"]
     Entity --> Watch

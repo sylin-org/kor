@@ -185,16 +185,20 @@ impl Handoff {
         // rolled back. In particular, a PostgreSQL snapshot taken while
         // waiting on a previous writer could still predate its commit.
         let read = plan.clone();
-        let images = plan
+        let (images, seeds) = plan
             .from
             .snapshot(move |session| {
                 for (check, _) in &read.checks {
                     check.audit(session, None)?.require()?;
                 }
-                read.copies
+                // A delete may have committed after the initial inventory.
+                let seeds = fence::retired_seeds(session, &read.bindings, id)?;
+                let images = read
+                    .copies
                     .iter()
                     .map(|table| table.read(session, from))
-                    .collect::<Result<Vec<_>, _>>()
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((images, seeds))
             })
             .await?;
         let write = plan.clone();
@@ -202,7 +206,7 @@ impl Handoff {
             .transaction(move |session| {
                 // Changing admission is invisible to concurrent writers until
                 // every import, comparison and audit commits with it.
-                fence::accept(session, to, &write.bindings, id)?;
+                fence::accept(session, to, &write.bindings, id, &seeds)?;
                 for (table, rows) in write.copies.iter().zip(&images) {
                     table.import(session, to, rows)?;
                 }
@@ -212,7 +216,7 @@ impl Handoff {
                 for (_, check) in &write.checks {
                     check.audit(session, None)?.require()?;
                 }
-                Ok(())
+                fence::verify(session, &write.bindings, &seeds)
             })
             .await
     }

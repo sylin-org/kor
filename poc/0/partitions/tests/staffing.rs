@@ -94,6 +94,17 @@ async fn contract(db: Database) -> Test {
             panic!("ignored West's capacity")
         };
         assert!(matches!(full.reason, Error::Rejected(_)));
+        let refusal = Agent::require(local.id).await?.delete().await.unwrap_err();
+        assert!(
+            matches!(refusal.reason, Error::Rejected(codes) if codes == ["missing_parent"]),
+            "deleted a parent with a live assignment"
+        );
+        assigned.delete().await?;
+        refusal.proposal.delete().await?;
+        assert!(Agent::find(local.id).await?.is_none());
+        let replacement = agent.duplicate().save().await?;
+        assert!(matches!(local.save().await, Err(Error::Conflict)));
+        assert_eq!(Agent::require(replacement.id).await?.capacity, 1);
         Test::Ok(())
     })
     .with(account.clone())

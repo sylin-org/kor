@@ -87,10 +87,11 @@ def check_tree(work, package, *flags, required=(), forbidden=()):
     print("Isolated", package, *flags, "with", *required, flush=True)
 
 
-def test(work, package, *flags, provider=None, failure=None):
+def test(work, package, *flags, provider=None, failure=None, restart=False):
     command = ["cargo", "test", "--frozen", "-p", package, *flags]
     if provider:
-        command = [sys.executable, "-B", str(ROOT / f"scripts/check_{provider}.py"), *command]
+        options = ["--restart"] if restart else []
+        command = [sys.executable, "-B", str(ROOT / f"scripts/check_{provider}.py"), *options, *command]
     print("Running", *command, flush=True)
     result = subprocess.run(
         command, cwd=work if package == "kor-media" else work / POC,
@@ -141,12 +142,29 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
 def mutate(work, mongodb):
     # Each change must compile and trip the specific public observation.
     cases = [
+        ("families/kor-data-relational/src/write.rs",
+         "self.params[layout.offset() - 1] = Value::I64(seed);",
+         "self.params[layout.offset() - 1] = Value::I64(1);",
+         "p1-relational", "lifetimes", "sqlite", "reused a revision after deletion"),
+        ("families/kor-data-relational/src/contract.rs",
+         "observed.checked_add(2)", "observed.checked_add(1)",
+         "p1-relational", "ongoing", "sqlite", "recreation reused a deletion's work revision"),
+        ("families/kor-data-relational/src/handoff/fence.rs",
+         "let (retired, seeds) = inventory(session, bindings, OUT)?;",
+         "let (retired, mut seeds) = inventory(session, bindings, OUT)?; seeds.fill(1);",
+         "p1-relational", "lifetime_handoff", "sqlite", "handoff reused a retired revision"),
+        ("families/kor-data-relational/src/reaction.rs", "(None, true) => vec![false; was.len()],",
+         "(None, true) => was.clone(),", "p1-relational", "ongoing", "sqlite",
+         "a deletion missed its exit or left current work behind"),
+        ("pillars/kor-data/src/retention.rs",
+         "Intent::Delete(n) if check.is_some() => Intent::Archive(n),", "",
+         "p1-partitions", "archive", "sqlite", "delete bypassed retention"),
         ("pillars/kor-data/src/container.rs", "shape.add_path()?;", "",
          "p1-databases", "containers", "sqlite", "verified base instead of archive"),
         ("families/kor-data-relational/src/limit.rs", "coordinate(quote(&column.name), None);", "",
          "p1-partitions", "audit_scope", "sqlite", "merged distinct business scopes"),
-        ("families/kor-data-relational/src/contract.rs", "if locked(session, dialect, table)? == expected {",
-         "if locked(session, dialect, table)? == expected || !expected.is_empty() {",
+        ("families/kor-data-relational/src/write.rs", "None if actual == self.description =>",
+         "None if actual == self.description || !self.description.is_empty() =>",
          "p1-partitions", "archive_bindings", "sqlite", "group accepted an obsolete writer"),
         ("families/kor-data-relational/src/handoff/fence.rs", "if entries.len() != bindings.len() {",
          "if false && entries.len() != bindings.len() {", "p1-partitions", "managed_handoff", "sqlite",
@@ -353,6 +371,8 @@ def check(work, args):
     if args.postgres:
         test(work, "p1-databases", "--features", "postgres", provider="postgres")
         test(work, "p1-relational", *pg_only, provider="postgres")
+        test(work, "p1-relational", *pg_only, "--test", "lifetimes", "--", "--exact", "postgres",
+             provider="postgres", restart=True)
         test(work, "p1-partitions", *pg_only, provider="postgres")
         test(work, "p1-partitions", "--all-features", provider="postgres")
         test(work, "p2-placement", *pg_only, provider="postgres")

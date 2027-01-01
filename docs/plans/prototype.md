@@ -143,7 +143,8 @@ flowchart TD
     Rules --> Simpler["M0.3d · Remove accidental machinery"]
     Simpler --> Decisions["M0.3e · Compose partition and placement choices"]
     Decisions --> Effective["M0.3f · Share the effective mapping across operations"]
-    Effective --> Delivery["M0.4–7 · Commit, observe and explain"]
+    Effective --> Lifetime["M0.4a · Delete and reuse a key"]
+    Lifetime --> Delivery["M0.4b–7 · Resolve conflicts, commit, observe and explain"]
     Delivery --> Channels["M1 · EntityController for Web and MCP"]
 ```
 
@@ -221,7 +222,7 @@ Each case opened one reader session. Counts exclude catalog checks, transaction 
 
 Both engines caught six deliberate faults. Removing the bound or the tenant join accepted invalid writes. Skipping the audit or ignoring a captured argument admitted an invalid contract. Omitting predicate dependencies missed a change, and counting every edit charged unrelated work to the writer.
 
-The proof covers one upper bound, a single-column parent key and optional references. The domain does not yet have deletion, restore, shift checks or a multi-record command. The second database family remains open.
+The proof covers one upper bound, a single-column parent key and optional references. Later, [Archive](../../poc/0/archive/README.md) added restore and [M0.4a](delivery.md#m04a-evidence) exercised permanent deletion against concurrent assignment. Shift checks, a multi-record command and a second database family enforcing this relationship remain open.
 
 ### P1 durable transition evidence
 
@@ -704,7 +705,7 @@ The [current MongoDB host](../../poc/0/document/tests/records.rs#L21-L32) constr
 
 Use the built-in partition contributor to open an archive and return to the base collection. Add tenancy separately. Repeat with a tenant field in a shared collection, a distinct collection and an exclusive database. Clearing the partition must preserve tenancy. With tenancy absent, expect no tenant column, predicate or registry lookup. The [current routing test](../../poc/0/partitions/tests/routes.rs) deliberately puts both branches in every store. Choosing a store alone cannot justify dropping a branch restriction.
 
-[M0.3d](delivery.md#m03d-evidence) removed the rule builder with published LinqR 0.4.2. The domain, Media, Poster, Sound and Exhibit no longer need direct LinqR dependencies. A caller without Archive loses its five methods. Follow the [remaining review before M0.4](delivery.md#review-before-m04). [M0.3e](delivery.md#container-and-placement-evidence) exercised built-in partitioning and independent placement decisions on SQLite, PostgreSQL and MongoDB. Only the SQL engines currently support a verified exclusive assignment. [M0.3f](delivery.md#m03f-evidence) shared placement between preparation, verification and ordinary use. SQL also exercised rule changes, scoped audits and handoff. M0.4 carries those decisions through deletion, recreation and related edits. Carry the later P2–P8 comparisons into the milestones that own those capabilities.
+[M0.3d](delivery.md#m03d-evidence) removed the rule builder with published LinqR 0.4.2. The domain, Media, Poster, Sound and Exhibit no longer need direct LinqR dependencies. A caller without Archive loses its five methods. Follow the [remaining review before M0.4](delivery.md#review-before-m04). [M0.3e](delivery.md#container-and-placement-evidence) exercised built-in partitioning and independent placement decisions on SQLite, PostgreSQL and MongoDB. Only the SQL engines currently support a verified exclusive assignment. [M0.3f](delivery.md#m03f-evidence) shared placement between preparation, verification and ordinary use. SQL also exercised rule changes, scoped audits and handoff. [M0.4a](delivery.md#m04a-evidence) carried those decisions through deletion, recreation, exit jobs and transfer between engines. Next test what a caller can recover after a conflict and how the family validates related edits together. Carry the later P2–P8 comparisons into the milestones that own those capabilities.
 
 ## What to bring to the closing review
 

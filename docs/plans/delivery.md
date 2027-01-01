@@ -144,14 +144,14 @@ At each stage give an outside contributor the same request from the other side. 
 
 Use the [P7.1 results](prototype.md#p71-results) whenever a delivery example composes work. Keep a named intermediate when it owns a proposed edit, a committed identity or a result the caller will reuse. Keep the [explicit call](../study/2026-12-31-intent/async-pipelines.md#use-todays-types-as-the-control) alongside a proposed shortcut until the same resource use, visible results and recovery have been demonstrated.
 
-- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L524-L533) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
+- **M0 · Tracked edits.** Try `Ticket::require(id).assign(&agent).save().await?` against an ordinary local edit. Include a failed save and inspect the edited observation. [Tracked saves](../../pillars/kor-data/src/record.rs#L633-L643) borrow it today. Keep the named edit if the shortcut loses the proposal or means a different write. Run the same race under the same transaction owner.
 - **M1 and M2 · Reads and transfer.** Preserve the source's ability to apply permits, filtering, ordering, projection and limits before fetching records. Never replace native or streamed transfers with whole-object materialization just to use a common verb.
 - **M3 · Generation and search.** Let a caller use a supplied image without model access. For generated content, expose who selects the model, approves disclosure, names a result and chooses indexed fields. Interrupt between independent effects. A Rust future cannot supply a durable receipt or determine whether a lost response is safe to retry.
 - **M4 through M6 · Evidence.** Explain declared and observed work separately. Remove optional contributors, repeat the direct path and measure the cost of a second author implementing the same vocabulary. Include diagnostic quality, imports, allocation and extra I/O in the comparison.
 
 ### Milestone 0 · Save a ticket and protect the last slot (`M0.1` to `M0.7`)
 
-[PoC 0 evidence](prototype.md#p1-related-write-evidence) now covers direct saves competing for the last slot, an assignment racing a capacity reduction and an audit before adoption. The current `Agent::limit` declaration supplies the queryable rule. Commands, deletion and restore remain open.
+[PoC 0 evidence](prototype.md#p1-related-write-evidence) now covers direct saves competing for the last slot, an assignment racing a capacity reduction and an audit before adoption. The current `Agent::limit` declaration supplies the queryable rule. [M0.4a](#m04a-evidence) adds the parent deletion race. [Archive](../../poc/0/partitions/tests/archive_capacity.rs) exercises capacity on restore. Commands and final-state checks across several changes remain open.
 
 Start from the [P8 review](prototype.md#p8-architectural-review) and [author costs](../study/p8-author-cost.md). Run the same Todo application on file-backed SQLite and PostgreSQL. Save it, restart the process, edit the loaded Todo and save again. A stale copy must fail. This application needs no jobs, subscriptions, AI provider, web server or CLI.
 
@@ -168,6 +168,10 @@ Then add the support domain. Start with the assignment rules and Data alone. Run
 | **[M0.3e · Placement](#review-before-m04)** | Exercise conventional discovery, deterministic defaults, named resources, built-in partitioning and optional tenancy through public contributions. |
 | **[M0.3f · Consistency](#review-before-m04)** | Apply the assembled mapping to administration, auxiliary writes, audits and handoff. |
 | **M0.4 · Persistence** | Exercise both KoR relational adapters through one mapping and save contract. Read complete values and revisions in one snapshot. Expose committed observations only and recover proposals on refusal. Reject indivisible work across different transaction owners, even on the same engine. |
+| **[M0.4a · Record lifetime](#m04a-evidence)** | Honor retention on delete. Keep an earlier observation stale even if the key returns after restart or transfer. Preserve the removal’s own pending work. |
+| **M0.4b · Conflict disclosure** | Preserve the proposal and the original address. Compare only what the caller may read now. |
+| **M0.4c · Related changes** | Check final membership across related writes on one transaction owner. Include two roles and a shared parent. |
+| **M0.4d · Outcomes** | Distinguish cancellation, rollback and a lost reply. Define what commands need to recover an outcome. |
 | **M0.5 · Guarantees** | Execute each attempt in one transaction on the selected adapter. Protect affected parents and decision reads. Check final state in business scope, read stability and active-owner entry. Pin time and IDs for replay. |
 | **M0.6 · Consequences** | Commit required outbox rows with the write, even without listeners. After commit use the foundation's watches to route relevant changes, reauthorize and apply `selection.change`. Run reaction work outside the lock and recheck eligibility and revision before saving the result. |
 | **M0.7 · Explanation** | `kor explain` reads actual bindings and refusals. `kor verify` reports undecidable single-row cases as unknown. `kor diff` distinguishes possible changes from observed changes. Removing the CLI leaves enforcement intact. |
@@ -238,7 +242,7 @@ Build Branches outside the entity and framework crates. It declares which subjec
 
 - Give East and West concurrent requests. Check lookup, counts and a write in each. A nested operation restores the enclosing branch on return or cancellation. A background task with no required branch must refuse before accessing either store. An application that never opted in still works.
 - Let an independent storage consumer apply the same requirement to its own mapping of attachment names to immutable versions. Give both branches `report.pdf`. Verify the contents, then remove Storage and repeat the Data cases.
-- Repeat with tenancy supplied through the same public contribution path. Today's [default tenant](../../pillars/kor-data/src/record.rs#L19-L34) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
+- Repeat with tenancy supplied through the same public contribution path. The [legacy tenant](../../pillars/kor-data/src/record.rs#L18-L34) cannot stand in for a missing required value. Leave Core unaware of both dimensions.
 
 ###### M0.3a scope evidence
 
@@ -488,9 +492,44 @@ app.scope(new!(Todo { title: "Ship it".into() }).save()).await??;
 
 ##### What M0.4 inherits
 
-* **Cases 3, 15, 18, 19, 22 and 23.** Before hard deletion, ensure that a stale observation cannot match a recreated `Country("BR")` even after a restart. A revision starting at one again is insufficient. Check two relationships, a shared catalogue parent, related edits and parent plus child creation against final state on one owner. Keep cross-owner refusal. Retain proposed values and restrict conflict details under current authority, including `Conflict::Unavailable`.
+* **Cases 3, 15, 18, 19, 22 and 23.** [M0.4a](#m04a-evidence) established that a stale observation cannot match a recreated `Country("BR")` even after a restart. Check two relationships, a shared catalogue parent, related edits and parent plus child creation against final state on one owner. Keep cross-owner refusal. Retain proposed values and restrict conflict details under current authority, including `Conflict::Unavailable`.
 * **Cases 10 and 11.** Distinguish cancellation before admission, rollback, a lost reply and a recoverable commit. Keep ownership stable across reconciliation. Prove any promised History copy or Recycle Bin move rolls back with the edit and does not trigger itself. Do not require every entity to carry history.
 * **M0.5–M0.7.** Carry the same decisions into command retries and active-owner checks, durable consequences, projected watches and explanations. A caller with only a projection grant must never need to read the full record. Keep the current refusal until the store projects under that grant. A scope change or revocation requires a fresh authorized answer or termination. Keep enforcement effective without the CLI.
+
+##### M0.4a evidence
+
+**What can an independent author do?** “Delete the record I read.” The [host](../../poc/0/databases/Cargo.toml) uses `kor` with `entity` and `discovery`, `kor-data` and its chosen adapter. The call works in a local task. No web host or retention package is required.
+
+```rust,ignore
+use kor::prelude::*;
+use kor_data::{Database, Record, manage};
+
+#[entity]
+struct Todo { title: String }
+
+let app = kor::app!(using = [manage::<Todo>()])?
+    .with(Database::new("sqlite", "todos.sqlite").create_if_missing())
+    .build()?;
+app.scope(async {
+    let task = new!(Todo { title: "Send the invoice".into() }).save().await?;
+    task.delete().await?;
+    Ok::<_, Box<dyn std::error::Error>>(())
+}).await??;
+```
+
+A second author [installs Archive](../../poc/0/partitions/tests/archive.rs) and calls the same method. The live query loses the record, an authorized reader finds it in the archive, and restore recovers the original. A different contributor can require a grant to remove it. Refusal returns `error.proposal`. [Losing a SQLite file](../../poc/0/databases/tests/choice.rs) leaves the file missing, even with creation enabled. Once the operator returns the original file, the caller can retry a known refusal on that binding.
+
+**What could we remove?** The application supplies no deletion mode, revision or table name. Core gained no lifecycle machinery. The [relational family](../../families/kor-data-relational/README.md#delete-and-reuse-a-key) reuses the writer requirement it already checks inside the transaction. A table needs nine extra bytes only after a permanent removal. There is no per-key ledger, new column or additional lookup on ordinary saves. The cost is a stronger PostgreSQL lock on that table’s writer requirement during deletion. New rows sharing a table can start at a higher revision even when their own key is new.
+
+* **Case 15.** [Reusing BR](../../poc/0/relational/tests/lifetimes.rs) rejects stale edits, grouped writes and stale deletes. A deferred constraint aborts the commit and preserves the original row and writer requirement. Exhausting the revision range also leaves both intact. The test reopens SQLite and [restarts PostgreSQL](../../poc/0/relational/README.md#reuse-a-business-key) while a reader holds the old observation. In a separate compatibility check, a running client built from `18537c2` could still read after the new client deleted the record. Both its create and upsert returned `Incompatible` on both engines.
+* **Cases 9 and 23.** [Two processes](../../poc/0/relational/tests/delete_process.rs) race the first assignment against removal of its parent. Exactly one succeeds. Each host exposes just its own writer and uses the installed relationship. [Branch scope](../../poc/0/partitions/tests/staffing.rs) keeps the same ID in a different branch independent. The host still configures the relationship before choosing which store to expose.
+* **Two other consumers.** [Exit work](../../poc/0/relational/tests/ongoing.rs) keeps the removal’s revision. Current work ends and a later entry gets a fresh revision. A failed reconciliation restores the row and pending work together. [Handoff](../../poc/0/relational/tests/lifetime_handoff.rs) carries the minimum revision even when the last row disappeared between inventory and retirement. This ran within and between the two SQL engines.
+
+**What still reaches the author?** To keep older applications writing to a table, upgrade them before the first permanent removal. Direct SQL can invalidate the contract. [MongoDB](../../poc/0/document/tests/records.rs) and [bindings with owned content](../../poc/0/placement/tests/placement.rs) refuse permanent deletion. MongoDB still needs durable revision allocation. Content owners need to decide how long to keep the bytes. A known refusal leaves the caller’s proposal intact. A lost acknowledgment still requires reconciliation.
+
+**Verification.** `python -B scripts/check_prototype.py --mutate --postgres --mongodb` isolated 17 dependency trees, passed 29 test commands and caught 50 deliberate faults. After consolidating the retention check, a fresh reduced build ran the example above, checked that Archive’s five verbs disappear without the contributor, and caught all five removal faults in the [updated suite](../../scripts/check_prototype.py). Four repeat the earlier run. The fifth, reusing the removal’s own work revision, brings coverage to 51 distinct faults. The [server restart command](../../poc/0/relational/README.md#reuse-a-business-key) isolates the PostgreSQL restart from other tests.
+
+**Next dependency.** M0.4b takes [case 19](#m0-acceptance-cases). What can the author learn about a conflicting record after their read access changes? Keep the original route and scope, recheck current authority and disclose no stamp or diff when the row is unavailable. M0.4c needs final-state checks before several related edits can commit together. M0.4d distinguishes cancellation and recovery before commands depend on them.
 
 #### M0 contracts
 
@@ -510,9 +549,10 @@ Keep views plain, even when they contain a key. Exposing a full revision or an e
 
 | Receiver and operation | Observed fact | Required result |
 | --- | --- | --- |
-| `todo.save().await` on `T` | No observed revision | Atomically create only if the scoped key is absent. Return `Tracked<T>` after commit. On a conflict return the unsaved value in [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L350-L354). |
+| `todo.save().await` on `T` | No observed revision | Atomically create only if the scoped key is absent. Return `Tracked<T>` after commit. On a conflict return the unsaved value in [`Refused<T>.proposal`](../../pillars/kor-data/src/record.rs#L371-L374). |
 | `todo.save().await` on `Tracked<T>` | Observed identity, scope, route and revision | Require the same identity, scope and route. Replace only a live row matching that revision. Preserve edits on refusal. Publish the next stamp only after commit. |
 | `todo.upsert().await` on `T` | Explicit intent to create or replace | Insert when absent or replace a live row after reading its authoritative pre-image in the transaction. Reconcile consequences against that pre-image. |
+| `todo.delete().await` on `Tracked<T>` | A live, unedited observation with the same key, revision, route and scope | Apply any installed retention requirement. Otherwise require safe permanent removal. On refusal return the proposal. |
 | Restore | A retained tombstone and authority to restore | Require explicit restoration. Neither save nor upsert revives a tombstone. Apply the same entry and capacity checks as a new active assignment. |
 
 The adapter must never reuse a committed revision token for the same scoped key, even across hard deletion and recreation. Test that property without dictating a global sequence. A generated ID or a stale revision cannot identify which writer committed. When outcome recovery is promised, persist a receipt under a durable operation identity in the same transaction. Otherwise report uncertainty if acknowledgment is lost.

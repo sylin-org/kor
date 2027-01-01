@@ -37,6 +37,16 @@ The [task writer](tests/writer.rs) declares `kor_data::writes::<Todo>(add_task)`
 
 For read access only, choose `App::builder().read_from(table).build()?`. Use `Todo::records().ask(&Todo::pending().all()).await?` to reuse a question defined by the domain. [Data](../../../pillars/kor-data/README.md) resolves the active host and tenant on first poll.
 
+## Reuse a business key
+
+[An old Country handle](tests/lifetimes.rs) survives deletion and recreation of `"BR"`. Its edits and a stale deletion both fail. [Independent processes](tests/delete_process.rs) race an Agent deletion against an assignment. [An offline move](tests/lifetime_handoff.rs) deletes the last row between inventory and retirement. The destination still knows which revisions to avoid.
+
+To stop and start PostgreSQL while the original handle remains in memory, run the following test alone. The helper gives the disposable server an anonymous Docker volume and checks that its address remains stable. The test compares the server's actual start times.
+
+```sh
+python -B scripts/check_postgres.py --restart cargo test --frozen --manifest-path poc/0/Cargo.toml -p p1-relational --no-default-features --features postgres --test lifetimes -- --exact postgres
+```
+
 ## Run the checks
 
 From the repository root, the default uses only a temporary SQLite file.

@@ -27,6 +27,9 @@ pub(super) fn submit(
     intent: Intent,
     values: &[Scalar],
 ) -> Result<i64, Error> {
+    if !matches!(intent, Intent::Create | Intent::Replace | Intent::Edit(_)) {
+        return Err(Error::Incompatible);
+    }
     let right = object(&layout.fields, values)?;
     let expected = catalog::contract(layout, required)?;
     if coordinates.len() != layout.scope.len() {

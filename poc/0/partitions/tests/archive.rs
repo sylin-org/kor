@@ -343,9 +343,45 @@ async fn plain_and_retained(db: &Database) -> Test {
         b.title = "Revised".into();
         b.save().await?;
         assert_eq!(b.archive().await?.title, "Revised");
+        let third = todo("Keep this").save().await?;
+        let id = third.id;
+        third.delete().await.expect("delete bypassed retention");
+        assert!(Todo::find(id).await?.is_none());
+        let row = Todo::archived()
+            .find(id)
+            .await?
+            .expect("delete bypassed retention");
+        assert_eq!(row.restore().await?.title, "Keep this");
         Test::Ok(())
     })
     .with(Restore)
+    .with(InspectArchive)
     .await??;
+
+    // A retention contributor can also require a specific grant. A refusal
+    // must never fall through to permanent deletion.
+    struct MayRemove;
+    let restricted = App::builder()
+        .store_shared(table)
+        .with(kor_data::Retention::<Todo>::new(|action| match action {
+            kor_data::RetentionAction::Retain => kor::Scope::get::<MayRemove>().map(drop),
+            _ => Ok(()),
+        }))
+        .build()?;
+    let row = restricted.scope(todo("Restricted").save()).await??;
+    let id = row.id;
+    let denied = restricted.scope(row.delete()).await?.unwrap_err();
+    assert!(matches!(denied.reason, Error::Scope(_)));
+    assert!(restricted.scope(Todo::find(id)).await??.is_some());
+    restricted
+        .scope(denied.proposal.delete())
+        .with(MayRemove)
+        .await??;
+    assert!(
+        restricted
+            .scope(Todo::archived().find(id))
+            .await??
+            .is_some()
+    );
     Ok(())
 }

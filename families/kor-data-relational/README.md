@@ -13,6 +13,16 @@ Two authors can supply a [SQLite file](../../adapters/kor-data-sqlite/README.md)
 
 The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
 
+## Delete and reuse a key
+
+[Deleting a tracked row](../../pillars/kor-data/README.md#delete-the-record-i-read) checks its full key, revision and original stored values. A matching revision with unsaved edits returns the proposal. A different revision or a missing row yields a conflict. The family checks the difference only after a conditional delete misses.
+
+The first permanent deletion adds a nine-byte prefix to that table’s installed writer requirement. It records the lowest revision available for new rows. Deleting revision `n` reserves `n + 1` for the removal and advances this minimum to at least `n + 2`. Later creates and the insert path of upsert use that minimum. Live edits keep their usual increment. There is no per-key history. Ordinary reads need no extra field or lookup.
+
+The cost is shared across the physical table. Keys can start at the same revision, and deleting one key can raise the starting revision for unrelated keys. PostgreSQL takes an exclusive lock on the writer requirement for deletion. A normal writer takes a shared lock. SQLite uses its existing immediate transaction. Overflow refuses the operation. An older writer comparing the original requirement cannot create rows after the first such deletion.
+
+[Rule changes](../../poc/0/relational/tests/lifetimes.rs) preserve the minimum. [Offline handoff](../../poc/0/relational/tests/lifetime_handoff.rs) reads it again after retirement, including for tables with no remaining rows. A [pending exit](../../poc/0/relational/tests/ongoing.rs) keeps the revision of the deletion. Any failure rolls the change back with the row. Managed writers rely on control of the catalog. Direct SQL that bypasses this protocol can invalidate the guarantee.
+
 ## Commit a group of edits
 
 [Grouped saves](../../pillars/kor-data/README.md#save-edits-together) reuse the [same SQL preparation](src/write.rs) and per-table contract checks as an individual save. Each table comes from a clone of the same `Database`. Its connection factory owns the transaction. Two separate factories cannot share work, even when their connection strings or adapter types match. The [outside test](../../poc/0/partitions/tests/together.rs) observes a real rollback after one update has succeeded.
