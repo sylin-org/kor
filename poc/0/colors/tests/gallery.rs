@@ -73,7 +73,7 @@ async fn records(db: &Database, n: u128) -> Test {
     app.scope(original.save()).await??;
     drop(app);
     let reader = App::builder().store(files()?).build()?;
-    let restored = reader.scope(Artwork::require(id)).await??;
+    let restored = reader.scope(Artwork::get(id).require()).await??;
     assert_eq!(restored.image.open().await?.as_bytes(), pixels.as_bytes());
     Ok(())
 }

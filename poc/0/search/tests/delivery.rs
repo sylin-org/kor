@@ -281,7 +281,7 @@ fn only_the_winners_still_eligible_may_be_delivered() -> Test {
             .save()
             .await?;
             assert_eq!(pending.await?[0].id, 1);
-            Task::require(2).await?.delete().await?;
+            Task::get(2).require().await?.delete().await?;
             let pending = pause(&model).await;
             Task {
                 id: 2,
@@ -292,15 +292,15 @@ fn only_the_winners_still_eligible_may_be_delivered() -> Test {
             .await?;
             assert_eq!(pending.await?[0].id, 1);
             assert_eq!(search().await?[0].id, 2);
-            Task::require(2).await?.delete().await?;
+            Task::get(2).require().await?.delete().await?;
             let pending = pause(&model).await;
-            Task::require(1).await?.delete().await?;
+            Task::get(1).require().await?.delete().await?;
             assert!(pending.await?.is_empty());
             assert!(search().await?.is_empty());
 
             original().save().await?;
             let pending = pause(&model).await;
-            Task::require(1).await?.delete().await?;
+            Task::get(1).require().await?.delete().await?;
             Task {
                 note: "new lifetime".into(),
                 ..original()

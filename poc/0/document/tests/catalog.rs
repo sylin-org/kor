@@ -58,7 +58,7 @@ fn the_installed_writer_checks_parameters_and_rejects_earlier_hosts() -> Test {
             assert!(matches!(refused.reason, Error::Incompatible));
             assert!(
                 current
-                    .scope(Todo::find(refused.proposal.id))
+                    .scope(Todo::get(refused.proposal.id))
                     .await??
                     .is_none()
             );
@@ -72,7 +72,7 @@ fn the_installed_writer_checks_parameters_and_rejects_earlier_hosts() -> Test {
                 let refused = todo.save().await.err().expect("reserved title");
                 assert!(matches!(refused.reason, Error::Rejected(codes) if codes == ["reserved"]));
                 assert_eq!(refused.proposal.title, "Reserved");
-                assert_eq!(Todo::require(todo.id).await?.title, "Available");
+                assert_eq!(Todo::get(todo.id).require().await?.title, "Available");
                 Test::Ok(())
             })
             .await?

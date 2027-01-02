@@ -2,7 +2,8 @@
 use futures_executor::block_on;
 use kor::prelude::*;
 use kor_data::{
-    Database, Error, Manage, Record, Store, WriteQuery, manage, partition, records, unpartitioned,
+    Database, Error, Manage, QueryChoice, Record, Store, WriteQuery, manage, partition, records,
+    unpartitioned,
 };
 use std::path::Path;
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -61,9 +62,9 @@ fn the_two_verbs_see_sibling_environments() -> Test {
         assert_eq!(read.await?.len(), 2);
         row(2, "previous").insert().with(COLD).await?;
         assert_eq!(copy.await?, 1);
-        assert_eq!(Todo::require(2).await?.title, "home");
-        assert_eq!(COLD.scope(Todo::require(2)).await??.title, "done");
-        assert!(COLD.scope(Todo::find(1)).await??.is_none());
+        assert_eq!(Todo::get(2).require().await?.title, "home");
+        assert_eq!(COLD.scope(Todo::get(2).require()).await??.title, "done");
+        assert!(COLD.scope(Todo::get(1)).await??.is_none());
         assert!(
             Todo::all()
                 .with(COLD)
@@ -84,7 +85,7 @@ fn the_two_verbs_see_sibling_environments() -> Test {
             .scope(async {
                 row(2, "outer").insert().await?;
                 assert_eq!(Todo::all().save().with(COLD).await?, 1);
-                assert_eq!(COLD.scope(Todo::require(2)).await??.title, "outer");
+                assert_eq!(COLD.scope(Todo::get(2).require()).await??.title, "outer");
                 assert_eq!(
                     Todo::all().save().with(unpartitioned()).with(COLD).await?,
                     1
@@ -94,12 +95,12 @@ fn the_two_verbs_see_sibling_environments() -> Test {
                     Todo::all().with(unpartitioned()).save().with(COLD).await?,
                     1
                 );
-                assert_eq!(COLD.scope(Todo::require(2)).await??.title, "home");
-                assert_eq!(Todo::require(2).await?.title, "outer");
+                assert_eq!(COLD.scope(Todo::get(2).require()).await??.title, "home");
+                assert_eq!(Todo::get(2).require().await?.title, "outer");
                 Test::Ok(())
             })
             .await??;
-        assert_eq!(COLD.scope(Todo::require(2)).await??.title, "outer");
+        assert_eq!(COLD.scope(Todo::get(2).require()).await??.title, "outer");
         Test::Ok(())
     }))??;
     Ok(())
@@ -123,15 +124,13 @@ fn a_second_store_name_cannot_stream_into_the_same_file() -> Test {
             assert_eq!(failed.confirmed, 0);
             assert!(matches!(failed.reason, Error::Incompatible));
         }
-        assert_eq!(Todo::require(1).await?.title, "original");
+        assert_eq!(Todo::get(1).require().await?.title, "original");
         Test::Ok(())
     }))??;
     Ok(())
 }
 #[test]
 fn each_delivery_requires_its_own_inspection_authority() -> Test {
-    use futures_lite::StreamExt;
-    use kor_data::ReadRows;
     use p1_archive::{Archive, InspectArchive, archive};
     let scratch = p1_relational::scratch()?;
     let home = scratch.path().join("home.sqlite");
@@ -148,9 +147,9 @@ fn each_delivery_requires_its_own_inspection_authority() -> Test {
             Test::Ok(())
         })
         .await??;
-        let mut rows = Todo::archived().order_by(|t| t.id).rows();
+        let mut rows = Todo::archived().order_by(|t| t.id).stream();
         assert_eq!(
-            app.scope(rows.try_next())
+            app.scope(rows.next())
                 .with(InspectArchive)
                 .await??
                 .unwrap()
@@ -158,8 +157,8 @@ fn each_delivery_requires_its_own_inspection_authority() -> Test {
             1
         );
         assert!(matches!(
-            app.scope(rows.try_next()).await?,
-            Err(Error::Scope(_))
+            app.scope(rows.next()).await?,
+            Err(kor::linqr::PageError::Source(Error::Scope(_)))
         ));
         Test::Ok(())
     })
@@ -173,11 +172,12 @@ fn an_adapter_id_cannot_certify_disjoint_storage() -> Test {
     let wrapper = kor_data_relational::Adapter::new("other", 9, |settings| {
         Ok(kor_data_sqlite::sqlite(settings.address()))
     });
-    let providers = kor_data::adapters(native).and(wrapper);
-    let mut model = manage::<Todo>();
-    model.accept(&providers);
+    let providers = kor_data::module()
+        .with(kor::Module::from(native))
+        .with(kor::Module::from(wrapper));
+    let model = manage::<Todo>();
     let app = model
-        .install(kor::App::builder().with(kor::Module::from(providers)))
+        .install(kor::App::builder().with(providers))
         .with(db(&home, HOME))
         .with(Database::new("other", home.to_string_lossy()).named(COLD))
         .default_store(HOME)
@@ -193,8 +193,7 @@ fn an_adapter_id_cannot_certify_disjoint_storage() -> Test {
 
 #[test]
 fn an_author_can_complete_a_projection_before_writing() -> Test {
-    use futures_lite::StreamExt;
-    use kor_data::{ReadRows, stream};
+    use kor_data::stream;
     let scratch = p1_relational::scratch()?;
     let app = kor::app!(using = [manage::<Todo>()])?
         .with(db(&scratch.path().join("home.sqlite"), HOME))
@@ -203,10 +202,15 @@ fn an_author_can_complete_a_projection_before_writing() -> Test {
         .build()?;
     block_on(app.scope(async {
         row(1, "new title").insert().await?;
-        let titles = Todo::records().select(|t| t.title).rows();
-        let complete = titles.map(|title| title.map(|title| row(8, &title)));
+        let titles = Todo::records().select(|t| t.title).stream();
+        let complete = futures_lite::stream::try_unfold(titles, |mut titles| async move {
+            Ok(titles.next().await?.map(|title| (row(8, &title), titles)))
+        });
         assert_eq!(stream(complete).insert().with(COLD).await?, 1);
-        assert_eq!(COLD.scope(Todo::require(8)).await??.title, "new title");
+        assert_eq!(
+            COLD.scope(Todo::get(8).require()).await??.title,
+            "new title"
+        );
         Test::Ok(())
     }))?
 }
@@ -226,7 +230,7 @@ fn a_producer_can_depend_on_the_previous_confirmation() -> Test {
             if id > 1 {
                 // A speculative second pull would fail here.
                 let previous = COLD
-                    .scope(Todo::require(id - 1))
+                    .scope(Todo::get(id - 1).require())
                     .await
                     .map_err(Error::Scope)??;
                 assert_eq!(previous.title, "prior");
@@ -264,8 +268,8 @@ fn retention_keeps_individual_writes_and_protects_occupied_keys() -> Test {
             .unwrap_err();
         assert!(matches!(failed.reason, Error::Conflict));
         assert_eq!((failed.confirmed, failed.uncertain), (1, 0));
-        assert_eq!(COLD.scope(Todo::require(1)).await??.title, "live");
-        assert!(COLD.scope(Todo::find(3)).await??.is_none());
+        assert_eq!(COLD.scope(Todo::get(1).require()).await??.title, "live");
+        assert!(COLD.scope(Todo::get(3)).await??.is_none());
         let archived = kor::Scope::current()?
             .carry(Todo::archived().find(2))
             .with(COLD)

@@ -52,7 +52,8 @@ impl<T: HasKey> Table<T> {
         }
         Ok(place)
     }
-
+}
+impl<T> Table<T> {
     pub(crate) fn destination_for(
         &self,
         id: FieldId,

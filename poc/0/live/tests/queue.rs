@@ -3,7 +3,7 @@
 use futures_executor::block_on;
 use kor::watch::Change::{Entered, Exited, Modified};
 use kor::{Access, App, WatchError, prelude::*};
-use kor_data::{Manage, Record, WatchQuery};
+use kor_data::{Manage, QueryChoice, Record, WatchQuery};
 use kor_data_relational::{Column, Database, Error, Session, Table, Value};
 use kor_media::{Image, png};
 use linqr::Under;
@@ -103,6 +103,8 @@ async fn change_store(db: &Database) -> Test {
         let fresh=Attachment::watch(|a| a.id == 88).select(|a| a.id).on(Entered, |_| {})?;
         assert!(fresh.initial()?.is_empty());
         assert!(after.reads() > untouched);
+        let inbox=Attachment::all().with(INBOX).watch().select(|a| a.id).on(Entered, |_| {})?;
+        assert_eq!(inbox.initial()?,[88]);
         Test::Ok(())
     }).await?
 }
@@ -165,7 +167,7 @@ async fn queue(db: Database) -> Test {
             let entry = later.on(Entered, |_| {})?;
             assert!(entry.initial()?.is_empty());
 
-            let mut first = writer.scope(Attachment::require(1)).await??;
+            let mut first = writer.scope(Attachment::get(1).require()).await??;
             let before = titles.revision()?;
             first.note = "Internal".into();
             writer.scope(first.save()).await??;
@@ -201,7 +203,7 @@ async fn queue(db: Database) -> Test {
                 .build()?;
             assert!(interrupted.scope(screen(2).save()).await?.is_err());
             assert!(!jobs.pending().await?.iter().any(|j| j.key == 2));
-            assert!(writer.scope(Attachment::find(2)).await??.is_none());
+            assert!(writer.scope(Attachment::get(2)).await??.is_none());
             let revision = titles.revision()?;
             eventually(|| titles.revision().unwrap() > revision + 1);
             assert!(seen.try_recv().is_err());

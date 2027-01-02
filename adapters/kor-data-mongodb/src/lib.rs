@@ -9,8 +9,8 @@ use kor_data::provider::{Adapter, Intent, Settings};
 use kor_data_document::{Database, Error};
 use kor_data_document::{Layout, Provider, Requirement, SchemaChange};
 use linqr::ir::Scalar;
-use linqr_store::doc::{DocDialect, DocPipeline};
-use mongodb::bson::Document;
+use linqr_store::doc::{DocDialect, DocPipeline, DocumentResult};
+use mongodb::bson::{Bson, Document};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::sync::Client;
 
@@ -126,14 +126,29 @@ impl Provider for Mongo {
         let stages = codec::pipeline(&query.stages, params)?;
         let db = self.client()?.database(&self.name);
         catalog::verify(&db, layout)?;
-        let columns: Vec<_> = query.columns().collect();
-        for result in db
+        let mut cursor = db
             .collection::<Document>(&layout.name)
             .aggregate(stages)
             .batch_size(32)
             .run()
-            .map_err(driver)?
-        {
+            .map_err(driver)?;
+        if query.result == DocumentResult::Count {
+            // MongoDB omits the count document for an empty input.
+            let count = match cursor.next().transpose().map_err(driver)? {
+                None => 0,
+                Some(row) => match row.get("n") {
+                    Some(Bson::Int32(n)) => i64::from(*n),
+                    Some(Bson::Int64(n)) => *n,
+                    _ => return Err(Error::Decode),
+                },
+            };
+            emit(vec![Scalar::U64(
+                count.try_into().map_err(|_| Error::Decode)?,
+            )]);
+            return Ok(());
+        }
+        let columns: Vec<_> = query.columns().collect();
+        for result in cursor {
             let row = result.map_err(driver)?;
             if !emit(
                 columns

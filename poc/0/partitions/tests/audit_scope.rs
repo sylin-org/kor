@@ -108,7 +108,7 @@ async fn contract(db: Database) -> Test {
     );
 
     let mut owner = app
-        .scope(Agent::require(agent.id))
+        .scope(Agent::get(agent.id).require())
         .with(desk.clone())
         .with(east.clone())
         .await??;

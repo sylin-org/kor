@@ -13,7 +13,6 @@ kor-data-sqlite = { path = "../../../adapters/kor-data-sqlite" }
 
 [dev-dependencies]
 p1-allocation = { path = "../allocation" }
-futures-lite = "2"
 futures-executor = "0.3"
 mongodb = { version = "=3.10.2", default-features = false, features = ["compat-3-0-0", "rustls-tls", "sync"] }
 p1-relational = { path = "../relational", default-features = false }

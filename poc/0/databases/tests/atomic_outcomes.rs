@@ -152,8 +152,9 @@ fn the_caller_chooses_which_writes_commit_together() -> Test {
                 .move_to(kor_data::partition("archive"))
                 .await?;
             assert_eq!(reports(), [saved]);
-            assert!(Seat::find(1).await?.is_none());
-            let archived = kor_data::with(kor_data::partition("archive"), Seat::require(1)).await?;
+            assert!(Seat::get(1).await?.is_none());
+            let archived =
+                kor_data::with(kor_data::partition("archive"), Seat::get(1).require()).await?;
             assert_eq!(archived.id, 1);
             // A second attempt from the original partition is refused.
             assert!(

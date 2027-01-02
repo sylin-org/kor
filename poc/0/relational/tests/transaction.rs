@@ -137,9 +137,9 @@ async fn contract(db: Database) -> Test {
             Ok(())
         }).await;
         assert!(matches!(rejected, Err(Error::Conflict)));
-        assert_eq!(Audit::require(entry.id).await?.note, "Shipped");
+        assert_eq!(Audit::get(entry.id).require().await?.note, "Shipped");
         entry.upsert().await?;
-        assert_eq!(Audit::require(entry.id).await?.note, "Corrected");
+        assert_eq!(Audit::get(entry.id).require().await?.note, "Corrected");
         trace.take();
 
         let committed = transaction(async {
@@ -149,7 +149,7 @@ async fn contract(db: Database) -> Test {
                 purchase.flagged = true;
             }
             purchase.save().await?;
-            assert!(Order::require(1).await?.flagged);
+            assert!(Order::get(1).require().await?.flagged);
             Ok(purchase)
         })
         .on_error(|_| trace.mark("error"))
@@ -161,7 +161,7 @@ async fn contract(db: Database) -> Test {
         let Outcome::Committed(mut purchase) = committed else {
             panic!("lost order")
         };
-        assert!(Order::require(1).await?.flagged);
+        assert!(Order::get(1).require().await?.flagged);
 
         trace.take();
         let failed = transaction(async {
@@ -181,10 +181,10 @@ async fn contract(db: Database) -> Test {
         .await;
         assert!(matches!(failed, Err(Error::Conflict)));
         assert_eq!(trace.take(), ["error", "rollback", "undone", "finally"]);
-        assert!(Order::require(1).await?.flagged);
+        assert!(Order::get(1).require().await?.flagged);
         // The edit survives rollback as ordinary data and can be saved again.
         purchase.save().await?;
-        assert!(!Order::require(1).await?.flagged);
+        assert!(!Order::get(1).require().await?.flagged);
 
         trace.take();
         let mut draft = order(2);
@@ -200,18 +200,18 @@ async fn contract(db: Database) -> Test {
         .await?;
         assert_eq!(refused, Outcome::RolledBack("Awaiting approval".into()));
         assert_eq!(trace.take(), ["rollback", "undone", "finally"]);
-        assert!(Order::find(2).await?.is_none());
+        assert!(Order::get(2).await?.is_none());
         draft.flagged = true;
         draft.save().await?;
-        assert!(Order::require(draft.id).await?.flagged);
+        assert!(Order::get(draft.id).require().await?.flagged);
         // A value returned by the rolled-back body has no private transaction state.
         let discarded = discarded.unwrap();
         assert!(!discarded.flagged);
         let conflict = discarded.insert().await.err().unwrap();
         assert!(matches!(conflict.reason, Error::Conflict));
-        assert!(Order::require(draft.id).await?.flagged);
+        assert!(Order::get(draft.id).require().await?.flagged);
         discarded.save().await?;
-        assert!(!Order::require(draft.id).await?.flagged);
+        assert!(!Order::get(draft.id).require().await?.flagged);
 
         let mut late = None;
         transaction(async {
@@ -225,7 +225,7 @@ async fn contract(db: Database) -> Test {
         .await?;
         let refused = late.unwrap().carry(order(3).save()).await?;
         assert!(matches!(refused, Err(e) if matches!(e.reason, Error::TransactionAborted)));
-        assert!(Order::find(3).await?.is_none());
+        assert!(Order::get(3).await?.is_none());
 
         trace.take();
         lose_rollback.store(true, Ordering::SeqCst);
@@ -240,9 +240,9 @@ async fn contract(db: Database) -> Test {
         .await;
         assert!(matches!(result, Err(Error::RollbackFailed { cause, .. }) if matches!(*cause, Error::Conflict)));
         assert_eq!(trace.take(), ["error", "rollback", "finally"]);
-        assert!(Order::find(6).await?.is_none());
+        assert!(Order::get(6).await?.is_none());
 
-        let mut delayed = Box::pin(Order::find(7));
+        let mut delayed = Box::pin(Order::get(7).into_future());
         let stopped: Outcome<()> = transaction(async {
             order(7).save().await?;
             std::future::poll_fn(|cx| {
@@ -252,7 +252,7 @@ async fn contract(db: Database) -> Test {
             })
             .await;
             // This later read on the same worker ensures the reply is queued.
-            Order::require(7).await?;
+            Order::get(7).require().await?;
             rollback("Closed")
         })
         .await?;
@@ -261,7 +261,7 @@ async fn contract(db: Database) -> Test {
             matches!(delayed.await, Err(Error::TransactionAborted)),
             "accepted a reply after rollback"
         );
-        assert!(Order::find(7).await?.is_none());
+        assert!(Order::get(7).await?.is_none());
 
         trace.take();
         lose_reply.store(true, Ordering::SeqCst);
@@ -279,7 +279,7 @@ async fn contract(db: Database) -> Test {
         assert!(matches!(lost, Err(Error::UnknownCommit)));
         assert_eq!(trace.take(), ["commit", "error", "finally"]);
         // Reconcile by the original ID before considering any retry.
-        let committed = Order::require(uncertain_draft.id).await?;
+        let committed = Order::get(uncertain_draft.id).require().await?;
         let submitted = uncertain.unwrap();
         assert_eq!((committed.id, committed.flagged), (submitted.id, submitted.flagged));
         let duplicate = submitted.insert().await.err().unwrap();
@@ -306,7 +306,7 @@ async fn contract(db: Database) -> Test {
             })
             .await;
         }
-        assert!(Order::find(4).await?.is_none());
+        assert!(Order::get(4).await?.is_none());
         interrupted.save().await?;
         assert_eq!(
             trace
@@ -343,7 +343,7 @@ fn callback_panics_cannot_undo_commit_or_skip_cleanup() -> Test {
     .finally(|| trace.mark("cleanup"));
     assert!(catch_unwind(AssertUnwindSafe(|| block_on(app.scope(committed)))).is_err());
     assert_eq!(trace.take(), ["cleanup"]);
-    assert!(block_on(app.scope(Order::find(1)))??.is_some());
+    assert!(block_on(app.scope(Order::get(1)))??.is_some());
 
     let failed = transaction(async {
         order(2).save().await?;

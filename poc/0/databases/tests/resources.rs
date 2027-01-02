@@ -41,7 +41,7 @@ async fn write(db: &Databases, store: Store, title: &str, assigned: bool) -> Tes
     assert!(location.verify::<Todo>().await.is_err());
     location.make_available::<Todo>().await?;
     location.verify::<Todo>().await?;
-    assert!(Todo::find("one").await?.is_none());
+    assert!(Todo::get("one").await?.is_none());
     let write = todo(title).save();
     let target = write.explain()?.resource.unwrap();
     assert_eq!(target.store_contributor.is_some(), assigned);
@@ -58,8 +58,8 @@ async fn write(db: &Databases, store: Store, title: &str, assigned: bool) -> Tes
 }
 
 async fn read(title: &str) -> Test {
-    assert_eq!(Todo::require("one").await?.title, title);
-    assert_eq!(Event::require(1).await?.label, title);
+    assert_eq!(Todo::get("one").require().await?.title, title);
+    assert_eq!(Event::get(1).require().await?.label, title);
     Ok(())
 }
 
@@ -243,7 +243,7 @@ fn explicit_tables_and_relational_identifier_limits_survive_composition() -> Tes
             )?)
             .await??;
         app.scope(async {
-            assert!(matches!(Published::find(7).await, Err(Error::Incompatible)));
+            assert!(matches!(Published::get(7).await, Err(Error::Incompatible)));
             assert!(matches!(
                 db.at(SHARED).make_available::<Published>().await,
                 Err(Error::Incompatible)
@@ -253,7 +253,7 @@ fn explicit_tables_and_relational_identifier_limits_survive_composition() -> Tes
                 .scope(todo("fits").save())
                 .await??;
             let oversized = partition("a".repeat(room + 1))
-                .scope(Todo::find("one"))
+                .scope(Todo::get("one"))
                 .await?;
             assert!(matches!(oversized, Err(Error::Provider(error))
                 if matches!(error.downcast_ref(), Some(kor_data_relational::Error::Schema))));

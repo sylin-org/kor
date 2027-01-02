@@ -83,11 +83,11 @@ async fn resume(name: &str, fault: Fault) -> Test {
     assert_eq!(failed, Err(expected));
 
     // The old host can still read. Neither side may accept a write.
-    let observed = old.scope(Todo::require(id)).await??;
+    let observed = old.scope(Todo::get(id).require()).await??;
     assert_eq!(observed.title, "First");
     assert!(observed.done);
     assert_eq!(
-        old.scope(Todo::require(id))
+        old.scope(Todo::get(id).require())
             .with(Account("north"))
             .await??
             .title,
@@ -135,7 +135,7 @@ async fn resume(name: &str, fault: Fault) -> Test {
     let added = reopened.scope(refused.proposal.save()).await??;
     assert_eq!(
         scoped(&target)?
-            .scope(Todo::require(added.id))
+            .scope(Todo::get(added.id).require())
             .await??
             .title,
         "Too early"

@@ -3,9 +3,9 @@
 //! interface can rank content IDs independently of the record key type.
 
 use crate::{Engine, Error, Ranking};
+use kor_data::Entity;
 use kor_data::{Store, resource};
 use kor_data_vector::{Index, Uuid, Vector};
-use linqr::HasKey;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, sync::Arc};
 /// this namespace for one audience, keep store identities stable across
 /// restarts, and version the engine whenever the meaning of text changes.
 /// Old points remain stored until the host removes them.
-pub fn indexed<T: HasKey, const N: usize>(
+pub fn indexed<T: Entity, const N: usize>(
     store: Store,
     index: impl Index<N> + 'static,
 ) -> Ranking<T> {
@@ -26,7 +26,7 @@ pub fn indexed<T: HasKey, const N: usize>(
     })
 }
 
-async fn distances<T: HasKey, const N: usize>(
+async fn distances<T: Entity, const N: usize>(
     store: &Store,
     index: &impl Index<N>,
     engine: &Engine,

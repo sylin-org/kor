@@ -132,21 +132,25 @@ impl<T> Container<T> {
     }
 }
 
-struct Mapping<T> {
+pub(super) struct Mapping<T> {
     name: Option<&'static str>,
     fields: BTreeMap<&'static str, Arc<Discriminate>>,
     names: BTreeMap<&'static str, (bool, Arc<Resolve>)>,
     model: PhantomData<fn() -> T>,
 }
 
+pub(super) fn empty<T: linqr::HasKey>() -> Result<Mapping<T>, Error> {
+    Ok(Mapping {
+        name: resource::resource_name::<T>()?,
+        fields: BTreeMap::new(),
+        names: BTreeMap::new(),
+        model: PhantomData,
+    })
+}
+
 pub(super) fn install<T: crate::Entity>(app: AppBuilder) -> AppBuilder {
     app.with(assemble(|parts: &[Contribution<'_, Container<T>>]| {
-        let mut mapping = Mapping::<T> {
-            name: resource::resource_name::<T>()?,
-            fields: BTreeMap::new(),
-            names: BTreeMap::new(),
-            model: PhantomData,
-        };
+        let mut mapping = empty::<T>()?;
         for part in parts {
             let Container {
                 name, component, ..
@@ -207,7 +211,7 @@ impl Partition {
     /// subject, membership lookup, or fabricated key value is needed. A
     /// runtime-dependent name cannot be inferred from a declaration alone.
     /// Only a call outside a host has no declarations at all.
-    pub fn declared<T: 'static>() -> Result<Option<Self>, Error> {
+    pub fn declared<T: linqr::HasKey>() -> Result<Option<Self>, Error> {
         let mapping = match mapping::<T>() {
             Err(Error::Scope(ScopeError::Outside)) => return Ok(None),
             result => result?,
@@ -372,11 +376,14 @@ fn encode(target: &mut String, value: &str) {
     }
 }
 
-fn mapping<T: 'static>() -> Result<Arc<Mapping<T>>, Error> {
+fn mapping<T: linqr::HasKey>() -> Result<Arc<Mapping<T>>, Error> {
+    if let Some(model) = crate::databases::conventional::<T>() {
+        return Ok(model.mapping.clone());
+    }
     crate::assembled::<T, _>(Error::NoSource)
 }
 
-pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
+pub(super) fn current<T: linqr::HasKey>() -> Result<Partition, Error> {
     let mapping = mapping::<T>()?;
     let keys = mapping
         .fields
@@ -387,7 +394,9 @@ pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
 }
 
 /// An administrator supplies published coordinates without impersonating a member.
-pub(super) fn explicit<T: 'static>(keys: Vec<(&'static str, String)>) -> Result<Partition, Error> {
+pub(super) fn explicit<T: linqr::HasKey>(
+    keys: Vec<(&'static str, String)>,
+) -> Result<Partition, Error> {
     let mapping = mapping::<T>()?;
     if !mapping
         .fields
@@ -435,7 +444,7 @@ impl<T> Mapping<T> {
 
 /// Does the managed mapping need identity beyond the model key?
 /// An external index must also refuse an unbound or closed host.
-pub fn uses_containers<T: 'static>() -> Result<bool, Error> {
+pub fn uses_containers<T: linqr::HasKey>() -> Result<bool, Error> {
     let mapping = mapping::<T>()?;
     Ok(!mapping.fields.is_empty()
         || !mapping.names.is_empty()

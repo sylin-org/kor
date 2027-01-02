@@ -2,17 +2,13 @@
 
 use futures_executor::block_on;
 use futures_lite::{StreamExt, stream};
-use kor::{
-    App, Module, Scope,
-    linqr::{BoxFuture, Fetch},
-    prelude::*,
-};
+use kor::{App, Module, Scope, linqr::BoxFuture, prelude::*};
 use kor_data::{
-    Database, Error, Outcome, Record, Store, WriteOutcome, WriteStatus, WriteUnit, Writes,
-    adapters, atomic, manage, on_enter,
+    Database, Error, Outcome, QueryChoice, Record, Store, WriteOutcome, WriteQuery, WriteStatus,
+    WriteUnit, Writes, atomic, manage, on_enter,
     provider::{
-        Adapter, Cursor, Database as Provider, Group, Intent, Observation, Partition, Proposal,
-        Read, ReadScope, Write,
+        Adapter, Cursor, Database as Provider, Descriptor, Group, Intent, Observation, Partition,
+        Proposal, Read, Requirements, Selection, Write,
     },
     records,
 };
@@ -32,41 +28,30 @@ struct Parcel {
 }
 
 struct Export(Sqlite);
-struct Binding<T: Entity>(Table<T>);
+struct Binding(Table<()>);
 
 impl Provider for Export {
-    type Binding<T: Entity> = Binding<T>;
-
-    fn bind<T: Entity>(&self, partition: &Partition) -> Result<Binding<T>, Error> {
-        self.0.bind(partition).map(Binding)
+    type Binding = Binding;
+    fn bind(&self, model: Descriptor, partition: &Partition) -> Result<Binding, Error> {
+        self.0.bind(model, partition).map(Binding)
     }
-
-    async fn provision<T: Entity>(
-        binding: &Binding<T>,
+    async fn provision(
+        binding: &Binding,
         partition: &Partition,
+        policy: &dyn Requirements,
     ) -> Result<(), Error> {
-        Sqlite::provision(&binding.0, partition).await
+        Sqlite::provision(&binding.0, partition, policy).await
     }
 }
-
-impl<T: Entity> Read<T> for Binding<T> {
+impl Read for Binding {
     fn read(
         &self,
-        scope: &ReadScope<'_, T>,
-        question: &kor::linqr::ir::LogicalPlan<T>,
-        fetch: Fetch,
-        whole: bool,
+        selection: Selection<'_>,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
-        self.0.read(scope, question, fetch, whole)
+        self.0.read(selection)
     }
-
-    fn scan(
-        &self,
-        scope: &ReadScope<'_, T>,
-        question: &kor::linqr::ir::LogicalPlan<T>,
-        whole: bool,
-    ) -> Result<Cursor, Error> {
-        let rows = self.0.scan(scope, question, whole)?;
+    fn scan(&self, selection: Selection<'_>) -> Result<Cursor, Error> {
+        let rows = self.0.scan(selection)?;
         Ok(Box::pin(stream::try_unfold(rows, |mut rows| async move {
             if let Some(row) = rows.try_next().await? {
                 return Ok(Some((row, rows)));
@@ -79,12 +64,12 @@ impl<T: Entity> Read<T> for Binding<T> {
     }
 }
 
-impl<T: Entity> Write<T> for Binding<T> {
-    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<(), Error>> {
+impl Write for Binding {
+    fn write(&self, proposal: Proposal<'_>) -> BoxFuture<'static, Result<(), Error>> {
         self.0.write(proposal)
     }
 
-    fn group(self: Arc<Self>, _: &Partition, _: Intent, _: bool) -> Option<Group<T>> {
+    fn group(self: Arc<Self>, _: &Partition, _: Intent, _: bool) -> Option<Group> {
         Some(Group::new(NonZeroUsize::new(2).unwrap(), move |items| {
             Scope::get::<mpsc::Sender<usize>>()
                 .unwrap()
@@ -113,13 +98,14 @@ fn an_adapter_must_opt_in_to_durable_work_before_provisioning()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = p1_relational::scratch()?;
     let file = dir.path().join("unsupported.sqlite");
-    let providers = adapters(kor_data_sqlite::module()).and(Adapter::new("export", 1, |s| {
-        Ok(Export(sqlite(s.address())))
-    }));
-    let mut parcels = manage::<Parcel>();
-    parcels.accept(&providers);
+    let providers = kor_data::module()
+        .with(Module::from(kor_data_sqlite::module()))
+        .with(Module::from(Adapter::new("export", 1, |s| {
+            Ok(Export(sqlite(s.address())))
+        })));
+    let parcels = manage::<Parcel>();
     let app = parcels
-        .install(App::builder().with(Module::from(providers)))
+        .install(App::builder().with(providers))
         .with(on_enter("dispatch", Parcel::rule(|p| p.id > 0)))
         .with(Database::new("export", file.to_string_lossy()).create_if_missing())
         .build()?;
@@ -138,8 +124,7 @@ fn a_copy_reports_the_independent_source_write_and_one_destination_batch()
     let adapter = Adapter::new("export", 1, |s| Ok(Export(sqlite(s.address()))))
         .read_ahead()
         .locations("sqlite", |s| Some(s.address().to_owned()), |a, b| a != b);
-    let mut model = manage::<Parcel>();
-    model.accept(&adapter);
+    let model = manage::<Parcel>();
     let builder = App::builder()
         .with(Module::from(adapter))
         .with(kor_data::module())

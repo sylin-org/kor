@@ -53,12 +53,12 @@ async fn exercise(path: &Path) -> Test {
     assert_ne!(first.image.bytes.version(), version);
     assert_eq!(poster.artwork.bytes.version(), version);
     assert!(poster.render().await?.as_bytes() == original.as_bytes());
-    assert!(app.scope(Poster::find(id)).await??.is_none());
+    assert!(app.scope(Poster::get(id)).await??.is_none());
     app.scope(poster.save()).await??;
     drop(app);
 
     let app = gallery(path).await?;
-    let mut edit = app.scope(Poster::require(id)).await??;
+    let mut edit = app.scope(Poster::get(id).require()).await??;
     assert!(edit.artwork.bytes.pending().is_none());
     // This host may create artwork, but has no authority to write a poster.
     let db = p1_relational::sqlite(path);
@@ -73,7 +73,7 @@ async fn exercise(path: &Path) -> Test {
     assert_ne!(second.image.bytes.version(), version);
     assert!(edit.render().await?.as_bytes() == original.as_bytes());
 
-    let stored = app.scope(Poster::require(id)).await??;
+    let stored = app.scope(Poster::get(id).require()).await??;
     assert_eq!(stored.title, "River");
     assert_eq!(stored.artwork.bytes.version(), version);
     edit.title = "Diver".into();
@@ -85,12 +85,12 @@ async fn exercise(path: &Path) -> Test {
     drop(app);
 
     let app = gallery(path).await?;
-    let current = app.scope(Poster::require(id)).await??;
+    let current = app.scope(Poster::get(id).require()).await??;
     assert_eq!(current.title, "Diver");
     assert_eq!(current.artwork.bytes.version(), version);
     assert!(current.render().await?.as_bytes() == revised.as_bytes());
     for work in [first, second] {
-        let stored = app.scope(Artwork::require(work.id)).await??;
+        let stored = app.scope(Artwork::get(work.id).require()).await??;
         assert_eq!(stored.image.title, "Estuary");
         assert_eq!(stored.image.bytes.version(), work.image.bytes.version());
         assert_eq!(stored.image.bytes.open().await?, bytes);

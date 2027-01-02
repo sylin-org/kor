@@ -139,6 +139,10 @@ impl AppBuilder {
     }
 
     fn checked(mut self) -> Result<App, CompositionError> {
+        let setups: Vec<_> = self.values::<crate::Setup>().map(|s| s.0.clone()).collect();
+        for setup in setups {
+            self = setup(self);
+        }
         let mut catalog = Catalog::check(&self)?;
         catalog.assemble(&mut self)?;
         self.built = true;

@@ -2,15 +2,15 @@
 
 use super::{Group, Intent, Operation, Partition, Prepared, Proposal, statement};
 use crate::{Dialect, Error, Session, Table, Value};
-use linqr::HasKey;
+
 use std::{num::NonZeroUsize, sync::Arc};
 
-pub(super) fn plan<T: HasKey>(
+pub(super) fn plan<T: 'static>(
     table: Arc<Table<T>>,
     partition: &Partition,
     intent: Intent,
     retained: bool,
-) -> Option<Group<T>> {
+) -> Option<Group> {
     if !matches!(intent, Intent::Create | Intent::Replace)
         || retained
         || table.limit.is_some()
@@ -52,12 +52,12 @@ pub(super) fn plan<T: HasKey>(
     }))
 }
 
-fn prepare<T: HasKey>(
+fn prepare<T>(
     table: &Table<T>,
     partition: &Partition,
     intent: Intent,
     size: NonZeroUsize,
-    proposals: Vec<Proposal<'_, T>>,
+    proposals: Vec<Proposal<'_>>,
 ) -> Result<(Prepared, Vec<Vec<Value>>), kor_data::Error> {
     if proposals.len() > size.get() {
         return Err(kor_data::Error::Incompatible);

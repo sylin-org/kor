@@ -38,9 +38,9 @@ fn no_keys_do_no_work_and_a_partial_key_cannot_match_a_prefix() {
     }
     block_on(async {
         let empty: [(i64, &str); 0] = [];
-        assert!(Translation::find_many(empty).await.unwrap().is_empty());
+        assert!(Translation::get(empty).mapped().await.unwrap().is_empty());
         assert!(matches!(
-            Translation::find_many([Partial]).await,
+            Translation::get([Partial]).mapped().await,
             Err(Error::InvalidValue)
         ));
     });
@@ -65,7 +65,9 @@ fn checks_the_whole_row_and_each_key_filter_before_resolving_a_store() {
         ("language", ColumnUsage::Filter),
     ] {
         let permit = Permit::from_guard(Guard::new().with(Deny(field, usage)), ());
-        let lookup = Translation::find_many([(1, "fr"), (2, "en")]).under(&permit);
+        let lookup = Translation::get([(1, "fr"), (2, "en")])
+            .mapped()
+            .under(&permit);
         assert!(matches!(
             block_on(lookup.into_future()),
             Err(GuardedError::Denied(d)) if d.field == field && d.usage == usage
@@ -96,8 +98,8 @@ async fn contract(db: Database) -> Test {
             translation(1, "fr", "Bonjour", true).save().await?;
             translation(2, "fr", "Draft", false).save().await?;
 
-            let plain = Translation::find_many([(2, "fr"), (3, "en")]).await?;
-            assert!(matches!(plain.as_slice(), [Some(row), None] if row.title == "Draft"));
+            let plain = Translation::get([(2, "fr"), (3, "en")]).await?;
+            assert!(matches!(plain.as_slice(), [row] if row.title == "Draft"));
 
             let published = Permit::from(Translation::rule(|t| t.published));
             let keys = [
@@ -108,22 +110,13 @@ async fn contract(db: Database) -> Test {
                 (3, "en"),
                 (1, "fr"),
             ];
-            let mut rows: Vec<Option<Translation>> =
-                Translation::find_many(keys).under(&published).await?;
-            // Missing, unpublished and other-account rows each keep their slot.
-            let [
-                Some(first),
-                None,
-                Some(english),
-                None,
-                None,
-                Some(duplicate),
-            ] = rows.as_mut_slice()
-            else {
-                panic!("expected one result per requested key in caller order");
-            };
+            let rows = Translation::get(keys).mapped().under(&published).await?;
+            assert_eq!(rows.len(), 5);
+            assert_eq!(rows.get((1, "en")).unwrap().title, "Hello");
+            assert_eq!(rows.missing_keys().count(), 3);
+            let mut first = rows.into_values().next().unwrap();
             assert_eq!(first.title, "Bonjour");
-            assert_eq!(english.title, "Hello");
+            let mut duplicate = Translation::get((1, "fr")).require().await?;
             first.title = "Salut".into();
             first.language = "en".into();
             // The edited key addresses the English translation. A strict
@@ -138,7 +131,7 @@ async fn contract(db: Database) -> Test {
                     current: "Hello".into()
                 }
             );
-            assert_eq!(Translation::require((1, "en")).await?.title, "Hello");
+            assert_eq!(Translation::get((1, "en")).require().await?.title, "Hello");
             first.language = "fr".into();
             first.save().await?;
             assert_eq!(duplicate.title, "Bonjour");
@@ -160,10 +153,13 @@ async fn contract(db: Database) -> Test {
             };
             assert_eq!(proposed, "Bienvenue");
             assert_eq!(current, "Salut", "comparison used a partial key");
-            assert_eq!(Translation::require((1, "fr")).await?.title, "Salut");
+            assert_eq!(Translation::get((1, "fr")).require().await?.title, "Salut");
             duplicate.save().await?;
-            assert_eq!(Translation::require((1, "fr")).await?.title, "Bienvenue");
-            assert_eq!(Translation::require((1, "en")).await?.title, "Hello");
+            assert_eq!(
+                Translation::get((1, "fr")).require().await?.title,
+                "Bienvenue"
+            );
+            assert_eq!(Translation::get((1, "en")).require().await?.title, "Hello");
             Test::Ok(())
         })
         .await??;

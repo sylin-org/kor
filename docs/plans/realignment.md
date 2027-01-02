@@ -17,7 +17,7 @@ This is the current sequence. The [specialist proposal](../study/rust-specialist
 | What an author can rely on | Where it is exercised |
 | --- | --- |
 | A save can be directed before it starts. Starting it consumes the proposal. | [Compile-time ownership check](../../pillars/kor-data/src/operation.rs) and [transactions](../../poc/0/databases/tests/transaction.rs) |
-| A bound lookup preserves the original window, order of requested keys, duplicates and grant. A transaction can read its own writes. | [Empty input, suspended access and 33,000 SQLite keys](../../poc/0/relational/tests/selection.rs) and [one snapshot across chunks](../../poc/0/relational/tests/snapshot.rs) |
+| A bound lookup preserves the original window and grant. Phase B returns one entry per distinct key in first-request order. A transaction can read its own writes. | [Empty input, suspended access and 33,000 SQLite keys](../../poc/0/relational/tests/selection.rs) and [one snapshot across chunks](../../poc/0/relational/tests/snapshot.rs) |
 | An independent module can declare durable work on a configured database. Removing or duplicating a declaration has an observable consequence. | [Installation, rollback and explicit locations](../../poc/0/databases/tests/reactions.rs) |
 | A display rename leaves data in place. A collection with no row contribution carries no discriminator. | [Renaming an allocation](../../poc/0/databases/tests/resources.rs), [native documents](../../poc/0/document/tests/native.rs) and [partition layouts](../../poc/0/document/tests/partitions.rs) |
 | Search uses a caller’s bound selection and persists no new index points from a failed inference batch. | [Composition and grants](../../poc/0/search/tests/selection.rs), [suspended ranking](../../poc/0/search/tests/delivery.rs) and [pgvector](../../poc/0/search/tests/index.rs) |
@@ -73,7 +73,7 @@ The [layout probe](../../scripts/layout.rs) originally recorded 42.5 MB allocate
 
 ## R2 · Reuse bound selections and open storage dimensions
 
-Follow [LinqR ADR 0061](https://github.com/sylin-org/LinqR/blob/7245a0a05e26365fa8d66321838179f99d66a937/docs/adr/0061-reusing-bound-selections.md). Keep published 0.4.2 until a compatible release ships. A future `Query::clone` requires cloneable stored input and delivery. It preserves the binding, grants no renewed authority and creates no snapshot.
+Follow [LinqR ADR 0061](https://github.com/sylin-org/LinqR/blob/7245a0a05e26365fa8d66321838179f99d66a937/docs/adr/0061-reusing-bound-selections.md). Phase B uses published LinqR 0.4.3. `Query::clone` requires cloneable stored input and delivery. It preserves the binding, grants no renewed authority and creates no snapshot.
 
 1. Freeze a `Plan::select`. Rank through a named KoR key/text view. Restrict keys **after** the original window. Bind grants at the source or through checked questions, then evaluate a saved question on `std::slice::from_ref(winner)`. Recheck before disclosure where the contract requires it.
 2. First try `StorageRelation<Binding>` over `T`. Use per-slot metadata to bind physical resources, container names and mandatory row constraints at each native input before stage zero. Exercise SQL input CTEs and document `$match`. Keep global inputs independent. Refuse missing bindings. Prove key uniqueness and cross-coordinate join behavior, including self joins.

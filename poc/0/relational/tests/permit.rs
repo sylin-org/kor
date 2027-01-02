@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::prelude::*;
-use kor_data::{Manage, Record};
+use kor_data::{Manage, QueryChoice, Record, unpartitioned};
 use kor_data_relational::Database;
 use linqr::{
     Under,
@@ -95,6 +95,29 @@ async fn contract(db: Database) -> Test {
             "C"
         );
 
+        // The mandatory row rule precedes both lookahead and the optional count.
+        let visible = Issue::records()
+            .under(&public)
+            .order_by(|i| i.title)
+            .select(|i| i.title)
+            .with(unpartitioned());
+        let page = visible.clone().page(1).with_total().await?;
+        assert_eq!(page.items, ["C"]);
+        assert_eq!(page.total, 2);
+        let last = visible.page(1).after(page.next).await?;
+        assert_eq!(last.items, ["D"]);
+        assert!(last.next.is_none());
+        assert!(matches!(
+            Issue::records()
+                .under(&public)
+                .order_by(|i| i.assigned)
+                .select(|i| i.title)
+                .with(unpartitioned())
+                .page(1)
+                .await,
+            Err(GuardedError::Denied(_))
+        ));
+
         let later = Issue::rule(|i| i.id > 2);
         let narrowed = Issue::records()
             .under(&assigned)
@@ -109,6 +132,7 @@ async fn contract(db: Database) -> Test {
             .order_by(|i| i.id)
             .select(|i| i.title)
             .measure()
+            .with(unpartitioned())
             .first()
             .await?;
         assert_eq!(one.as_deref(), Some("D"));
@@ -139,7 +163,7 @@ async fn contract(db: Database) -> Test {
             Err(GuardedError::Denied(_))
         ));
         // A read boundary does not rewrite the developer's ordinary model.
-        let mut issue = Issue::require(1).await?;
+        let mut issue = Issue::get(1).require().await?;
         issue.assigned = true;
         issue.save().await?;
         assert_eq!(Issue::records().ask(&checked).await?, ["B"]);

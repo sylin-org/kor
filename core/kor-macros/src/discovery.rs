@@ -141,10 +141,10 @@ fn compose(source: &str, args: Options) -> Result<TokenStream> {
         calls.push(quote! {
             #[cfg(any(#(#conditions),*))]
             let app = {
-                let contributor = ::#path::module();
-                #(#setups.accept(&contributor);)*
-                let module = ::core::convert::Into::<#kor::Module>::into(contributor);
-                app.with_named(#key, #kor::Module::from_dependency(#key, module))?
+                match #kor::Discovery::discover(::#path::module()) {
+                    ::core::option::Option::Some(module) => app.with_named(#key, #kor::Module::from_dependency(#key, module))?,
+                    ::core::option::Option::None => app,
+                }
             };
         });
     }
@@ -152,7 +152,7 @@ fn compose(source: &str, args: Options) -> Result<TokenStream> {
         // Make manifest-only edits visible to incremental compilation.
         const _: &[u8] = ::core::include_bytes!(::core::concat!(::core::env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
         // Evaluate outside the closure so `?` and `.await` belong to the caller.
-        let (#(mut #setups,)*) = (#(#values,)*);
+        let (#(#setups,)*) = (#(#values,)*);
         (move || -> ::core::result::Result<#kor::AppBuilder, #kor::CompositionError> {
             let app = #kor::App::builder();
             #(#calls)*

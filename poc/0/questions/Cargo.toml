@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 linqr.workspace = true
-linqr-store = { version = "=0.4.2", default-features = false, features = ["sql"] }
+linqr-store = { version = "=0.4.3", default-features = false, features = ["sql"] }
 
 [lints]
 workspace = true

@@ -81,18 +81,18 @@ async fn isolated_accounts(app: &App) -> Test {
         // Even a resolved ticket needs its referenced agent in this account.
         let refused = resolved.save().await.err().unwrap();
         assert!(matches!(refused.reason, Error::Rejected(_)));
-        assert!(Ticket::find(work.id).await?.is_none());
+        assert!(Ticket::get(work.id).await?.is_none());
         owner.save().await?;
         let mut retry = refused.proposal;
         retry.assigned = true;
         retry.save().await?;
-        assert_eq!(Ticket::require(work.id).await?.subject, "Second");
+        assert_eq!(Ticket::get(work.id).require().await?.subject, "Second");
         Test::Ok(())
     })
     .with(Account("west"))
     .await??;
     assert_eq!(
-        app.scope(Ticket::require(work.id))
+        app.scope(Ticket::get(work.id).require())
             .with(Account("east"))
             .await??
             .subject,
@@ -123,32 +123,32 @@ async fn assignments() -> Test {
     let refused = work.duplicate().upsert().await.err().unwrap();
     assert!(matches!(refused.reason, Error::Rejected(_)));
     assert_eq!(refused.proposal.assignee, Some(jo));
-    let stored = Ticket::require(open).await?;
+    let stored = Ticket::get(open).require().await?;
     assert_eq!((stored.assignee, stored.reporter), (Some(sam), Some(jo)));
 
-    let mut owner = Agent::require(jo).await?;
+    let mut owner = Agent::get(jo).require().await?;
     owner.capacity = 0;
     assert!(matches!(
         owner.save().await.err().unwrap().reason,
         Error::Rejected(_)
     ));
-    assert_eq!(Agent::require(jo).await?.capacity, 1);
+    assert_eq!(Agent::get(jo).require().await?.capacity, 1);
 
     hidden.assigned = false;
     hidden.save().await?;
     work.save().await?;
-    assert_eq!(Ticket::require(open).await?.assignee, Some(jo));
+    assert_eq!(Ticket::get(open).require().await?.assignee, Some(jo));
     ticket("Backfill", sam).save().await?;
     hidden.assigned = true;
     assert!(matches!(
         hidden.save().await.err().unwrap().reason,
         Error::Rejected(_)
     ));
-    assert!(!Ticket::require(hidden.id).await?.assigned);
+    assert!(!Ticket::get(hidden.id).require().await?.assigned);
     owner.capacity = 2;
     owner.save().await?;
     hidden.save().await?;
-    assert!(Ticket::require(hidden.id).await?.assigned);
+    assert!(Ticket::get(hidden.id).require().await?.assigned);
     Ok(())
 }
 
@@ -192,12 +192,18 @@ async fn transaction_race(first: &App, second: &App) -> Test {
         result => panic!("one assignment must commit: {result:?}"),
     };
     assert_eq!(
-        first.scope(Ticket::require(grouped.id)).await??.assigned,
+        first
+            .scope(Ticket::get(grouped.id).require())
+            .await??
+            .assigned,
         won
     );
-    assert_eq!(first.scope(Ticket::require(solo.id)).await??.assigned, !won);
     assert_eq!(
-        second.scope(Ticket::require(note.id)).await??.subject,
+        first.scope(Ticket::get(solo.id).require()).await??.assigned,
+        !won
+    );
+    assert_eq!(
+        second.scope(Ticket::get(note.id).require()).await??.subject,
         if won { "Taken" } else { "Draft" }
     );
     Ok(())
@@ -240,8 +246,8 @@ async fn race(first: &App, second: &App) -> Test {
         }
         _ => panic!("exactly one of the capacity reduction and assignment may commit"),
     };
-    let stored = second.scope(Agent::require(owner.id)).await??;
-    let found = first.scope(Ticket::find(id)).await??;
+    let stored = second.scope(Agent::get(owner.id).require()).await??;
+    let found = first.scope(Ticket::get(id)).await??;
     assert_eq!(stored.capacity, u64::from(assigned));
     assert_eq!(found.is_some(), assigned);
     if let Some(row) = found {

@@ -61,7 +61,7 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         app.scope(todo(other).save()).await??;
         app.scope(async {
             let mut current = todo(id).save().await?;
-            let mut stale = Todo::require(id).await?;
+            let mut stale = Todo::get(id).require().await?;
             for i in 1..=16 {
                 current.title = format!("Pack {i}");
                 current.save().await?;
@@ -69,7 +69,7 @@ async fn contract(open: impl Fn() -> Database) -> Test {
             stale.done = true;
             let refused = stale.insert().await.err().unwrap();
             assert!(matches!(refused.reason, Refusal::Conflict));
-            assert_eq!(Todo::require(id).await?.title, "Pack 16");
+            assert_eq!(Todo::get(id).require().await?.title, "Pack 16");
             Test::Ok(())
         })
         .await??;
@@ -107,13 +107,13 @@ async fn contract(open: impl Fn() -> Database) -> Test {
     for done in [false, true] {
         failing
             .scope(async {
-                let mut task = Todo::require(id).await?;
+                let mut task = Todo::get(id).require().await?;
                 task.title = "Ship".into();
                 task.done = done;
                 let refused = task.save().await.err().unwrap();
                 assert!(matches!(refused.reason, Refusal::Provider(e)
                     if e.downcast_ref::<Error>() == Some(&INTERRUPTED)));
-                assert_eq!(Todo::require(id).await?.title, "Pack 16");
+                assert_eq!(Todo::get(id).require().await?.title, "Pack 16");
                 Test::Ok(())
             })
             .await??;
@@ -122,7 +122,7 @@ async fn contract(open: impl Fn() -> Database) -> Test {
 
     let app = App::builder().store(table).build()?;
     app.scope(async {
-        let mut task = Todo::require(id).await?;
+        let mut task = Todo::get(id).require().await?;
         task.done = true;
         task.title = "Ship".into();
         task.save().await?;
@@ -155,19 +155,19 @@ async fn contract(open: impl Fn() -> Database) -> Test {
     // record, exit and request must still agree after rollback.
     failing
         .scope(async {
-            let refused = Todo::require(id).await?.delete().await.unwrap_err();
+            let refused = Todo::get(id).require().await?.delete().await.unwrap_err();
             assert!(matches!(refused.reason, Refusal::Provider(e)
                 if e.downcast_ref::<Error>() == Some(&INTERRUPTED)));
-            assert!(Todo::find(id).await?.is_some());
+            assert!(Todo::get(id).await?.is_some());
             Test::Ok(())
         })
         .await??;
     assert_eq!(ordered(work.pending().await?), prior);
 
     app.scope(async {
-        let old = Todo::require(id).await?;
-        Todo::require(id).await?.delete().await?;
-        assert!(Todo::find(id).await?.is_none());
+        let old = Todo::get(id).require().await?;
+        Todo::get(id).require().await?.delete().await?;
+        assert!(Todo::get(id).await?.is_none());
         let stale = old.delete().await.unwrap_err();
         assert!(matches!(stale.reason, Refusal::Conflict));
         assert_eq!(
@@ -186,7 +186,7 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         // Reusing the key must leave the old exit intact. Even an identical
         // value represents a fresh entry with its own current request.
         stale.proposal.save().await?;
-        let restored = Todo::require(id).await?;
+        let restored = Todo::get(id).require().await?;
         assert_eq!(restored.title, "Pack");
         assert!(!restored.done);
         Test::Ok(())
@@ -272,7 +272,7 @@ async fn composite(db: &Database) -> Test {
             .save()
             .await?;
         }
-        let mut first = Translation::require((1, "pt")).await?;
+        let mut first = Translation::get((1, "pt")).require().await?;
         first.save().await?;
         first.title = Some("Uma noite".into());
         first.save().await?;

@@ -137,7 +137,7 @@ impl Registry {
         let enrolled = self
             .app
             .scope(transaction(async {
-                Tier::require(tier.to_owned()).await?;
+                Tier::get(tier.to_owned()).require().await?;
                 Company {
                     id,
                     name: name.into(),
@@ -164,7 +164,7 @@ impl Registry {
     pub async fn rename(&self, id: i64, name: &str) -> Result<()> {
         self.app
             .scope(async {
-                let mut company = Company::require(id).await?;
+                let mut company = Company::get(id).require().await?;
                 company.name = name.into();
                 company.save().await?;
                 Ok::<_, Error>(())
@@ -177,7 +177,7 @@ impl Registry {
     pub async fn assign(&self, id: i64, tier: &str, store: Option<&str>) -> Result<()> {
         self.app
             .scope(async {
-                let mut company = Company::require(id).await?;
+                let mut company = Company::get(id).require().await?;
                 company.tier = tier.into();
                 company.location = store.map(str::to_owned);
                 company.save().await?;
@@ -189,7 +189,7 @@ impl Registry {
 
     pub async fn login(&self, proof: &str) -> Result<Session> {
         let member = (self.identify)(proof).ok_or("identity refused")?;
-        self.resolve(async { Ok(Membership::require(member).await?.company) })
+        self.resolve(async { Ok(Membership::get(member).require().await?.company) })
             .await
     }
 
@@ -207,16 +207,18 @@ impl Registry {
             .scope(transaction(async {
                 let id = company.await?;
                 let allocation = allocation_id(id)?;
-                let company = Company::require(id).await?;
-                let tier = Tier::require(company.tier).await?;
-                let defaults = Tier::require("baseline".to_owned()).await?;
+                let company = Company::get(id).require().await?;
+                let tier = Tier::get(company.tier).require().await?;
+                let defaults = Tier::get("baseline".to_owned()).require().await?;
                 let choice = Settings {
                     store: company.location.map(Store::new),
                     layout: None,
                 }
                 .resolve(tier.settings(), defaults.settings())
                 .map_err(|_| Error::IncompleteCoverage)?;
-                let grant = Resource::require(choice.store.name().to_owned()).await?;
+                let grant = Resource::get(choice.store.name().to_owned())
+                    .require()
+                    .await?;
                 let allowed = match choice.layout {
                     Layout::Shared => grant.exclusive_to.is_none(),
                     Layout::Dedicated => grant.exclusive_to == Some(id),

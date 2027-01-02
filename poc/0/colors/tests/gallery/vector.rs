@@ -35,7 +35,7 @@ fn every_rgb_corner_has_its_own_bin() -> Test {
 }
 
 async fn index(colors: &Colors, id: ArtworkId) -> Test {
-    let work = Artwork::require(id).await?;
+    let work = Artwork::get(id).require().await?;
     colors.put(id, histogram(&work.image.open().await?)).await?;
     Ok(())
 }
@@ -126,7 +126,7 @@ pub(super) async fn search(db: &Database) -> Test {
             if path.last() == Some(&type_name::<PublishAndIndex>())
     ));
     app.scope(async {
-        assert!(Artwork::find(work.id).await?.is_none());
+        assert!(Artwork::get(work.id).await?.is_none());
         assert!(colors.nearest(point, &[work.id], 1).await?.is_empty());
 
         // Explicitly publish and index in independent commits.
@@ -169,15 +169,16 @@ pub(super) async fn search(db: &Database) -> Test {
         assert_eq!(nearest(&colors, point, &permitted, 2).await?, hits[..2]);
 
         // An eligibility decision may change while the index answers.
-        let mut first = Artwork::require(hits[0].0).await?;
+        let mut first = Artwork::get(hits[0].0).require().await?;
         first.image.title = "Private".into();
         first.save().await?;
-        let reopened = Artwork::find_many(hits.iter().map(|hit| hit.0))
+        let reopened = Artwork::get(hits.iter().map(|hit| hit.0))
+            .mapped()
             .under(&permitted)
             .await?;
-        assert!(reopened[0].is_none());
-        for (row, (id, distance)) in reopened.into_iter().zip(&hits).skip(1) {
-            let current = row.unwrap();
+        assert!(reopened.get(hits[0].0).is_none());
+        for (row, (id, distance)) in reopened.into_entries().into_iter().zip(&hits).skip(1) {
+            let current = row.value.unwrap();
             assert_eq!(current.id, *id);
             let pixels = current.image.open().await?;
             assert_eq!(histogram(&pixels).l2_distance(&point)?, *distance);
@@ -194,7 +195,7 @@ pub(super) async fn search(db: &Database) -> Test {
         let replacement = artwork(16, "Public", 1)?.insert().await?.id;
         assert_ne!(replacement, new);
         assert_eq!(nearest(&colors, point, &permitted, 3).await?, before);
-        let mut prior = Artwork::require(new).await?;
+        let mut prior = Artwork::get(new).require().await?;
         prior.image.title = "Private".into();
         prior.save().await?;
         // Revoking visibility hides even an indexed image. Its replacement

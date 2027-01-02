@@ -54,14 +54,14 @@ pub async fn delete_translation(app: &App) -> Test {
         translation(7, "en", "Hello", true).save().await?;
         translation(8, "fr", "Salut", true).save().await?;
         french.delete().await?;
-        assert!(Translation::find((7, "fr")).await?.is_none());
-        assert_eq!(Translation::require((7, "en")).await?.title, "Hello");
-        assert_eq!(Translation::require((8, "fr")).await?.title, "Salut");
+        assert!(Translation::get((7, "fr")).await?.is_none());
+        assert_eq!(Translation::get((7, "en")).require().await?.title, "Hello");
+        assert_eq!(Translation::get((8, "fr")).require().await?.title, "Salut");
         Test::Ok(())
     })
     .await??;
     let other = app
-        .scope(Translation::require((7, "fr")))
+        .scope(Translation::get((7, "fr")).require())
         .with(Account("other"))
         .await??;
     assert_eq!(other.title, "Other");
@@ -98,48 +98,48 @@ pub async fn todos(app: &App, other: &App) -> Test<(TodoId, TodoId)> {
             .expect("insert replaced an occupied key");
             assert!(matches!(collision.reason, Error::Conflict));
             assert_eq!(collision.proposal.title, "Another");
-            assert_eq!(Todo::require(id).await?.title, "Blue");
-            let mut stale: Todo = Todo::require(id).await?;
+            assert_eq!(Todo::get(id).require().await?.title, "Blue");
+            let mut stale: Todo = Todo::get(id).require().await?;
             first.done = true;
             first.save().await?;
             first.title = "Changed".into();
             first.save().await?;
-            assert_eq!(Todo::require(id).await?.title, "Changed");
+            assert_eq!(Todo::get(id).require().await?.title, "Changed");
             // A second host can save an older value. Both fields come from
             // that value, including the original completion flag.
             assert_eq!(stale.title, "Blue");
             stale.title = "Kept".into();
             other.scope(stale.save()).await??;
-            let updated = Todo::require(id).await?;
+            let updated = Todo::get(id).require().await?;
             assert_eq!(updated.title, "Kept", "an older value could not be saved");
             assert!(!updated.done);
             collision.proposal.upsert().await?;
-            assert_eq!(Todo::require(id).await?.title, "Another");
+            assert_eq!(Todo::get(id).require().await?.title, "Another");
 
             // A different key creates a separate row in the chosen account.
             first.id = TodoId::fresh();
             app.scope(first.save()).with(Account("south")).await??;
-            assert!(Todo::find(first.id).await?.is_none());
+            assert!(Todo::get(first.id).await?.is_none());
             assert_eq!(
-                app.scope(Todo::require(first.id))
+                app.scope(Todo::get(first.id).require())
                     .with(Account("south"))
                     .await??
                     .title,
                 "Changed"
             );
             assert!(
-                app.scope(Todo::find(id))
+                app.scope(Todo::get(id))
                     .with(Account("south"))
                     .await??
                     .is_none()
             );
-            assert_eq!(Todo::require(id).await?.title, "Another");
+            assert_eq!(Todo::get(id).require().await?.title, "Another");
             Test::Ok((id, untitled))
         })
         .await??;
 
     app.scope(async {
-        assert!(Todo::find(id).await?.is_none());
+        assert!(Todo::get(id).await?.is_none());
         let hidden = Todo {
             id,
             title: "Z".into(),
@@ -229,7 +229,7 @@ pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
         let customers = Customer::query(|c| c.email == EMAIL).all().await?;
         assert_eq!(customers.len(), 1);
         assert_eq!(customers[0].id, winner);
-        assert!(Customer::find(draft.id).await?.is_none());
+        assert!(Customer::get(draft.id).await?.is_none());
 
         let mut other = new!(Customer {
             email: "other@example.org".into()
@@ -249,10 +249,10 @@ pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
         assert!(matches!(refused.reason, Error::Conflict));
         assert_eq!(refused.proposal.id, other.id);
         assert_eq!(
-            Customer::require(other.id).await?.email,
+            Customer::get(other.id).require().await?.email,
             "other@example.org"
         );
-        assert_eq!(Customer::require(winner).await?.email, EMAIL);
+        assert_eq!(Customer::get(winner).require().await?.email, EMAIL);
         Test::Ok(())
     })
     .with(Account("east"))
@@ -260,8 +260,8 @@ pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
 
     app.scope(async {
         let accepted = draft.save().await?;
-        assert_eq!(Customer::require(accepted.id).await?.email, EMAIL);
-        assert!(Customer::find(winner).await?.is_none());
+        assert_eq!(Customer::get(accepted.id).require().await?.email, EMAIL);
+        assert!(Customer::get(winner).await?.is_none());
         Test::Ok(())
     })
     .with(Account("west"))

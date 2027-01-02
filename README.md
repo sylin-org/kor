@@ -8,13 +8,22 @@ That's the experience we're designing for KoR. It also gives the person writing 
 
 ## Explore the Prelude experiments
 
-**Prelude status.** The examples point to experiments in this workspace. Data is partway through a redesign. Treat the provider examples as source to inspect until the [pending checks](docs/study/2027-01-01-architecture-review/handoff.md#verification-gaps) are resolved.
+**Prelude status.** These are working experiments with evolving APIs. Start with the [checklist](poc/0/checklist/src/lib.rs). With SQLite in the application’s dependencies, `kor::app!()?.build()?` gives an ordinary entity a database. Its [first save](pillars/kor-data/README.md#use-the-database-i-added) creates the file. An [independent contributor](scripts/check_conventions.py) can use that same database for a model the application never sees. See the [delivery plan](docs/plans/delivery.md) for current limits.
 
 - [Run a function](core/kor/README.md#run-a-rust-function), [connect modules](core/kor/README.md#bind-a-consumer) and [inspect its declared consumers](core/kor/README.md#ask-about-a-change).
 - [Assign a ticket](poc/0/domain/tests/support.rs) before you have a database. [Mark a field](core/kor/README.md#mark-a-field-for-a-delivery-contributor) and keep control of the text you write.
 - [Give a Todo an identity](core/kor/README.md#give-a-model-an-identity). Compare how [SQLite and PostgreSQL](poc/0/relational/README.md) and [MongoDB](poc/0/document/README.md) handle a save. See how a staffing application asks to [protect the last slot](families/kor-data-relational/README.md#protect-the-last-slot) when two people claim it at once.
 - [Watch a queue](poc/0/live/README.md) and [prepare previews](poc/0/previews/README.md). Close the queue. The worker still has a job to do.
 - [Save a picture](pillars/kor-media/README.md#save-the-picture-or-the-work-that-owns-it), [choose where its bytes live](poc/0/placement/README.md), [use one decode twice](poc/0/assets/recipe.md), [find similar colors](poc/0/colors/README.md) or [search a caption](poc/0/captions/README.md).
+
+A checklist needs one switch to include completed tasks. Everything after the switch stays the same.
+
+```rust
+let tasks = if show_completed { Todo::all() } else { Todo::query(|t| !t.done) };
+let page = tasks.order_by(|t| t.title).select(|t| t.title).page(20).await?;
+```
+
+[Await the query](pillars/kor-data/README.md#read-a-set) to collect the whole answer, or use `.stream()` to read one item at a time. For a specific task, `Todo::get(id).await?` returns an optional value. Add `.require()` before the await when the work needs that task to exist.
 
 The support story below also shows proposed syntax for subscriptions, reporting and serving an application.
 
@@ -138,7 +147,7 @@ assert!(!ticket.needs_attention());
 
 let queue = Ticket::query(|t| t.needs_attention())
     .select(AttentionItem::project)
-    .all().await?;
+    .await?;
 ```
 
 To [require an owner](poc/0/domain/src/support.rs) on assigned tickets, mark the check with `#[must]`. A failed save returns the proposed ticket for correction. A contributor can add another requirement without editing this model.
@@ -157,7 +166,7 @@ The query answers a one-time question. Declaring the watch opens nothing. The fi
 A customer reports that deliveries have stopped altogether.
 
 ```rust
-let mut ticket = Ticket::require(ticket.id).await?;
+let mut ticket = Ticket::get(ticket.id).require().await?;
 ticket.priority = 9;
 ticket.save().await?;
 ```

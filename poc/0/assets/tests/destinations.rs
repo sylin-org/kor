@@ -141,7 +141,7 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
                 .scope(create(&original, &new_default, local, proof))
                 .await??;
             assert_eq!(catalog()?.reclaim().await?, 0);
-            assert!(original.scope(Invoice::find(1)).await??.is_some());
+            assert!(original.scope(Invoice::get(1)).await??.is_some());
         }
         "change" => {
             new_default.scope(change(proof, &reads)).await??;
@@ -189,7 +189,7 @@ async fn create(host: &App, other: &App, local: Gallery, proof: Gallery) -> Test
                 Error::MissingDestination("missing")
             ));
             assert_eq!(refused.proposal.image.bytes.destination(), Some("missing"));
-            assert!(Artwork::find(refused.proposal.id).await?.is_none());
+            assert!(Artwork::get(refused.proposal.id).await?.is_none());
             picture("Outer")?.save_preferring(local).await?;
             save_invoice().await?;
             Test::Ok(())
@@ -281,7 +281,7 @@ async fn save_invoice() -> Test {
     assert_eq!(prepared.receipt.destination(), None);
     assert_ne!(prepared.scan.version(), initial);
     assert_eq!(prepared.scan.destination(), Some("billing"));
-    assert!(Invoice::find(1).await?.is_none());
+    assert!(Invoice::get(1).await?.is_none());
     prepared.save().await?;
     Ok(())
 }
@@ -326,7 +326,10 @@ async fn change(proof: Gallery, reads: &observe::Payloads) -> Test {
     let refused = proof.scope(original.save()).await?.err().unwrap();
     assert!(matches!(refused.reason, Error::RouteChanged));
     original.save().await?;
-    assert_eq!(Artwork::require(original.id).await?.image.title, "Revised");
+    assert_eq!(
+        Artwork::get(original.id).require().await?.image.title,
+        "Revised"
+    );
     reads.expect(1);
     let replacement = Picture::encode("Replacement", &Image::new_rgba8(3, 1))?
         .save()
@@ -336,7 +339,7 @@ async fn change(proof: Gallery, reads: &observe::Payloads) -> Test {
         replacement.image.bytes.version(),
         original.image.bytes.version()
     );
-    let prior = Artwork::require(original.id).await?;
+    let prior = Artwork::get(original.id).require().await?;
     assert_eq!(prior.image.open().await?, Image::new_rgba8(2, 1));
     picture("New default")?.save().await?;
     Ok(())

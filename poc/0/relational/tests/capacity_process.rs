@@ -36,7 +36,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
         }
 
         let id: Id<Agent> = fs::read_to_string(key)?.parse()?;
-        assert_eq!(Agent::require(id).await?.capacity, 1);
+        assert_eq!(Agent::get(id).require().await?.capacity, 1);
         let rows = Ticket::records().all().await?;
         if role == "observe" {
             let winner = support::winner(dir)?;

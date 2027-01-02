@@ -3,7 +3,9 @@
 
 use crate::mapping::{Layout, check_name, native, quote, slot};
 use crate::{Column, Database, Dialect, Error, Session, Table, Value, contract};
-use kor_data::{Blob, Destination, Error as Refusal, blob, provider::Intent};
+#[cfg(feature = "storage")]
+use kor_data::blob;
+use kor_data::{Blob, Error as Refusal, provider::Intent};
 use linqr::{HasKey, Uuid, entity::ColType, ir::FieldId};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -39,10 +41,10 @@ pub(crate) struct Placement {
 }
 
 impl Placement {
-    pub fn inline<T: HasKey>(id: FieldId) -> Self {
+    pub fn inline(schema: &'static linqr::entity::Schema, id: FieldId) -> Self {
         Self {
             id,
-            field: linqr_store::sql::column_name(T::schema().col(id)),
+            field: linqr_store::sql::column_name(schema.col(id)),
             #[cfg(feature = "storage")]
             library: None,
             #[cfg(feature = "storage")]
@@ -205,7 +207,8 @@ impl<T: HasKey> Table<T> {
         self.unassigned(field)?.library = Some(library);
         Ok(self)
     }
-
+}
+impl<T> Table<T> {
     pub(crate) fn content_layout(&self) -> Result<Option<Layout>, Error> {
         if self.placements.is_empty() {
             return Ok(None);
@@ -234,7 +237,10 @@ impl<T: HasKey> Table<T> {
         }))
     }
 
-    pub(crate) fn bind_content(&self, record: &T) -> Result<(), Refusal> {
+    pub(crate) fn bind_content(
+        &self,
+        record: &dyn kor_data::provider::Content,
+    ) -> Result<(), Refusal> {
         for placement in &self.placements {
             let origin = Origin {
                 owner: self.layout.clone(),
@@ -243,14 +249,18 @@ impl<T: HasKey> Table<T> {
             let db = self.db.clone();
             let table = self.layout.clone();
             let p = placement.clone();
-            blob::get(record, p.id)?.bind_from(origin, move |version| {
+            record.blob(p.id)?.bind_from(origin, move |version| {
                 Box::pin(p.clone().open(db.clone(), table.clone(), version))
             })?;
         }
         Ok(())
     }
 
-    pub(crate) fn content(&self, record: &T, intent: Intent) -> Result<Option<Content>, Refusal> {
+    pub(crate) fn content(
+        &self,
+        record: &dyn kor_data::provider::Content,
+        intent: Intent,
+    ) -> Result<Option<Content>, Refusal> {
         let Some(layout) = self.content_layout()? else {
             return Ok(None);
         };
@@ -258,7 +268,7 @@ impl<T: HasKey> Table<T> {
             .placements
             .iter()
             .map(|p| {
-                let value = blob::get(record, p.id)?;
+                let value = record.blob(p.id)?;
                 if let Some(name) = value.destination()
                     && !p.accepts_names()
                 {
@@ -277,7 +287,7 @@ impl<T: HasKey> Table<T> {
             Intent::Archive | Intent::Restore | Intent::Delete => {
                 return Err(Refusal::Incompatible);
             }
-            Intent::Create | Intent::Replace => Destination::<T>::preferred(),
+            Intent::Create | Intent::Replace => record.preferred(),
         };
         if let Some(name) = requested
             && !self.placements.iter().any(Placement::accepts_names)
@@ -293,7 +303,7 @@ impl<T: HasKey> Table<T> {
             #[cfg(feature = "storage")]
             requested,
             #[cfg(feature = "storage")]
-            explicit: Destination::<T>::scoped(),
+            explicit: record.scoped(),
         }))
     }
 }

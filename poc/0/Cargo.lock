@@ -1032,18 +1032,18 @@ dependencies = [
 
 [[package]]
 name = "linqr"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7639b4802b39d5f964913977bbcd9fbf1491981b1c3c3ad9a209f88c0ac1b58"
+checksum = "47e8e1670cdde74eedd71339979ac732764440af99662fe079aa02ec84688113"
 dependencies = [
  "linqr-macros",
 ]
 
 [[package]]
 name = "linqr-macros"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a828d2b48e12b536f2f6ac7f2ab115a6988544fe0eb701be4dd5bc883172c2ad"
+checksum = "65592583c5679130176710ddeca23fb7ff501b9f07297406cf5ed80ad7112637"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1052,9 +1052,9 @@ dependencies = [
 
 [[package]]
 name = "linqr-store"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7213e8cd79eaafbac8cef30272d4a8503daa67983b329c91ab5e2182ae9fc36"
+checksum = "41c1f0a24028b9ddce5199dfd248c7cd7267c9a5c3bcabf894715545aaa2b795"
 dependencies = [
  "linqr",
  "linqr-store-macros",
@@ -1062,9 +1062,9 @@ dependencies = [
 
 [[package]]
 name = "linqr-store-macros"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8eb834697f1eabf541811a47ffae6a365bb181b2aaec76509390ac2068b84110"
+checksum = "0eff5149ac74481f0b7bb48a777242d900cc1deda31188bc76af0ff427518420"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1073,9 +1073,9 @@ dependencies = [
 
 [[package]]
 name = "linqr-stream"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b7cf86960693ea6496fcc85cda86caaade8021255cecc23f19c4d23e85207a2"
+checksum = "d9c00e63b64a7574249bf1389e3a7581f2a18c4ea4aab1f68f10c64a4ecabe06"
 dependencies = [
  "futures-core",
  "futures-util",
@@ -1506,7 +1506,6 @@ name = "p1-streaming"
 version = "0.0.0"
 dependencies = [
  "futures-executor",
- "futures-lite",
  "kor",
  "kor-data",
  "kor-data-mongodb",
@@ -1574,7 +1573,6 @@ name = "p4-assets"
 version = "0.0.0"
 dependencies = [
  "futures-executor",
- "futures-lite",
  "kor",
  "kor-data",
  "kor-data-relational",

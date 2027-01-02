@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, Module, prelude::*};
-use kor_data::{Database, Databases, Manage, Record, Store, adapters, manage};
+use kor_data::{Database, Databases, Manage, Record, Store, manage};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 const LOCAL: Store = Store::named("sqlite");
@@ -36,12 +36,12 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
     assert_eq!(providers, ["postgres", "sqlite"]);
 
     // An embedder can supply the same adapters in reverse discovery order.
-    let providers = adapters(kor_data_sqlite::module()).and(kor_data_postgres::module());
-    let mut reminders = manage::<Reminder>();
-    let mut bulletins = manage::<Bulletin>().prefer(SERVER);
-    reminders.accept(&providers);
-    bulletins.accept(&providers);
-    let embedded = bulletins.install(App::builder().with(Module::from(providers)));
+    let providers = kor_data::module()
+        .with(Module::from(kor_data_sqlite::module()))
+        .with(Module::from(kor_data_postgres::module()));
+    let reminders = manage::<Reminder>();
+    let bulletins = manage::<Bulletin>().prefer(SERVER);
+    let embedded = bulletins.install(App::builder().with(providers));
     let reversed = reminders
         .install(embedded)
         .with(server())
@@ -60,7 +60,7 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
         let id = remote.id;
         elected.scope(remote.save()).await??;
         assert_eq!(
-            reversed.scope(Reminder::require(id)).await??.title,
+            reversed.scope(Reminder::get(id).require()).await??.title,
             "Shared"
         );
         assert!(!path.exists());
@@ -92,10 +92,13 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
             title: "Personal".into(),
         };
         owner.scope(private.save()).await??;
-        assert_eq!(owner.scope(Reminder::require(id)).await??.title, "Personal");
+        assert_eq!(
+            owner.scope(Reminder::get(id).require()).await??.title,
+            "Personal"
+        );
         assert_eq!(
             owner
-                .scope(Reminder::require(id))
+                .scope(Reminder::get(id).require())
                 .with(SERVER)
                 .await??
                 .title,
@@ -114,7 +117,7 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
         let id = news.id;
         owner.scope(news.save()).await??;
         assert_eq!(
-            reversed.scope(Bulletin::require(id)).await??.text,
+            reversed.scope(Bulletin::get(id).require()).await??.text,
             "For everyone"
         );
         owner
@@ -125,13 +128,13 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
                 }
                 .save()
                 .await?;
-                assert_eq!(Bulletin::require(id).await?.text, "For me");
+                assert_eq!(Bulletin::get(id).require().await?.text, "For me");
                 Ok::<_, Box<dyn std::error::Error>>(())
             })
             .with(LOCAL)
             .await??;
         assert_eq!(
-            owner.scope(Bulletin::require(id)).await??.text,
+            owner.scope(Bulletin::get(id).require()).await??.text,
             "For everyone"
         );
         Ok(())

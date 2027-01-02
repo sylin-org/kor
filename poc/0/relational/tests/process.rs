@@ -36,13 +36,13 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
 
         let id: Id<Todo> = fs::read_to_string(key)?.parse()?;
         let copy: Id<Todo> = fs::read_to_string(dir.join("copy"))?.parse()?;
-        let mut todo = Todo::require(id).await?;
+        let mut todo = Todo::get(id).require().await?;
         assert_eq!(todo.id, id);
         assert_eq!(todo.title, "Draft");
         assert!(!todo.done);
         if role == "observe" {
             let inserted = support::winner(dir)?;
-            let saved = Todo::require(copy).await?;
+            let saved = Todo::get(copy).require().await?;
             assert_eq!(saved.title, support::peer(inserted));
             assert!(saved.done);
             assert_eq!(Todo::records().count().await?, 2);
@@ -50,7 +50,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
         }
 
         // Both editors read the same draft before trying to create its copy.
-        assert!(Todo::find(copy).await?.is_none());
+        assert!(Todo::get(copy).await?.is_none());
         support::ready(dir, role)?;
         todo.id = copy;
         todo.title = role.into();
@@ -62,7 +62,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
                 support::report(dir, role, false)?;
                 let retry = refused.proposal.insert().await.err().unwrap();
                 assert!(matches!(retry.reason, Error::Conflict));
-                assert_eq!(Todo::require(copy).await?.title, support::peer(role));
+                assert_eq!(Todo::get(copy).require().await?.title, support::peer(role));
                 // The same proposal can replace the copy with an ordinary save.
                 retry.proposal.save().await?;
             }

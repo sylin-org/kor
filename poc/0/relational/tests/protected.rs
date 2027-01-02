@@ -71,7 +71,7 @@ async fn contract(db: Database) -> Test {
     app.scope(async {
         let matching = || Contact::query(|c| c.email == ORIGINAL);
         let mut edit = matching().first().await?.expect("existing email");
-        let mut stale = Contact::require("alex").await?;
+        let mut stale = Contact::get("alex").require().await?;
         assert_eq!(edit.email, ORIGINAL);
         let masked = mask(&edit.email);
         edit.change_email(masked);
@@ -87,7 +87,10 @@ async fn contract(db: Database) -> Test {
         assert_eq!(current.email, "…@example.org");
         // Both proposals are ordinary values. The last save wins.
         stale.save().await?;
-        assert_eq!(Contact::require("alex").await?.email, "other@example.org");
+        assert_eq!(
+            Contact::get("alex").require().await?.email,
+            "other@example.org"
+        );
         current.change_email(ORIGINAL.into());
         current.save().await?;
         Test::Ok(())
@@ -98,7 +101,7 @@ async fn contract(db: Database) -> Test {
     let table = db.named_table::<PlainContact>(TABLE)?;
     let app = App::builder().store(table).build()?;
     app.scope(async {
-        let mut plain = PlainContact::require("alex").await?;
+        let mut plain = PlainContact::get("alex").require().await?;
         assert_eq!(plain.email, ORIGINAL);
         plain.email = mask(&plain.email);
         plain.save().await?;

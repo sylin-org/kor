@@ -177,7 +177,7 @@ async fn transfer(source: Database, target: Database) -> Test {
         Test::Ok(())
     })
     .await??;
-    let mut notice = old.scope(Notice::require(9)).await??;
+    let mut notice = old.scope(Notice::get(9).require()).await??;
     notice.sent = false;
     old.scope(notice.save()).await??;
     old.scope(async {
@@ -200,24 +200,26 @@ async fn transfer(source: Database, target: Database) -> Test {
     ));
 
     let next = host(&target, SchemaChange::Unchanged).await?;
-    assert_eq!(next.scope(Todo::require(id)).await??.title, "Today");
+    assert_eq!(next.scope(Todo::get(id).require()).await??.title, "Today");
     assert_eq!(
-        next.scope(in_archive(Todo::require(id))).await???.title,
+        next.scope(in_archive(Todo::get(id).require()))
+            .await???
+            .title,
         "Last year"
     );
     let pending = notices(&target)?.outbox()?.pending().await?;
     assert_eq!(pending.len(), 1);
     assert_eq!((pending[0].key, pending[0].revision), (9, 1));
-    assert!(!next.scope(Notice::require(9)).await??.sent);
+    assert!(!next.scope(Notice::get(9).require()).await??.sent);
     let columns = target.run(|s| s.columns("tickets")).await?;
     assert!(!columns.iter().any(|c| c.name == "__kor_revision"));
 
     for branch in ["East", "West"] {
         next.scope(async {
-            assert_eq!(Agent::require(owner).await?.name, branch);
-            let live = Ticket::require(active).await?;
+            assert_eq!(Agent::get(owner).require().await?.name, branch);
+            let live = Ticket::get(active).require().await?;
             assert_eq!(live.subject, branch);
-            assert!(Ticket::find(held).await?.is_none());
+            assert!(Ticket::get(held).await?.is_none());
             let archived = Ticket::archived().find(held).await?.unwrap();
             assert_eq!(archived.subject, branch);
             let Err(full) = archived.restore().await else {

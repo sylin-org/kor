@@ -118,7 +118,7 @@ async fn resume(dir: &Path) -> Test {
 
     let app = App::builder().store(table).build()?;
     app.scope(async {
-        let mut todo = Todo::require(id).await?;
+        let mut todo = Todo::get(id).require().await?;
         assert_eq!(todo.title, "Draft");
         todo.title = "Pack".into();
         todo.save().await?;

@@ -73,7 +73,11 @@ impl<T: HasKey> Stores<T> {
         }
     }
 
-    pub fn at(mut self, name: Store, store: Arc<impl Read<T> + Write<T>>) -> Self {
+    pub fn at(
+        mut self,
+        name: Store,
+        store: Arc<impl Read + crate::provider::Mapped<T> + Write>,
+    ) -> Self {
         self.entries.push((
             name,
             Arc::new(Source {
@@ -87,7 +91,11 @@ impl<T: HasKey> Stores<T> {
     }
 
     /// A save routed here returns [`Error::ReadOnly`] without trying another store.
-    pub fn read_only(mut self, name: Store, source: Arc<impl Read<T>>) -> Self {
+    pub fn read_only(
+        mut self,
+        name: Store,
+        source: Arc<impl Read + crate::provider::Mapped<T>>,
+    ) -> Self {
         self.entries.push((
             name,
             Arc::new(Source {
@@ -166,7 +174,7 @@ pub(super) enum Sources<T: HasKey> {
     },
 }
 
-impl<T: HasKey> Sources<T> {
+impl<T: Entity> Sources<T> {
     pub(super) fn select(&self, partition: Partition) -> Result<crate::record::Selected<T>, Error> {
         let explicit = Scope::get::<Store>().ok();
         let mut supplier = None;
@@ -209,5 +217,6 @@ impl<T: HasKey> Sources<T> {
 /// Can operations on this model choose a named binding? An independent
 /// index that cannot distinguish stores must refuse those subjects.
 pub fn uses_named_stores<T: HasKey>() -> bool {
-    Scope::get::<Sources<T>>().is_ok_and(|sources| !matches!(&*sources, Sources::Fixed(_)))
+    crate::databases::conventional::<T>().is_some()
+        || Scope::get::<Sources<T>>().is_ok_and(|sources| !matches!(&*sources, Sources::Fixed(_)))
 }

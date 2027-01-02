@@ -269,8 +269,8 @@ def mutate(work, mongodb):
          "if false && retention.children {", "p1-partitions", "archive_capacity", "sqlite", "over_limit"),
         # Only projections go to the wrong store. Retain the original SQL
         # partition, so an ordinary key lookup and even the branch are correct.
-        ("pillars/kor-data/src/record.rs", "let visible = request.visible.as_ref();",
-         """let visible = request.visible.as_ref();
+        ("pillars/kor-data/src/record.rs", "let (origin, rows) = selection(request)?;",
+         """let (origin, rows) = selection(request)?;
             let mut origin = origin;
             if !whole && matches!(question.plan().reduction(), linqr::question::Reduction::Rows)
                 && origin.partition.get("branch") == Some("East") {

@@ -86,7 +86,7 @@ fn publish_two_releases_without_a_running_host() -> Test {
 
     let reader = App::builder().store(db.table::<Artwork>()?).build()?;
     for (figure, name) in [(first, "Dawn"), (second, "Alpine pass")] {
-        let original = block_on(reader.scope(Artwork::require(figure.artwork)))??;
+        let original = block_on(reader.scope(Artwork::get(figure.artwork).require()))??;
         assert_eq!(original.image.title, name);
     }
     home.close()?;

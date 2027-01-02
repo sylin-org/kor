@@ -16,7 +16,7 @@ type Site = &'static Location<'static>;
 pub(super) struct Catalog {
     pub slots: Vec<Slot>,
     pub startup: Vec<usize>,
-    by_type: HashMap<TypeId, Vec<usize>>,
+    pub(super) by_type: Arc<HashMap<TypeId, Vec<usize>>>,
     choices: HashMap<(Scope, TypeId), Choice>,
     pub deferred: Vec<(Input, Site)>,
     pub commitments: Vec<Commitment>,
@@ -109,7 +109,10 @@ impl Catalog {
                     need: Need::One,
                 }
             };
-            catalog.by_type.entry(output.id).or_default().push(id);
+            Arc::make_mut(&mut catalog.by_type)
+                .entry(output.id)
+                .or_default()
+                .push(id);
             catalog.slots.push(Slot {
                 output,
                 path: item.path,

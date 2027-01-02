@@ -51,14 +51,14 @@ pub(super) async fn compare(db: &Database, files: Option<&Path>, samples: &[i16]
         panic!("expected one long recording")
     };
     reads.expect(0);
-    let listen = || Inspection::require(id).samples();
+    let listen = || Inspection::get(id).require().samples();
     drop(listen());
     let pending = listen();
     reads.expect(0);
     let preview = app.scope(pending).await?.unwrap();
     reads.expect(1);
 
-    let row = app.scope(Inspection::require(id)).await??;
+    let row = app.scope(Inspection::get(id).require()).await??;
     let direct = row.signal.samples().await?;
     assert_eq!(direct, preview);
     assert_eq!(direct, samples);
@@ -79,7 +79,7 @@ pub(super) async fn compare(db: &Database, files: Option<&Path>, samples: &[i16]
     reads.expect(4);
 
     assert!(matches!(
-        app.scope(Inspection::require(99).samples()).await?,
+        app.scope(Inspection::get(99).require().samples()).await?,
         Err(Failure::Source(Error::NotFound))
     ));
     reads.expect(4);

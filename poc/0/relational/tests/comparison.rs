@@ -195,7 +195,7 @@ async fn contract(db: Database) -> Test {
 
     app.scope(async {
         // The same source chosen for a different reason is still the same address.
-        let mut peer = Issue::require(1).await?;
+        let mut peer = Issue::get(1).require().await?;
         peer.note = "Only the private text changed".into();
         peer.save().await?;
         let same = HOME.scope(edit.compare(&grant, |i| i.title)).await??;
@@ -208,7 +208,7 @@ async fn contract(db: Database) -> Test {
         );
         assert!(!format!("{same:?}").contains("Original"));
         assert_eq!(edit.note, "Internal", "comparison refreshed the edit");
-        assert_eq!(Issue::require(1).await?.note, peer.note);
+        assert_eq!(Issue::get(1).require().await?.note, peer.note);
 
         edit.title = "My edit".into();
         peer.title = "Published".into();
@@ -291,9 +291,9 @@ async fn contract(db: Database) -> Test {
         );
         assert_eq!(edit.title, "My edit");
         assert_eq!(edit.note, "Internal");
-        assert_eq!(Issue::require(1).await?.title, "Replacement");
+        assert_eq!(Issue::get(1).require().await?.title, "Replacement");
         edit.save().await?;
-        assert_eq!(Issue::require(1).await?.title, "My edit");
+        assert_eq!(Issue::get(1).require().await?.title, "My edit");
         Test::Ok(())
     })
     .with(Branch("east"))

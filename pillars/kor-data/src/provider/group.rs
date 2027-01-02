@@ -1,30 +1,29 @@
 //! The destination can opt into one acknowledgement for several checked writes.
 use super::Proposal;
 use crate::Error;
-use linqr::{BoxFuture, HasKey};
+use linqr::BoxFuture;
 use std::num::NonZeroUsize;
 
 /// A scoped ceiling on an eligible provider group. One requests individual
 /// writes. Omission leaves the choice with the provider.
 pub struct GroupLimit(pub NonZeroUsize);
 
-type Submit<T> =
-    dyn Fn(Vec<Proposal<'_, T>>) -> BoxFuture<'static, Result<(), Error>> + Send + Sync;
+type Submit = dyn Fn(Vec<Proposal<'_>>) -> BoxFuture<'static, Result<(), Error>> + Send + Sync;
 
 /// An offer for one operation. Data sends at most this many proposals in
 /// order and waits for the whole group before submitting more.
-pub struct Group<T: HasKey> {
+pub struct Group {
     pub(crate) size: NonZeroUsize,
-    pub(crate) submit: Option<Box<Submit<T>>>,
+    pub(crate) submit: Option<Box<Submit>>,
 }
 
-impl<T: HasKey> Group<T> {
+impl Group {
     /// Submit the nonempty group atomically. Confirm every proposal on
     /// success. On error guarantee no effects or return UnknownCommit or
     /// RollbackFailed. Never acknowledge a partially applied group as success.
     pub fn new(
         size: NonZeroUsize,
-        write: impl Fn(Vec<Proposal<'_, T>>) -> BoxFuture<'static, Result<(), Error>>
+        write: impl Fn(Vec<Proposal<'_>>) -> BoxFuture<'static, Result<(), Error>>
         + Send
         + Sync
         + 'static,

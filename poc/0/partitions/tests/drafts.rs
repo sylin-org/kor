@@ -57,7 +57,7 @@ async fn assignments() -> Test {
     // Reuse a retired key. The recreated agent must still satisfy the
     // relationship when both drafts commit together.
     let old = sam.save().await?;
-    Agent::require(owner).await?.delete().await?;
+    Agent::get(owner).require().await?.delete().await?;
 
     let missing = transaction(async {
         request.save().await?;
@@ -83,8 +83,8 @@ async fn assignments() -> Test {
         matches!(full, Error::Rejected(codes) if codes == ["over_limit"]),
         "expected a capacity refusal"
     );
-    assert!(Agent::find(owner).await?.is_none());
-    assert!(Ticket::find(id).await?.is_none());
+    assert!(Agent::get(owner).await?.is_none());
+    assert!(Ticket::get(id).await?.is_none());
     sam.capacity = 1;
     let Outcome::Committed((mut request, mut sam)) =
         transaction(async { Ok((request.save().await?, sam.save().await?)) })
@@ -98,7 +98,7 @@ async fn assignments() -> Test {
         old.save().await,
         Err(Refused { reason: Error::Rejected(codes), .. }) if codes == ["over_limit"]
     ));
-    assert_eq!(Agent::require(owner).await?.capacity, 1);
+    assert_eq!(Agent::get(owner).require().await?.capacity, 1);
     request.subject = "Access granted".into();
     request.save().await?;
     sam.capacity = 2;
@@ -125,8 +125,8 @@ async fn assignments() -> Test {
         matches!(denied, Error::Rejected(codes) if codes == ["title"]),
         "expected the title rule to reject Untitled"
     );
-    assert!(Agent::find(second).await?.is_none());
-    assert!(Ticket::find(copy.id).await?.is_none());
+    assert!(Agent::get(second).await?.is_none());
+    assert!(Ticket::get(copy.id).await?.is_none());
     copy.id = id;
     copy.subject = "Another request".into();
     let duplicate = transaction(async {
@@ -138,10 +138,10 @@ async fn assignments() -> Test {
     .expect_err("insert replaced an existing ticket");
     assert!(matches!(duplicate, Error::Conflict));
     assert!(
-        Agent::find(second).await?.is_none(),
+        Agent::get(second).await?.is_none(),
         "first insert escaped rollback"
     );
-    let original = Ticket::require(id).await?;
+    let original = Ticket::get(id).require().await?;
     assert_eq!(original.subject, "Access granted");
     assert_eq!(original.assignee, Some(owner));
     assert_eq!((jo.id, copy.id), (second, id));
@@ -152,6 +152,6 @@ async fn assignments() -> Test {
         panic!("corrected request rolled back")
     };
     assert_eq!(jo.id, second);
-    assert_eq!(Ticket::require(copy.id).await?.assignee, Some(second));
+    assert_eq!(Ticket::get(copy.id).require().await?.assignee, Some(second));
     Ok(())
 }

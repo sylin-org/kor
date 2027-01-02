@@ -217,7 +217,7 @@ pub struct Ranked<'a, Q> {
 
 impl<T: Record> Ranked<'_, Query<Records<T>>>
 where
-    T::Key: Ord + KeyArg<T::Key> + FromRow + Send,
+    T::Key: Ord + KeyArg<T::Key> + linqr::Queryable + Send,
 {
     /// Rank eligible inputs and deliver up to `limit` current winners.
     pub async fn take(self, limit: usize) -> Result<Vec<T>, Error> {
@@ -227,7 +227,7 @@ where
 
 impl<T: Record> Ranked<'_, Query<Restricted<'_, Records<T>>>>
 where
-    T::Key: Ord + KeyArg<T::Key> + FromRow + Send,
+    T::Key: Ord + KeyArg<T::Key> + linqr::Queryable + Send,
 {
     /// A score orders the results. Check that use before submitting any text.
     pub async fn take(self, limit: usize) -> Result<Vec<T>, Error> {
@@ -245,7 +245,7 @@ where
 impl<T, S> Ranked<'_, Query<S>>
 where
     T: Record,
-    T::Key: Ord + KeyArg<T::Key> + FromRow + Send,
+    T::Key: Ord + KeyArg<T::Key> + linqr::Queryable + Send,
     S: LinqSource<Entity = T> + Clone,
     Query<S>: WithinSelection<T>,
 {
@@ -272,8 +272,8 @@ where
         };
         let engine = current::<T, Engine>()?.ok_or(Error::Configuration)?;
         let ranking = current::<T, Ranking<T>>()?;
-        // LinqR 0.4.2 can clone a managed source and a plan separately.
-        // The source retains every restriction across both executions.
+        // Check the source's column grants before selecting any text.
+        // Both executions retain the same restrictions and window.
         let (source, plan) = self.rows.into_parts();
         if !allowed(&source, &fields) {
             return Err(Error::Selection);
@@ -325,13 +325,14 @@ where
             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
             let (winners, expected): (Vec<_>, Vec<_>) =
                 hits.into_iter().take(limit).map(|(_, pair)| pair).unzip();
-            let rows = T::find_many(winners)
+            let rows = T::get(winners)
+                .mapped()
                 .within(plan.on(source.clone()))
                 .await
                 .map_err(|_| Error::Selection)?;
             let mut delivered = Vec::new();
-            for (row, expected) in rows.into_iter().zip(expected) {
-                if let Some(row) = row
+            for (row, expected) in rows.into_entries().into_iter().zip(expected) {
+                if let Some(row) = row.value
                     && candidate(&row)?.text == expected
                 {
                     delivered.push(row);

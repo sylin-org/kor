@@ -63,8 +63,8 @@ async fn check(release: &Release, title: &str, color: [u8; 4]) -> Test {
     assert_eq!(page.get_pixel(432, 400).0, color);
     assert_eq!(page.get_pixel(48, 976).0, [18, 34, 60, 255]);
     assert!(page.as_bytes() == poster.render().await?.as_bytes());
-    assert!(Poster::find(poster.id).await?.is_none());
-    let stored = Artwork::require(work.id).await?;
+    assert!(Poster::get(poster.id).await?.is_none());
+    let stored = Artwork::get(work.id).require().await?;
     assert_eq!(stored.id, work.id);
     assert_eq!(stored.image.title, title);
     assert_eq!((stored.image.width, stored.image.height), (4, 2));
@@ -115,7 +115,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
                 refused.proposal.image.bytes.open().await?,
                 input.bytes.open().await?
             );
-            assert!(Artwork::find(refused.proposal.id).await?.is_none());
+            assert!(Artwork::get(refused.proposal.id).await?.is_none());
             assert!(Artwork::records().all().await?.is_empty());
 
             assert_eq!(Gallery::scoped(), None);
@@ -163,7 +163,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
             assert_eq!(Gallery::scoped(), None);
             assert_eq!(Gallery::preferred(), Some("proofs"));
 
-            let mut observed = Artwork::require(proof.work.id).await?.image;
+            let mut observed = Artwork::get(proof.work.id).require().await?.image;
             assert!(observed.bytes.pending().is_none());
             observed.title = "Reprint".into();
             let reprint = campaign.render_and_save_original(observed).await?;
@@ -171,7 +171,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
             assert!(proof.page.as_bytes() == reprint.page.as_bytes());
 
             // Without the campaign preference, a copy of the press original follows the host.
-            let mut ordinary = Artwork::require(first.work.id).await?.image;
+            let mut ordinary = Artwork::get(first.work.id).require().await?.image;
             ordinary.title = "Usual".into();
             let usual = Campaign::new(HEADLINE)
                 .render_and_save_original(ordinary)
@@ -194,7 +194,7 @@ async fn exercise(db: Database, root: &Path) -> Test {
         .context(PRESS)
         .build()?;
     for ((id, version), color) in records.into_iter().zip([APRICOT, BLUE, BLUE, APRICOT]) {
-        let saved = reopened.scope(Artwork::require(id)).await??;
+        let saved = reopened.scope(Artwork::get(id).require()).await??;
         assert_eq!(saved.image.bytes.version(), version);
         assert_eq!(saved.image.open().await?, pixels(color));
     }

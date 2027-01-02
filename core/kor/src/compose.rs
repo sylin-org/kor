@@ -5,7 +5,7 @@ use crate::lifecycle::{HeldValue, Value};
 use crate::{AppBuilder, CompositionError, Installation};
 
 mod assembly;
-pub use assembly::{Contribution, assemble};
+pub use assembly::{Contribution, Declarations, assemble};
 mod catalog;
 mod demand;
 mod explain;

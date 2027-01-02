@@ -69,9 +69,9 @@ fn a_deferred_save_uses_its_execution_host_and_leaves_the_source_intact() -> Tes
                 let refused = todo("occupied").insert().with(COLD).await.err().unwrap();
                 assert!(matches!(refused.reason, Error::Conflict));
                 assert_eq!(refused.proposal.title, "occupied");
-                assert_eq!(COLD.scope(Todo::require(7)).await??.title, "old");
+                assert_eq!(COLD.scope(Todo::get(7).require()).await??.title, "old");
                 save.await?;
-                assert_eq!(Todo::require(7).await?.title, "original");
+                assert_eq!(Todo::get(7).require().await?.title, "original");
                 Test::Ok(())
             })
             .with(HOME)
@@ -108,9 +108,9 @@ fn partition_choices_follow_block_order_and_end_with_the_write() -> Test {
                 .with(partition("skip"))
                 .with(unpartitioned())
                 .await?;
-            assert_eq!(Todo::require(7).await?.title, "inherited");
+            assert_eq!(Todo::get(7).require().await?.title, "inherited");
             let nested = partition("year")
-                .scope(partition("final").scope(Todo::require(7)))
+                .scope(partition("final").scope(Todo::get(7).require()))
                 .await???;
             assert_eq!(nested.title, "nested");
             Test::Ok(())

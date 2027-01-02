@@ -8,7 +8,9 @@ The [ninth law](#from-availability-to-an-operation) asks who can change a decisi
 
 This graph traces who supplies a decision and which operations use it. [Core](../../core/kor/README.md) covers composition, execution, ownership and inspection. [Foundation](../plans/foundation.md), the [prototype](../plans/prototype.md) and the [delivery plan](../plans/delivery.md) record the experiments. Use the [realignment gates](../plans/realignment.md) to distinguish the verified paths from planned work.
 
-**Under review.** [One query, with or without a predicate](../study/one-query.md) asks whether removing the caller’s filter can leave the rest of the chain unchanged. Collection, streaming and observation consume the same selection wherever the provider supports them.
+**Phase A.** [Discovery](../../core/kor/README.md#choose-what-participates) supplies modules. [Data](../../pillars/kor-data/src/databases.rs) combines the selected provider with a model descriptor on demand. A [private contributor](../../scripts/check_conventions.py) can declare its model and durable work without knowing the host’s adapters. Removing the contributor leaves the ordinary entity and its rules intact.
+
+**Phase B.** [One query](../study/one-query.md) starts with `T::all()` or `T::query(…)`. Both return the same LinqR type. Data binds an operation to the current scope and carries source choices through narrowing. The provider executes the prepared selection. LinqR supplies collection, traversal, cursor preparation and key reconciliation. [Search](../../poc/0/search/src/lib.rs) reopens winners within that selection. [Observation](../../pillars/kor-data/src/watch.rs) follows its chosen source.
 
 ## When a contributor hosts an application
 
@@ -91,7 +93,7 @@ The [next review](../plans/delivery.md#recurring-architectural-review) should st
 Both customers should be able to run the same code to correct a ticket.
 
 ```rust
-let mut ticket = Ticket::require(id).await?;
+let mut ticket = Ticket::get(id).require().await?;
 ticket.subject = corrected_subject;
 ticket.save().await?;
 ```
@@ -196,7 +198,7 @@ This changes how we [revisit the foundation](../plans/foundation.md#revisit-the-
 Use ordinary operations first. The entity read returns a plain Poster. Rendering yields pixels that the caller can borrow again.
 
 ```rust
-let poster = Poster::require(id).await?;
+let poster = Poster::get(id).require().await?;
 let page = poster.render().await?;
 let small = thumbnail(&page, 320)?;
 let large = thumbnail(&page, 640)?;
@@ -336,7 +338,7 @@ Optional behavior has its own dependencies.
 
 * [Uniqueness](capability-families.md#one-declaration-through-the-rings) needs a constraint or an equivalent enforcement path covering the requested population. [Staffing](../../poc/0/staffing/src/lib.rs) chooses a reference and count limit. The family must check the affected parents at commit, even when a caller can see only part of that population.
 * [Retention](../../poc/0/archive/src/lib.rs) can change what deletion means and which records a query returns. A separate [comparison](../../pillars/kor-data/src/record/comparison.rs) can show the permitted fields of a proposal and the current value. It confers no protection on a later write.
-* An [ordered lookup](../../pillars/kor-data/src/record/lookup.rs) knows which positions need the same key. A family that splits a promised snapshot across statements must [keep that snapshot](../../poc/0/relational/tests/snapshot.rs). A [restricted read](../../pillars/kor-data/README.md#restrict-a-read) applies the selected grants to the question.
+* An [ordered lookup](../../pillars/kor-data/src/record/lookup.rs) keeps the first position of each distinct requested key. A family that splits a promised snapshot across statements must [keep that snapshot](../../poc/0/relational/tests/snapshot.rs). A [restricted read](../../pillars/kor-data/README.md#restrict-a-read) applies the selected grants to the question.
 * A [durable reaction](../../poc/0/relational/tests/reactions.rs) can ask the writer to record work alongside a change. A [live queue](../../poc/0/live/README.md) can refresh on demand without a worker. Each has an independent owner. A [preview example](../../poc/0/previews/src/lib.rs) chooses to check the requested image before attaching a derivative. Other authors can keep derivatives by their source image ID.
 * [Managed binary content](../../pillars/kor-data/src/blob.rs) can defer reading bytes until the caller needs them. A [gallery preference](../../poc/0/marketing/src/lib.rs) and [recording archive](../../poc/0/sound/tests/inspection/archive.rs) can both use the public choice of destination. A caller's explicit choice wins. A contributor can supply a preference and the host a fallback. Reject an unavailable explicit destination.
 * [External storage](../study/value-placement.md) introduces independent ownership. A failed catalog write can leave stored bytes behind. Cleanup requires evidence about all remaining references. A checksum can detect a damaged object. Keeping an immutable identity and deciding how long to retain the object are separate responsibilities.

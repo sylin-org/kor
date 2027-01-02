@@ -53,8 +53,8 @@ async fn contract(db: Database) -> Test {
         .await?;
         assert_eq!(created, Outcome::Committed(()));
 
-        let mut agent = Agent::require(sam).await?;
-        let mut ticket = Ticket::require(question).await?;
+        let mut agent = Agent::get(sam).require().await?;
+        let mut ticket = Ticket::get(question).require().await?;
         // Reducing capacity is legal only after the second save.
         let released = transaction(async {
             agent.capacity = 0;
@@ -65,8 +65,8 @@ async fn contract(db: Database) -> Test {
         })
         .await?;
         assert_eq!(released, Outcome::Committed(()));
-        assert_eq!(Agent::require(sam).await?.capacity, 0);
-        assert!(!Ticket::require(question).await?.assigned);
+        assert_eq!(Agent::get(sam).require().await?.capacity, 0);
+        assert!(!Ticket::get(question).require().await?.assigned);
 
         // An invalid final state rejects both otherwise successful saves.
         let mut completed = false;
@@ -84,8 +84,8 @@ async fn contract(db: Database) -> Test {
             matches!(result, Err(Error::Rejected(codes)) if codes == ["over_limit"]),
             "committed an over-limit assignment"
         );
-        assert_eq!(Agent::require(sam).await?.name, "Sam");
-        assert!(!Ticket::require(question).await?.assigned);
+        assert_eq!(Agent::get(sam).require().await?.name, "Sam");
+        assert!(!Ticket::get(question).require().await?.assigned);
         Test::Ok(())
     })
     .await?
@@ -134,7 +134,7 @@ fn catching_an_engine_rollback_cannot_commit_the_body() -> Test {
             .await;
             assert!(matches!(result, Err(Error::TransactionAborted)));
             assert!(confirmed);
-            let stored = Agent::require(agent.id).await?;
+            let stored = Agent::get(agent.id).require().await?;
             assert_eq!((stored.name.as_str(), stored.capacity), ("Jo", 1));
             Test::Ok(())
         })
@@ -200,7 +200,7 @@ fn a_dropped_save_cannot_commit_even_after_the_worker_replied() -> Test {
     }))?;
     writer.join().unwrap()?;
     assert!(matches!(result, Err(Error::TransactionAborted)));
-    assert!(block_on(app.scope(Agent::find(id)))??.is_none());
+    assert!(block_on(app.scope(Agent::get(id)))??.is_none());
     dir.close()?;
     Ok(())
 }

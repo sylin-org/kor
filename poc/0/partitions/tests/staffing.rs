@@ -100,14 +100,19 @@ async fn contract(db: Database) -> Test {
         );
         assert_eq!(local.capacity, 0);
         assert_eq!(assigned.subject, "Resolved");
-        assert_eq!(Agent::require(local.id).await?.capacity, 1);
-        assert_eq!(Ticket::require(id).await?.subject, "Access");
+        assert_eq!(Agent::get(local.id).require().await?.capacity, 1);
+        assert_eq!(Ticket::get(id).require().await?.subject, "Access");
         assert!(matches!(local.save().await, Err(e) if matches!(e.reason, Error::Rejected(_))));
         let Err(full) = assignment().save().await else {
             panic!("ignored West's capacity")
         };
         assert!(matches!(full.reason, Error::Rejected(_)));
-        let refusal = Agent::require(local.id).await?.delete().await.unwrap_err();
+        let refusal = Agent::get(local.id)
+            .require()
+            .await?
+            .delete()
+            .await
+            .unwrap_err();
         assert!(
             matches!(refusal.reason, Error::Rejected(codes) if codes == ["missing_parent"]),
             "deleted a parent with a live assignment"
@@ -123,8 +128,8 @@ async fn contract(db: Database) -> Test {
         })
         .await
         .expect("checked capacity before releasing the assignment");
-        assert_eq!(Agent::require(local.id).await?.capacity, 0);
-        assert!(!Ticket::require(id).await?.assigned);
+        assert_eq!(Agent::get(local.id).require().await?.capacity, 0);
+        assert!(!Ticket::get(id).require().await?.assigned);
         assigned.assigned = true;
         local.capacity = 1;
         transaction(async {
@@ -134,8 +139,8 @@ async fn contract(db: Database) -> Test {
         })
         .await
         .expect("checked assignment before adding the slot");
-        assert!(Ticket::require(id).await?.assigned);
-        assert_eq!(Agent::require(local.id).await?.capacity, 1);
+        assert!(Ticket::get(id).require().await?.assigned);
+        assert_eq!(Agent::get(local.id).require().await?.capacity, 1);
 
         assigned.assigned = false;
         local.capacity = 0;
@@ -145,24 +150,29 @@ async fn contract(db: Database) -> Test {
             Ok(())
         })
         .await?;
-        let resolved = Ticket::require(id).await?;
+        let resolved = Ticket::get(id).require().await?;
         assert_eq!(resolved.subject, "Resolved");
         assert!(!resolved.assigned);
         assert_eq!(resolved.assignee, Some(local.id));
-        assert_eq!(Agent::require(local.id).await?.capacity, 0);
-        let refusal = Agent::require(local.id).await?.delete().await.unwrap_err();
+        assert_eq!(Agent::get(local.id).require().await?.capacity, 0);
+        let refusal = Agent::get(local.id)
+            .require()
+            .await?
+            .delete()
+            .await
+            .unwrap_err();
         assert!(
             matches!(refusal.reason, Error::Rejected(codes) if codes == ["missing_parent"]),
             "an inactive assignment still references its owner"
         );
         assigned.delete().await?;
         refusal.proposal.delete().await?;
-        assert!(Agent::find(local.id).await?.is_none());
+        assert!(Agent::get(local.id).await?.is_none());
         let replacement = agent.save().await?;
-        assert_eq!(Agent::require(replacement.id).await?.capacity, 1);
+        assert_eq!(Agent::get(replacement.id).require().await?.capacity, 1);
         // Ordinary saves target the current record, even after key reuse.
         local.save().await?;
-        assert_eq!(Agent::require(replacement.id).await?.capacity, 0);
+        assert_eq!(Agent::get(replacement.id).require().await?.capacity, 0);
         Test::Ok(())
     })
     .with(account.clone())
@@ -180,10 +190,10 @@ async fn contract(db: Database) -> Test {
     );
     explicit
         .scope(async {
-            let original = Ticket::require(id).await?;
+            let original = Ticket::get(id).require().await?;
             assert!(original.assigned);
             assert_eq!(original.subject, "Access");
-            assert_eq!(Agent::require(agent.id).await?.capacity, 1);
+            assert_eq!(Agent::get(agent.id).require().await?.capacity, 1);
             assert_eq!(Ticket::records().count().await?, 1);
             Test::Ok(())
         })

@@ -21,7 +21,7 @@ watch = ["linqr/router", "linqr/policy", "dep:linqr-stream"]
 macros = { package = "kor-macros", path = "../kor-macros", optional = true }
 futures-executor = { version = "0.3", optional = true }
 linqr.workspace = true
-linqr-stream = { version = "=0.4.2", optional = true, default-features = false }
+linqr-stream = { version = "=0.4.3", optional = true, default-features = false }
 toml_edit = { version = "0.25", optional = true, default-features = false, features = ["parse"] }
 uuid = { version = "=1.29.3", optional = true, features = ["v7"] }
 

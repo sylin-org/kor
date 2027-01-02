@@ -71,7 +71,7 @@ fn note(text: &str) -> Note {
 }
 
 async fn read(text: &str) -> Test {
-    assert_eq!(Note::require(7).await?.text, text);
+    assert_eq!(Note::get(7).require().await?.text, text);
     assert_eq!(Note::records().count().await?, 1);
     Ok(())
 }
@@ -170,7 +170,7 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
             .is_err()
     );
     assert!(
-        app.scope(partition("").scope(Note::find(7)))
+        app.scope(partition("").scope(Note::get(7)))
             .await??
             .is_err()
     );
@@ -210,7 +210,7 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
     first.scope(in_archive(note("oeste").save())).await???;
     reversed.scope(in_archive(read("oeste"))).await???;
     assert!(
-        app.scope(partition("a".repeat(64)).scope(Note::find(7)))
+        app.scope(partition("a".repeat(64)).scope(Note::get(7)))
             .await??
             .is_err()
     );
@@ -355,7 +355,7 @@ async fn configured_stores(shared: Site, dedicated: Site) -> Test {
     ] {
         app.scope(async {
             assert_eq!(Entry::records().count().await?, 1);
-            assert_eq!(Entry::require(7).await?.text, text);
+            assert_eq!(Entry::get(7).require().await?.text, text);
             Test::Ok(())
         })
         .with(Account(account.into()))
@@ -384,7 +384,7 @@ async fn configured_stores(shared: Site, dedicated: Site) -> Test {
         at(BASIC, "a", "east").verify::<Entry>().await?;
         at(BASIC, "b", "east").verify::<Entry>().await?;
         at(PRIVATE, "d", "east").verify::<Entry>().await?;
-        assert!(Entry::find(7).await.is_err());
+        assert!(Entry::get(7).await.is_err());
         // This branch has no separate table. Inspecting it must not create
         // one, even though ordinary first use has permission to provision.
         assert!(at(PRIVATE, "d", "north").verify::<Entry>().await.is_err());
@@ -413,12 +413,13 @@ async fn configured_stores(shared: Site, dedicated: Site) -> Test {
             .await?;
             unpartitioned()
                 .scope(async {
-                    assert_eq!(Entry::require(7).await?.text, "own database");
+                    assert_eq!(Entry::get(7).require().await?.text, "own database");
                     Test::Ok(())
                 })
                 .await??;
             assert_eq!(Entry::records().count().await?, 1);
-            Entry::require(7)
+            Entry::get(7)
+                .require()
                 .await
                 .map_err(Box::<dyn std::error::Error>::from)
         }))
@@ -433,7 +434,7 @@ async fn configured_stores(shared: Site, dedicated: Site) -> Test {
     )
     .await?;
     assert!(
-        app.scope(in_archive(Entry::find(7)))
+        app.scope(in_archive(Entry::get(7)))
             .with(home.clone())
             .with(Region("ca"))
             .await??
@@ -445,7 +446,7 @@ async fn configured_stores(shared: Site, dedicated: Site) -> Test {
         .with(Region("us"))
         .await???;
     assert_eq!(
-        app.scope(in_archive(Entry::require(7)))
+        app.scope(in_archive(Entry::get(7).require()))
             .with(home.clone())
             .with(member("east"))
             .with(Region("us"))
@@ -454,7 +455,7 @@ async fn configured_stores(shared: Site, dedicated: Site) -> Test {
         "history"
     );
     assert!(
-        app.scope(Entry::find(7))
+        app.scope(Entry::get(7))
             .with(home.clone())
             .with(member("east"))
             .with(Region("ca"))

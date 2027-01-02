@@ -37,7 +37,7 @@ pub(super) async fn reconcile(db: Database, root: &Path) -> Test {
         .named_table::<Artwork>("unconfirmed_artworks")?
         .libraries(|a| a.image.bytes, [(PRESS, press)])?;
     let reader = App::builder().store(works).build()?;
-    let saved = reader.scope(Artwork::require(proposed.id)).await??;
+    let saved = reader.scope(Artwork::get(proposed.id).require()).await??;
     assert_eq!(saved.image.title, proposed.image.title);
     assert_eq!(saved.image.bytes.version(), proposed.image.bytes.version());
     assert_eq!(saved.image.bytes.open().await?, original.open().await?);

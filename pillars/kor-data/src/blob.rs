@@ -109,7 +109,7 @@ impl Blob {
 
     /// Prepare an independent copy for a new record. Resolve the choice
     /// before reading the source and keep it with the proposal across retries.
-    pub async fn copy_for<T: HasKey>(
+    pub async fn copy_for<T: crate::Entity>(
         &self,
         field: impl Fn(&T::Proxy) -> BlobField,
         destination: Option<&Destination<T>>,
@@ -118,7 +118,7 @@ impl Blob {
             .await
     }
 
-    async fn prepare_copy<T: HasKey>(
+    async fn prepare_copy<T: crate::Entity>(
         &self,
         field: impl Fn(&T::Proxy) -> BlobField,
         explicit: Option<Destination<T>>,
@@ -139,7 +139,7 @@ impl Blob {
         Ok(Self::new(bytes, selected))
     }
 
-    fn resolve<T: HasKey>(
+    fn resolve<T: crate::Entity>(
         &self,
         field: impl Fn(&T::Proxy) -> BlobField,
         requested: Option<&'static str>,
@@ -225,7 +225,7 @@ macro_rules! copy_blob {
 }
 
 #[doc(hidden)]
-pub async fn __copy_blob<T: HasKey>(
+pub async fn __copy_blob<T: crate::Entity>(
     mut record: T,
     field: impl Fn(&T::Proxy) -> BlobField,
     access: impl FnOnce(&mut T) -> &mut Blob,

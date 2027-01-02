@@ -2,10 +2,9 @@
 //! Persist the compiled condition and its exact parameters, never just a
 //! value-free plan. Changes to advisory text do not alter this contract.
 
-use linqr::policy::Policy;
-use linqr::{Fetch, HasKey};
+use linqr::HasKey;
+use linqr_store::schema_fingerprint;
 use linqr_store::sql::{bind_relational_params, column_name, compile_relational};
-use linqr_store::{lower_to_physical, schema_fingerprint};
 
 use crate::{Dialect, Error, Session, Value};
 
@@ -14,13 +13,14 @@ pub(crate) fn segment(bytes: &mut Vec<u8>, part: &[u8]) {
     bytes.extend_from_slice(part);
 }
 
-pub(crate) fn describe<T: HasKey>(policy: &Policy<T>, dialect: Dialect) -> Result<Vec<u8>, Error> {
-    let layout = schema_fingerprint(T::schema(), "kor/relational/1", column_name)
-        .map_err(|_| Error::Schema)?;
-    let required = policy.passing();
-    check_fields(&required)?;
-    let (plan, params) =
-        lower_to_physical(None, &required, Fetch::All).map_err(|_| Error::Unsupported)?;
+pub(crate) fn describe(
+    schema: &'static linqr::entity::Schema,
+    policy: &dyn kor_data::provider::Requirements,
+    dialect: Dialect,
+) -> Result<Vec<u8>, Error> {
+    let layout =
+        schema_fingerprint(schema, "kor/relational/1", column_name).map_err(|_| Error::Schema)?;
+    let (plan, params) = policy.lower().map_err(|_| Error::Unsupported)?;
     let compiled = compile_relational(&plan, dialect, false).map_err(|_| Error::Unsupported)?;
     let sql = compiled
         .render_sql_with_tables(dialect.capabilities().placeholder_style, &["row"])
@@ -33,7 +33,7 @@ pub(crate) fn describe<T: HasKey>(policy: &Policy<T>, dialect: Dialect) -> Resul
     encode(&mut bytes, values)?;
     // LinqR's schema fingerprint excludes contributor notes. Preserve the
     // existing contract when a model has no additional requirements.
-    for field in kor_data::provider::unique_fields::<T>() {
+    for field in kor_data::provider::unique_fields(schema) {
         bytes.push(0xff);
         segment(&mut bytes, column_name(field).as_bytes());
     }

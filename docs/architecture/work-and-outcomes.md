@@ -7,7 +7,7 @@
 ## Let the operation speak for itself
 
 ```rust
-let mut order = Order::require(id).await?;
+let mut order = Order::get(id).require().await?;
 order.restock();
 order.save().await?;
 ```

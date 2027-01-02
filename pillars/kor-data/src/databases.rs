@@ -2,7 +2,7 @@
 mod catalog;
 pub use catalog::DatabaseLocation;
 
-use crate::provider::{Catalog, Partition, Read, Write};
+use crate::provider::{Catalog, Descriptor, Partition, Read, Write};
 use crate::record::Source;
 use crate::route::Sources;
 use crate::{Error, Manage, Reaction, Store};
@@ -14,23 +14,16 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// The family's conventional binding. Construction and binding are passive.
 pub trait DatabaseProvider: Send + Sync + 'static {
-    type Binding<T: Entity>: Read<T> + Write<T>;
-    fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, Error>;
-    /// Attach required work before identifying or provisioning a binding.
-    /// A provider that cannot commit the work with the write must refuse it.
-    fn with_reaction<T: Entity>(
-        _binding: Self::Binding<T>,
-        _reaction: Reaction<T>,
-    ) -> Result<Self::Binding<T>, Error> {
+    type Binding: Read + Write;
+    fn bind(&self, model: Descriptor, partition: &Partition) -> Result<Self::Binding, Error>;
+    fn with_reaction(
+        _binding: Self::Binding,
+        _reaction: crate::provider::Obligation,
+    ) -> Result<Self::Binding, Error> {
         Err(Error::Incompatible)
     }
-    /// The physical resource addressed by this binding. Families without a named
-    /// resource can leave this absent. Never include connection information.
-    fn identifier<T: Entity>(
-        _binding: &Self::Binding<T>,
-        _partition: &Partition,
-    ) -> Result<Option<String>, Error> {
-        Ok(None)
+    fn identifier(_binding: &Self::Binding) -> Option<String> {
+        None
     }
     /// Compare names according to the provider's identifier rules. The reported
     /// name retains the original spelling.
@@ -38,12 +31,13 @@ pub trait DatabaseProvider: Send + Sync + 'static {
         name
     }
     /// Supply an administrative view without acquiring a writer or provisioning.
-    fn catalog<T: Entity>(_binding: Arc<Self::Binding<T>>) -> Result<Arc<dyn Catalog<T>>, Error> {
+    fn catalog(_binding: Arc<Self::Binding>) -> Result<Arc<dyn Catalog>, Error> {
         Err(Error::IncompleteCoverage)
     }
-    fn provision<T: Entity>(
-        binding: &Self::Binding<T>,
+    fn provision(
+        binding: &Self::Binding,
         partition: &Partition,
+        policy: &dyn crate::provider::Requirements,
     ) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
@@ -141,7 +135,47 @@ impl<D: DatabaseProvider> Adapter<D> {
 }
 
 type Handle = dyn Any + Send + Sync;
-type Configure = dyn Fn(&Settings) -> Result<Box<Handle>, Error> + Send + Sync;
+type Bind = dyn Fn(Descriptor, &Partition, Vec<crate::provider::Obligation>) -> Result<Binding, Error>
+    + Send
+    + Sync;
+type Configure = dyn Fn(&Settings) -> Result<Box<Bind>, Error> + Send + Sync;
+type Prepare = dyn Fn(Arc<dyn crate::provider::Requirements>) -> linqr::BoxFuture<'static, Result<(), Error>>
+    + Send
+    + Sync;
+
+struct Binding {
+    name: Option<(Arc<str>, Arc<str>)>,
+    read: Arc<dyn Read>,
+    write: Arc<dyn Write>,
+    prepare: Arc<Prepare>,
+    catalog: Box<CatalogView>,
+}
+fn binder<D: DatabaseProvider>(driver: D) -> Box<Bind> {
+    Box::new(move |model, partition, reactions| {
+        let binding = reactions
+            .into_iter()
+            .try_fold(driver.bind(model, partition)?, D::with_reaction)?;
+        let name = D::identifier(&binding).map(|name| {
+            let name = Arc::<str>::from(name);
+            (driver.identifier_key(name.clone()), name)
+        });
+        let binding = Arc::new(binding);
+        let admin = binding.clone();
+        let prepare = binding.clone();
+        let shape = partition.clone();
+        Ok(Binding {
+            name,
+            read: binding.clone(),
+            write: binding,
+            catalog: Box::new(move || D::catalog(admin.clone())),
+            prepare: Arc::new(move |policy| {
+                let binding = prepare.clone();
+                let shape = shape.clone();
+                Box::pin(async move { D::provision(&binding, &shape, policy.as_ref()).await })
+            }),
+        })
+    })
+}
 
 struct Provider {
     id: &'static str,
@@ -161,7 +195,7 @@ impl<D: DatabaseProvider> From<Adapter<D>> for Module {
             id: adapter.id,
             priority: adapter.priority,
             convention: adapter.convention,
-            configure: Box::new(move |settings| Ok(Box::new(configure(settings)?))),
+            configure: Box::new(move |settings| Ok(binder(configure(settings)?))),
             #[cfg(feature = "store")]
             location: adapter.location,
             #[cfg(feature = "store")]
@@ -184,7 +218,6 @@ enum Input {
     Model {
         preference: Option<Store>,
         repeated: bool,
-        adapters: Vec<&'static str>,
     },
 }
 
@@ -248,12 +281,111 @@ pub(super) fn host_default(parts: &[Contribution<'_, Database>]) -> Result<Optio
 
 // Only this private type reaches record operations. Supplying a public
 // Databases handle in a nested scope must never switch the host inventory.
-struct Configured(Databases);
+struct Configured {
+    databases: Databases,
+    declarations: kor::Declarations,
+    defaults: RwLock<HashMap<TypeId, Arc<Handle>>>,
+}
+
+pub(super) struct Conventional<T: HasKey> {
+    policy: OnceLock<Result<Arc<linqr::policy::Policy<T>>, crate::AccessError>>,
+    sources: Arc<Sources<T>>,
+    pub(super) mapping: Arc<crate::container::Mapping<T>>,
+}
+
+impl Configured {
+    fn cached<T: HasKey>(&self) -> Option<Arc<Conventional<T>>> {
+        self.defaults
+            .read()
+            .unwrap()
+            .get(&TypeId::of::<T>())?
+            .clone()
+            .downcast()
+            .ok()
+    }
+}
+
+fn ordinary<T: HasKey>() -> Result<Arc<Conventional<T>>, crate::AccessError> {
+    use crate::AccessError;
+    let unmanaged = || AccessError::Unmanaged(std::any::type_name::<T>());
+    let host = Scope::get::<Configured>().map_err(|_| unmanaged())?;
+    if host.databases.providers.is_empty() {
+        return Err(unmanaged());
+    }
+    let key = TypeId::of::<T>();
+    if let Some(value) = host.cached::<T>() {
+        return Ok(value);
+    }
+    let declarations = &host.declarations;
+    if declarations.contains::<linqr::policy::Policy<T>>()
+        || declarations.contains::<crate::Container<T>>()
+        || declarations.contains::<crate::Retention<T>>()
+        || declarations.contains::<Reaction<T>>()
+    {
+        return Err(AccessError::NeedsManagement(std::any::type_name::<T>()));
+    }
+    let value = Arc::new(Conventional {
+        mapping: Arc::new(
+            crate::container::empty::<T>()
+                .map_err(|_| AccessError::InvalidMapping(std::any::type_name::<T>()))?,
+        ),
+        policy: OnceLock::new(),
+        sources: Arc::new(Sources::Configured(Managed {
+            model: Arc::new(Model::<T>::ordinary()),
+            reactions: vec![],
+        })),
+    });
+    host.defaults
+        .write()
+        .unwrap()
+        .entry(key)
+        .or_insert(value)
+        .clone()
+        .downcast()
+        .map_err(|_| unmanaged())
+}
+pub(super) fn default_policy<T: Entity>()
+-> Result<Arc<linqr::policy::Policy<T>>, crate::AccessError> {
+    ordinary::<T>()?
+        .policy
+        .get_or_init(|| {
+            T::model_policy()
+                .map(Arc::new)
+                .map_err(|_| crate::AccessError::InvalidRules(std::any::type_name::<T>()))
+        })
+        .clone()
+}
+pub(super) fn sources<T: Entity>() -> Result<Arc<Sources<T>>, Error> {
+    match Scope::get::<Sources<T>>() {
+        Ok(sources) => Ok(sources),
+        Err(kor::ScopeError::Missing { .. }) if Scope::get::<crate::Registration<T>>().is_err() => {
+            match ordinary::<T>() {
+                Ok(model) => Ok(model.sources.clone()),
+                Err(crate::AccessError::Unmanaged(_)) => Err(Error::NoSource),
+                Err(error) => Err(Error::Access(error)),
+            }
+        }
+        _ => Err(Error::NoSource),
+    }
+}
+pub(super) fn conventional<T: HasKey>() -> Option<Arc<Conventional<T>>> {
+    // Administrative queries can precede the first read or save.
+    if !matches!(
+        Scope::get::<crate::Registration<T>>(),
+        Err(kor::ScopeError::Missing { .. })
+    ) {
+        return None;
+    }
+    ordinary::<T>().ok()
+}
 
 /// The conventional Data contributor. All models share this installation.
 pub fn module() -> Module {
     Module::new()
         .package(kor::package!())
+        .with(kor::Setup::new(|app| {
+            crate::route::install(crate::resource::install(app)).context_from::<Configured>()
+        }))
         .with(assemble(|parts: &[Contribution<'_, Database>]| {
             let mut providers = BTreeMap::new();
             for part in parts {
@@ -288,13 +420,12 @@ pub fn module() -> Module {
                 if let Input::Model {
                     preference,
                     repeated,
-                    adapters,
                 } = &part.value.0
                 {
                     if *repeated {
                         return Err(Error::AmbiguousStore);
                     }
-                    if adapters.is_empty() || !db.providers.keys().eq(adapters.iter()) {
+                    if db.providers.is_empty() {
                         return Err(Error::NoSource);
                     }
                     if let Some(name) = preference {
@@ -312,9 +443,16 @@ pub fn module() -> Module {
                     inventory.default = inventory.elect(&db.providers);
                 }
             }
-            Ok(Configured(db))
+            Ok(Configured {
+                databases: db,
+                declarations: parts
+                    .first()
+                    .map(|p| p.declarations.clone())
+                    .unwrap_or_default(),
+                defaults: RwLock::default(),
+            })
         }))
-        .with(kor::provide(|db: &Configured| db.0.clone()))
+        .with(kor::provide(|db: &Configured| db.databases.clone()))
 }
 
 /// Effective mapping of a configured source. The partition contains layout
@@ -328,13 +466,14 @@ pub struct Resource {
     pub partition: Partition,
 }
 
-type CatalogView<T> = dyn Fn() -> Result<Arc<dyn Catalog<T>>, Error> + Send + Sync;
+type CatalogView = dyn Fn() -> Result<Arc<dyn Catalog>, Error> + Send + Sync;
 
 pub(super) struct Destination<T: HasKey> {
     pub store: Arc<Store>,
     provider: &'static str,
     name: Option<Arc<str>>,
-    catalog: Box<CatalogView<T>>,
+    catalog: Box<CatalogView>,
+    model: std::marker::PhantomData<fn() -> T>,
     #[cfg(feature = "store")]
     physical: Option<Arc<Physical>>,
 }
@@ -358,7 +497,7 @@ impl<T: HasKey> Destination<T> {
 /// Inspect the same binding as a record operation without provisioning it.
 /// Only the destination can be reused. Different contributors can supply the
 /// same physical name, so report evidence from this operation.
-pub fn resource<T: HasKey>() -> Result<Resource, Error> {
+pub fn resource<T: Entity>() -> Result<Resource, Error> {
     let selected = crate::record::current::<T>()?;
     describe(&selected.source, &selected.partition, selected.supplier).ok_or(Error::NoSource)
 }
@@ -379,56 +518,18 @@ pub(super) fn describe<T: HasKey>(
 }
 
 type BindingSlot = Arc<Mutex<Option<Arc<Handle>>>>;
-type Bound<T, D> = (Arc<<D as DatabaseProvider>::Binding<T>>, Destination<T>);
-
 struct Instance {
     identity: Arc<Store>,
     #[cfg(feature = "store")]
     physical: Option<Arc<Physical>>,
     provider: &'static str,
-    handle: Box<Handle>,
+    handle: Box<Bind>,
     create: bool,
     // Keep one live binding per resource and model for reads and edits.
     sources: Mutex<HashMap<(TypeId, String), BindingSlot>>,
     // A short identifier can lose a namespace. Two model layouts must never
     // silently acquire the same name on one configured instance.
     names: Mutex<HashMap<Arc<str>, (TypeId, String)>>,
-}
-
-impl Instance {
-    fn binding<T: Entity, D: DatabaseProvider>(
-        &self,
-        partition: &Partition,
-        reactions: &[Reaction<T>],
-    ) -> Result<Bound<T, D>, Error> {
-        let driver = self.handle.downcast_ref::<D>().ok_or(Error::Incompatible)?;
-        let binding = reactions
-            .iter()
-            .cloned()
-            .try_fold(driver.bind::<T>(partition)?, D::with_reaction)?;
-        let binding = Arc::new(binding);
-        let name = D::identifier::<T>(&binding, partition)?.map(Arc::<str>::from);
-        if let Some(name) = &name {
-            let key = (TypeId::of::<T>(), partition.suffix().to_owned());
-            let identifier = driver.identifier_key(name.clone());
-            let mut names = self.names.lock().unwrap();
-            if names.entry(identifier).or_insert_with(|| key.clone()) != &key {
-                return Err(Error::NameCollision);
-            }
-        }
-        let shared = binding.clone();
-        Ok((
-            binding,
-            Destination {
-                store: self.identity.clone(),
-                provider: self.provider,
-                name,
-                catalog: Box::new(move || D::catalog::<T>(shared.clone())),
-                #[cfg(feature = "store")]
-                physical: self.physical.clone(),
-            },
-        ))
-    }
 }
 
 #[derive(Default)]
@@ -566,78 +667,55 @@ impl Databases {
     }
 }
 
-/// Teach a model how to use a direct contributor before its type is erased.
-pub trait Offer<T: Entity> {
-    fn offer(&self, model: &mut Model<T>);
-}
-
-impl<T: Entity> Offer<T> for Module {
-    fn offer(&self, _: &mut Model<T>) {}
-}
-
-impl<T: Entity, D: DatabaseProvider> Offer<T> for Adapter<D> {
-    fn offer(&self, model: &mut Model<T>) {
-        model.bind.insert(self.id, bind::<T, D>);
-    }
-}
-
-/// A single typed offer for every model in an explicit host.
-/// Convert it to a module once, after the models have accepted it.
-#[must_use]
-pub struct Adapters<A, B>(A, B);
-
-/// Bundle Data and its direct adapters without erasing the provider types.
-pub fn adapters<D: DatabaseProvider>(first: Adapter<D>) -> Adapters<Module, Adapter<D>> {
-    Adapters(module(), first)
-}
-
-impl<A, B> Adapters<A, B> {
-    pub fn and<D: DatabaseProvider>(self, next: Adapter<D>) -> Adapters<Self, Adapter<D>> {
-        Adapters(self, next)
-    }
-}
-
-impl<T: Entity, A: Offer<T>, B: Offer<T>> Offer<T> for Adapters<A, B> {
-    fn offer(&self, model: &mut Model<T>) {
-        self.0.offer(model);
-        self.1.offer(model);
-    }
-}
-
-impl<A: Into<Module>, B: Into<Module>> From<Adapters<A, B>> for Module {
-    fn from(bundle: Adapters<A, B>) -> Self {
-        bundle.0.into().with(bundle.1.into())
-    }
-}
-
-type Factory<T> = fn(&Instance, &Partition, &[Reaction<T>]) -> Result<Arc<Source<T>>, Error>;
-
-fn bind<T: Entity, D: DatabaseProvider>(
+fn bind<T: Entity>(
     db: &Instance,
     partition: &Partition,
     reactions: &[Reaction<T>],
 ) -> Result<Arc<Source<T>>, Error> {
-    let (binding, destination) = db.binding::<T, D>(partition, reactions)?;
-    let mut source = Source {
-        database: Some(destination),
-        read: binding.clone(),
-        write: Some(binding.clone()),
-        create: None,
+    let binding = (db.handle)(
+        Descriptor::of::<T>()?,
+        partition,
+        reactions
+            .iter()
+            .map(crate::provider::Obligation::new)
+            .collect(),
+    )?;
+    let name = if let Some((identifier, name)) = binding.name {
+        let key = (TypeId::of::<T>(), partition.suffix().to_owned());
+        let mut names = db.names.lock().unwrap();
+        if names.entry(identifier).or_insert_with(|| key.clone()) != &key {
+            return Err(Error::NameCollision);
+        }
+        Some(name)
+    } else {
+        None
     };
-    if db.create {
-        let shape = partition.clone();
-        let provision = move || {
-            let binding = binding.clone();
-            let shape = shape.clone();
-            async move { D::provision::<T>(&binding, &shape).await }
-        };
-        source.create = Some(Provision {
+    let create = if db.create {
+        let prepare = binding.prepare;
+        let policy = crate::rules::<T>().map_err(Error::Access)?;
+        let provision = move || prepare(policy.clone());
+        Some(Provision {
             ready: OnceLock::new(),
             first: kor::Shared::new(provision.clone()),
-            local: Box::new(move || Box::pin(provision())),
-        });
-    }
-    Ok(Arc::new(source))
+            local: Box::new(provision),
+        })
+    } else {
+        None
+    };
+    Ok(Arc::new(Source {
+        database: Some(Destination {
+            store: db.identity.clone(),
+            provider: db.provider,
+            name,
+            catalog: binding.catalog,
+            model: std::marker::PhantomData,
+            #[cfg(feature = "store")]
+            physical: db.physical.clone(),
+        }),
+        read: binding.read,
+        write: Some(binding.write),
+        create,
+    }))
 }
 
 // Share concurrent first uses and hold success for this binding only.
@@ -671,16 +749,22 @@ impl Provision {
 /// Choose the conventional databases for a model.
 #[must_use]
 pub struct Model<T: HasKey> {
-    bind: BTreeMap<&'static str, Factory<T>>,
+    marker: std::marker::PhantomData<fn() -> T>,
     preferred: Option<Store>,
     repeated: bool,
 }
 
 pub fn manage<T: Entity>() -> Model<T> {
-    Model {
-        bind: BTreeMap::new(),
-        preferred: None,
-        repeated: false,
+    Model::ordinary()
+}
+
+impl<T: HasKey> Model<T> {
+    fn ordinary() -> Self {
+        Self {
+            marker: std::marker::PhantomData,
+            preferred: None,
+            repeated: false,
+        }
     }
 }
 
@@ -689,23 +773,22 @@ impl<T: Entity> Model<T> {
         self.repeated |= self.preferred.replace(name).is_some();
         self
     }
-    pub fn accept(&mut self, contributor: &impl Offer<T>) {
-        contributor.offer(self)
-    }
     pub fn install(self, app: AppBuilder) -> AppBuilder {
-        let model = Arc::new(self);
+        Arc::new(self).register(app)
+    }
+
+    fn register(self: Arc<Self>, app: AppBuilder) -> AppBuilder {
         crate::route::install(app)
             .manage::<T>()
             .with(Database(Input::Model {
-                preference: model.preferred.clone(),
-                repeated: model.repeated,
-                adapters: model.bind.keys().copied().collect(),
+                preference: self.preferred.clone(),
+                repeated: self.repeated,
             }))
             .context_from::<Configured>()
             .with(assemble(
                 move |parts: &[Contribution<'_, Reaction<T>>]| {
                     Ok::<_, Error>(Sources::Configured(Managed {
-                        model: model.clone(),
+                        model: self.clone(),
                         reactions: crate::reaction::collect(parts)?,
                     }))
                 },
@@ -714,19 +797,27 @@ impl<T: Entity> Model<T> {
     }
 }
 
+/// Declare a model inside its owning contributor without importing host adapters.
+impl<T: Entity> From<Model<T>> for Module {
+    fn from(model: Model<T>) -> Self {
+        let model = Arc::new(model);
+        Module::new().with(kor::Setup::new(move |app| model.clone().register(app)))
+    }
+}
+
 pub(super) struct Managed<T: HasKey> {
     model: Arc<Model<T>>,
     pub(super) reactions: Vec<Reaction<T>>,
 }
 
-impl<T: HasKey> Managed<T> {
+impl<T: Entity> Managed<T> {
     pub(super) fn select(
         &self,
         partition: &Partition,
         request: Option<Store>,
     ) -> Result<Arc<Source<T>>, Error> {
         let configured = Scope::get::<Configured>().map_err(Error::Scope)?;
-        let db = &configured.0;
+        let db = &configured.databases;
         let instance = {
             let inventory = db.inventory.read().unwrap();
             inventory.selected(request.as_ref().or(self.model.preferred.as_ref()))?
@@ -749,14 +840,9 @@ impl<T: HasKey> Managed<T> {
         let erased = match &*cached {
             Some(source) => source.clone(),
             None => {
-                let bind = self
-                    .model
-                    .bind
-                    .get(instance.provider)
-                    .ok_or(Error::Incompatible)?;
                 // A family sees only the layout. It must not retain the first
                 // caller's residual field values.
-                let source: Arc<Handle> = bind(instance, &partition.shape(), &self.reactions)?;
+                let source: Arc<Handle> = bind::<T>(instance, &partition.shape(), &self.reactions)?;
                 *cached = Some(source.clone());
                 source
             }

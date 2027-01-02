@@ -1,14 +1,14 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use futures_lite::{StreamExt, future::poll_once, stream::iter};
+use futures_lite::{future::poll_once, stream::iter};
 use kor::{
     App, Module, Scope,
     linqr::{ScopeExt, policy::Policy},
     prelude::*,
 };
 use kor_data::{
-    Database, Databases, Error, ReadRows, Record, Store, WriteOutcome, WriteQuery, WriteStatus,
+    Database, Databases, Error, QueryChoice, Record, Store, WriteOutcome, WriteQuery, WriteStatus,
     WriteUnit, Writes, manage, provider::GroupLimit, records, stream, transaction,
 };
 use kor_data_relational::{Adapter, Column, Error as SqlError, Session, Value};
@@ -231,8 +231,7 @@ fn host(stop: Stop) -> Test<App> {
     // Each run owns two new files under a private directory.
     .read_ahead()
     .locations("sqlite", |s| Some(s.address().to_owned()), |a, b| a != b);
-    let mut model = manage::<Packet>();
-    model.accept(&adapter);
+    let model = manage::<Packet>();
     let builder = App::builder()
         .with(Module::from(adapter))
         .with(kor_data::module());
@@ -750,13 +749,88 @@ fn an_open_reader_cannot_deliver_buffered_records_to_another_host() -> Test {
     block_on(async {
         app.scope(records((1..=8).map(packet)).insert().with(HOME))
             .await??;
-        let mut rows = Packet::query(|p| p.id > 0).order_by(|p| p.id).rows();
-        assert_eq!(app.scope(rows.try_next()).with(HOME).await??.unwrap().id, 1);
+        let mut rows = Packet::query(|p| p.id > 0).order_by(|p| p.id).stream();
+        assert_eq!(app.scope(rows.next()).with(HOME).await??.unwrap().id, 1);
         assert!(matches!(
-            other.scope(rows.try_next()).with(HOME).await?,
-            Err(Error::RouteChanged)
+            other.scope(rows.next()).with(HOME).await?,
+            Err(kor::linqr::PageError::Source(Error::RouteChanged))
         ));
         Test::Ok(())
     })?;
     verify(&dir.path().join(HOME.name()), 1, 8)
+}
+
+#[test]
+fn a_cancelled_pull_cannot_release_its_first_row_in_a_different_scope() -> Test {
+    let dir = p1_relational::scratch()?;
+    let app = host(Stop::Read(2))?;
+    let db = app.run(|db: &Databases| db.clone())?;
+    let probe = block_on(
+        app.scope(async {
+            db.add(
+                Database::new(
+                    "measured",
+                    dir.path().join("cancel.sqlite").to_string_lossy(),
+                )
+                .named(HOME)
+                .create_if_missing(),
+            )?;
+            records([packet(1), packet(2)]).save().with(HOME).await?;
+            Test::Ok(Scope::get::<Probe>()?)
+        })
+        .with(Probe {
+            stop: Stop::Read(2),
+            ..Probe::default()
+        }),
+    )??;
+    probe.committed.store(0, SeqCst);
+    let mut rows = Packet::all().order_by(|p| p.id).stream();
+    {
+        let mut pending = Box::pin(app.scope(rows.pull(2)).with(HOME));
+        wait(|| {
+            assert!(block_on(poll_once(&mut pending)).is_none());
+            probe.paused.load(SeqCst)
+        });
+        // The first row is ready, the worker cannot yet emit the second.
+        assert!(block_on(poll_once(&mut pending)).is_none());
+    }
+    probe.resume.store(true, SeqCst);
+    assert_eq!(rows.position(), 0);
+    let other = ordinary(dir.path())?;
+    assert!(matches!(
+        block_on(other.scope(rows.next()).with(HOME))?,
+        Err(kor::linqr::PageError::Source(Error::RouteChanged))
+    ));
+    assert_eq!(rows.position(), 0);
+    assert!(rows.is_closed());
+    Ok(())
+}
+
+#[test]
+fn callers_choose_whether_absent_keys_matter() -> Test {
+    let dir = p1_relational::scratch()?;
+    let app = ordinary(dir.path())?;
+    block_on(async {
+        assert!(Packet::get(Vec::<i64>::new()).await?.is_empty());
+        app.scope(async {
+            records([packet(2), packet(7)]).save().await?;
+            let ids = [7, 2, 7, 4];
+            let present = Packet::get(ids).await?;
+            assert!(present.iter().map(|p| p.id).eq([7, 2]));
+            assert!(matches!(
+                Packet::get(ids).require().await,
+                Err(Error::NotFound)
+            ));
+            let answers = Packet::get(ids).mapped().await?;
+            assert_eq!(answers.get(7).unwrap().id, 7);
+            let absent = answers
+                .query(|e| e.value.is_none())
+                .select(|e| e.key)
+                .all()?;
+            assert_eq!(absent, [4]);
+            Test::Ok(())
+        })
+        .with(HOME)
+        .await?
+    })
 }

@@ -93,6 +93,7 @@ cargo +1.89.0 test --locked --workspace --all-features
 cargo build --locked -p kor --features discovery --target wasm32-unknown-unknown
 rustup run 1.89.0 python -B scripts/check_bootstrap.py
 python -B scripts/check_bootstrap.py
+python -B scripts/check_conventions.py
 manifest=core/kor/tests/launch/Cargo.toml
 cargo fmt --manifest-path "$manifest" --all -- --check
 cargo +1.89.0 test --locked --manifest-path "$manifest" --workspace

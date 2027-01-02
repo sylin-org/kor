@@ -1,6 +1,6 @@
 //! Keep a managed LinqR question open in its declaring scope.
 
-use crate::{Record, Records, record};
+use crate::{Record, Records, operation::Choices, record};
 use futures_lite::future::block_on;
 use kor::watch::{Source, Watch, WatchError};
 use linqr::{LinqSource, Rule, query::Query};
@@ -22,9 +22,12 @@ pub trait WatchQuery<T: Record> {
 
 impl<T: Record> WatchQuery<T> for Query<Records<T>> {
     fn watch(self) -> Watch<T, T::Key> {
-        let (records, plan) = self.into_parts();
+        let mut choices = Choices::default();
+        let (records, plan) = self.refine(ObserveBinding(&mut choices)).into_parts();
         let question = plan.all();
-        live(move || block_on(records.clone().ask(&question).into_future()).map_err(failed))
+        live(choices, move || {
+            block_on(records.clone().ask(&question).into_future()).map_err(failed)
+        })
     }
 }
 
@@ -32,9 +35,10 @@ impl<T: Record> WatchQuery<T> for Query<Records<T>> {
 impl<T: Record> WatchQuery<T> for Query<linqr::guard::Restricted<'static, Records<T>>> {
     fn watch(self) -> Watch<T, T::Key> {
         use linqr::guard::GuardedError;
-        let (records, plan) = self.into_parts();
+        let mut choices = Choices::default();
+        let (records, plan) = self.refine(ObserveBinding(&mut choices)).into_parts();
         let question = plan.all();
-        live(move || {
+        live(choices, move || {
             block_on(records.clone().ask(&question).into_future()).map_err(|error| match error {
                 GuardedError::Denied(_) => WatchError::Revoked,
                 other => failed(other),
@@ -47,12 +51,25 @@ fn failed(error: impl std::fmt::Display) -> WatchError {
     WatchError::Source(error.to_string())
 }
 
+// Observe the same binding as the query, including through a permit.
+// The subscription and every subsequent read retain the original source.
+struct ObserveBinding<'a>(&'a mut Choices);
+
+impl<T: Record> linqr::Refine<ObserveBinding<'_>> for Records<T> {
+    fn refine(self, target: ObserveBinding<'_>) -> Self {
+        *target.0 = self.choices.clone();
+        self
+    }
+}
+
 fn live<T: Record>(
+    choices: Choices,
     read: impl Fn() -> Result<Vec<T>, WatchError> + Send + Sync + 'static,
 ) -> Watch<T, T::Key> {
     let read = Arc::new(read);
     Source::connect(T::key, move |signal| {
-        let original = Arc::new(record::current::<T>().map_err(failed)?);
+        let choices = choices.clone();
+        let original = Arc::new(choices.enter(record::current::<T>).map_err(failed)?);
         let connection = original.source.read.observe(signal)?;
         let read = read.clone();
         Ok(move || {
@@ -62,7 +79,7 @@ fn live<T: Record>(
             let scope = kor::Scope::current().map_err(failed)?;
             let work = scope.carry(async { read() }).with(original.clone());
             let rows = block_on(work).map_err(failed)??;
-            let now = record::current::<T>().map_err(failed)?;
+            let now = choices.enter(record::current::<T>).map_err(failed)?;
             if !now.same_binding(&original) {
                 return Err(failed(crate::Error::RouteChanged));
             }

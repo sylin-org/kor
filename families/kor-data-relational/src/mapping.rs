@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::contract;
-use kor_data::provider::Partition;
+use kor_data::provider::{Descriptor, Partition, Requirements};
 use linqr::entity::{ColType, ScalarDomain};
 use linqr::{HasKey, policy::Policy};
 use linqr_store::sql::{column_name, table_name};
@@ -10,7 +10,9 @@ use linqr_store::sql::{column_name, table_name};
 use crate::{Column, Database, Dialect, Error, Session, Value};
 
 /// A table choice for one model. Construction does not open the store.
-pub struct Table<T: HasKey> {
+impl<T: HasKey> kor_data::provider::Mapped<T> for Table<T> {}
+pub struct Table<T> {
+    pub(crate) descriptor: Descriptor,
     pub(crate) db: Database,
     pub(crate) layout: Arc<Layout>,
     // Only a configured source is tied to one physical layout. Data passes
@@ -18,7 +20,7 @@ pub struct Table<T: HasKey> {
     pub(crate) bound: Option<Box<Partition>>,
     pub(crate) fixed: bool,
     pub(crate) limit: Option<Arc<crate::limit::Bound>>,
-    pub(crate) reactions: Vec<crate::reaction::Compiled<T>>,
+    pub(crate) reactions: Vec<crate::reaction::Compiled>,
     #[cfg(feature = "blob")]
     pub(crate) placements: Vec<crate::content::Placement>,
     model: PhantomData<fn() -> T>,
@@ -77,16 +79,16 @@ pub(crate) fn native(ty: ColType, dialect: Dialect) -> Result<String, Error> {
 impl Database {
     /// Map a model using its conventional name or the declared relational name.
     pub fn table<T: kor_data::Entity>(&self) -> Result<Table<T>, Error> {
-        let schema = T::schema();
+        self.conventional(Descriptor::of::<T>().map_err(|_| Error::Schema)?)
+    }
+    pub(crate) fn conventional<T>(&self, descriptor: Descriptor) -> Result<Table<T>, Error> {
+        let schema = descriptor.schema;
         let fixed = schema.note(linqr_store::sql::OWNER, "table").is_some();
         let mut name = table_name(schema);
-        if !fixed
-            && let Some(logical) =
-                kor_data::provider::resource_name::<T>().map_err(|_| Error::Schema)?
-        {
+        if !fixed && let Some(logical) = descriptor.name {
             name = logical.rsplit('.').next().unwrap().to_owned();
         }
-        let mut table = self.named_table::<T>(name)?;
+        let mut table = self.map::<T>(descriptor, name)?;
         table.fixed = fixed;
         Ok(table)
     }
@@ -96,18 +98,23 @@ impl Database {
         &self,
         name: impl Into<String>,
     ) -> Result<Table<T>, Error> {
-        let content =
-            kor_data::provider::managed::owned_content::<T>().map_err(|_| Error::Incomplete)?;
+        self.map(
+            Descriptor::of::<T>().map_err(|_| Error::Schema)?,
+            name.into(),
+        )
+    }
+    fn map<T>(&self, descriptor: Descriptor, name: String) -> Result<Table<T>, Error> {
+        let schema = descriptor.schema;
+        let content = (descriptor.content)().map_err(|_| Error::Incomplete)?;
         // Required embedded values flatten safely. An absent parent needs
         // a presence convention distinct from each nullable leaf.
-        if T::schema()
+        if schema
             .columns
             .iter()
             .any(|c| c.required_in().is_some() || (c.path.len() > 1 && c.nullable))
         {
             return Err(Error::Unsupported);
         }
-        let name = name.into();
         check_name(&name)?;
         if name.to_ascii_lowercase().contains("__k_")
             || name.eq_ignore_ascii_case("__kor_writers")
@@ -116,8 +123,8 @@ impl Database {
         {
             return Err(Error::Schema);
         }
-        let mut columns = Vec::<Column>::with_capacity(T::LEAVES);
-        for (index, field) in T::schema().columns.iter().enumerate() {
+        let mut columns = Vec::<Column>::with_capacity(schema.columns.len());
+        for (index, field) in schema.columns.iter().enumerate() {
             let name = column_name(field);
             check_name(&name)?;
             if field.ty == ColType::Sym {
@@ -132,7 +139,7 @@ impl Database {
                     return Err(Error::Unsupported);
                 }
             }
-            let key = T::KEY_FIELDS.iter().position(|f| usize::from(f.0) == index);
+            let key = schema.key.iter().position(|f| usize::from(f.0) == index);
             if name.eq_ignore_ascii_case(ARCHIVED)
                 || name.eq_ignore_ascii_case(REVISION)
                 || columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
@@ -147,13 +154,12 @@ impl Database {
                 primary: key.map_or(0, |position| position + 1),
             });
         }
-        if T::KEY_FIELDS.is_empty()
-            || columns.len() != T::LEAVES
-            || columns.iter().filter(|c| c.primary != 0).count() != T::KEY_FIELDS.len()
+        if schema.key.is_empty()
+            || columns.iter().filter(|c| c.primary != 0).count() != schema.key.len()
         {
             return Err(Error::Schema);
         }
-        let unique = unique_keys::<T>(&columns)?;
+        let unique = unique_keys(schema, &columns)?;
         for id in &content {
             let column = &columns[usize::from(id.0)];
             if !cfg!(feature = "blob")
@@ -164,6 +170,7 @@ impl Database {
             }
         }
         Ok(Table {
+            descriptor,
             db: self.clone(),
             fixed: true,
             bound: None,
@@ -177,7 +184,7 @@ impl Database {
             #[cfg(feature = "blob")]
             placements: content
                 .into_iter()
-                .map(crate::content::Placement::inline::<T>)
+                .map(|id| crate::content::Placement::inline(schema, id))
                 .collect(),
             model: PhantomData,
         })
@@ -186,10 +193,13 @@ impl Database {
 
 // A plain claim covers the whole mapping. Only its declared key may
 // narrow it. Extra coordinates can make even a single ID need an index.
-fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error> {
+fn unique_keys(
+    schema: &'static linqr::entity::Schema,
+    columns: &[Column],
+) -> Result<Vec<Vec<String>>, Error> {
     let mut unique = Vec::new();
-    let extra = &columns[T::LEAVES..];
-    for field in kor_data::provider::unique_fields::<T>() {
+    let extra = &columns[schema.columns.len()..];
+    for field in kor_data::provider::unique_fields(schema) {
         if field.nullable {
             return Err(Error::Unsupported);
         }
@@ -200,7 +210,7 @@ fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error>
         if extra.iter().any(|c| c.name == scoped) {
             key.push(scoped);
         }
-        if T::KEY_FIELDS.len() == 1
+        if schema.key.len() == 1
             && key.len() == extra.len()
             && columns.iter().any(|c| c.primary != 0 && c.name == name)
         {
@@ -232,8 +242,9 @@ impl Layout {
     }
 
     // Model fields keep their declaration order. Coordinates extend the key.
-    fn scoped<T: HasKey>(
+    fn scoped(
         self: &Arc<Self>,
+        schema: &'static linqr::entity::Schema,
         dialect: Dialect,
         names: impl ExactSizeIterator<Item = &'static str>,
         retain: bool,
@@ -263,7 +274,7 @@ impl Layout {
                 primary,
             });
         }
-        layout.unique = unique_keys::<T>(&layout.columns)?;
+        layout.unique = unique_keys(schema, &layout.columns)?;
         // Membership never changes an identity or releases a unique key.
         if retain {
             layout.columns.push(archive_column(dialect)?);
@@ -393,7 +404,7 @@ impl Layout {
     }
 }
 
-impl<T: HasKey> Table<T> {
+impl<T> Table<T> {
     /// Resolve one operation's table before opening a session. A narrower
     /// partition cannot enforce a unique key shared by several tables.
     pub(crate) fn partition_layout(
@@ -412,7 +423,7 @@ impl<T: HasKey> Table<T> {
             }
             return Ok(self.layout.clone());
         }
-        for field in kor_data::provider::unique_fields::<T>() {
+        for field in kor_data::provider::unique_fields(self.descriptor.schema) {
             let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
             if partition.is_split(axis) {
                 return Err(kor_data::Error::Incompatible);
@@ -420,7 +431,9 @@ impl<T: HasKey> Table<T> {
         }
         let name = partition.relation(self.name(), self.fixed)?;
         let keys = partition.keys.iter().map(|k| k.0);
-        let mut layout = self.layout.scoped::<T>(self.db.dialect, keys, retain)?;
+        let mut layout =
+            self.layout
+                .scoped(self.descriptor.schema, self.db.dialect, keys, retain)?;
         if layout.name != name {
             check_name(&name)?;
             Arc::make_mut(&mut layout).name = name;
@@ -442,8 +455,19 @@ impl<T: HasKey> Table<T> {
             .all(|r| r.reaction.transition == kor_data::Transition::WhileMatching)
     }
 
+    pub(crate) fn has_content(&self) -> bool {
+        #[cfg(feature = "blob")]
+        {
+            !self.placements.is_empty()
+        }
+        #[cfg(not(feature = "blob"))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn has_auxiliary(&self) -> bool {
-        !self.reactions.is_empty() || !kor_data::provider::content_fields::<T>().is_empty()
+        !self.reactions.is_empty() || self.has_content()
     }
 
     pub(crate) fn auxiliary(&self) -> Result<Vec<Layout>, Error> {
@@ -455,14 +479,15 @@ impl<T: HasKey> Table<T> {
         Ok(work.into_iter().collect())
     }
 
-    pub(crate) fn requirements(&self, policy: &Policy<T>) -> Result<Vec<u8>, Error> {
+    pub(crate) fn requirements(&self, policy: &dyn Requirements) -> Result<Vec<u8>, Error> {
         let mut bytes = self.local_requirements(policy)?;
         if let Some(limit) = &self.limit {
             limit.attach(&self.layout, &mut bytes);
         }
         Ok(bytes)
     }
-
+}
+impl<T: HasKey> Table<T> {
     /// Administration has no member. It can still determine every residual
     /// key and retention column from the running application's declarations.
     pub(crate) fn effective_layout(&self) -> Result<Arc<Layout>, Error> {
@@ -483,12 +508,14 @@ impl<T: HasKey> Table<T> {
             None => Ok(Arc::new(T::model_policy()?)),
         }
     }
-
+}
+impl<T> Table<T> {
     /// The resolved physical name, including an explicit override.
     pub fn name(&self) -> &str {
         &self.layout.name
     }
-
+}
+impl<T: HasKey> Table<T> {
     /// Check the physical layout without requiring a managed writer.
     pub async fn verify(&self) -> Result<(), Error> {
         let layout = self.effective_layout()?;
@@ -504,8 +531,13 @@ impl<T: HasKey> Table<T> {
     pub async fn verify_with(&self, policy: &Policy<T>) -> Result<(), Error> {
         self.verify_layout(self.effective_layout()?, policy).await
     }
-
-    async fn verify_layout(&self, layout: Arc<Layout>, policy: &Policy<T>) -> Result<(), Error> {
+}
+impl<T> Table<T> {
+    async fn verify_layout(
+        &self,
+        layout: Arc<Layout>,
+        policy: &dyn Requirements,
+    ) -> Result<(), Error> {
         let auxiliary = self.auxiliary()?;
         let limit = self.limit.clone();
         let required = self.requirements(policy)?;
@@ -523,7 +555,8 @@ impl<T: HasKey> Table<T> {
             })
             .await
     }
-
+}
+impl<T: HasKey> Table<T> {
     /// Create a missing table or check the existing one. Never rewrite it.
     pub async fn ensure(&self) -> Result<SchemaChange, Error>
     where
@@ -540,18 +573,22 @@ impl<T: HasKey> Table<T> {
 
     /// Provision this table with the running host's declared keys and checks.
     /// No request, membership or actual key value is needed to check the layout.
-    pub async fn ensure_managed(&self) -> Result<SchemaChange, Error> {
+    pub async fn ensure_managed(&self) -> Result<SchemaChange, Error>
+    where
+        T: kor_data::Entity,
+    {
         let policy = kor_data::rules::<T>().map_err(|_| Error::Incompatible)?;
         self.ensure_with(&policy).await
     }
-
+}
+impl<T: 'static> Table<T> {
     pub(crate) async fn ensure_partition(
         &self,
         partition: &Partition,
+        policy: &dyn Requirements,
     ) -> Result<SchemaChange, kor_data::Error> {
-        let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
-        let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
-        let install = self.install(layout, &policy)?;
+        let layout = self.partition_layout(partition, (self.descriptor.retained)()?)?;
+        let install = self.install(layout, policy)?;
         self.db
             .managed(
                 crate::transaction::Operation::Provision,
@@ -563,7 +600,7 @@ impl<T: HasKey> Table<T> {
     fn install(
         &self,
         layout: Arc<Layout>,
-        policy: &Policy<T>,
+        policy: &dyn Requirements,
     ) -> Result<impl FnOnce(&mut dyn Session) -> Result<SchemaChange, Error> + use<T>, Error> {
         let dialect = self.db.dialect;
         if self.limit.is_some() {
@@ -573,19 +610,21 @@ impl<T: HasKey> Table<T> {
         let work = self.auxiliary()?;
         Ok(move |session: &mut dyn Session| layout.ensure(session, dialect, required, work))
     }
-
+}
+impl<T: HasKey> Table<T> {
     /// Deliberately switch writer requirements only if the old rules still match.
     /// Audit existing violations separately. Changing the contract leaves existing rows intact.
     pub async fn change_rules(&self, old: &Policy<T>, new: &Policy<T>) -> Result<(), Error> {
         self.change_layout_rules(self.effective_layout()?, old, new)
             .await
     }
-
+}
+impl<T> Table<T> {
     async fn change_layout_rules(
         &self,
         layout: Arc<Layout>,
-        old: &Policy<T>,
-        new: &Policy<T>,
+        old: &dyn Requirements,
+        new: &dyn Requirements,
     ) -> Result<(), Error> {
         let dialect = self.db.dialect;
         let auxiliary = self.auxiliary()?;
@@ -610,23 +649,27 @@ impl<T: HasKey> Table<T> {
     }
 }
 
-impl<T: HasKey> kor_data::provider::Catalog<T> for Table<T> {
+impl kor_data::provider::Catalog for Table<()> {
     fn pending(
         &self,
-    ) -> linqr::BoxFuture<'_, Result<Vec<kor_data::Pending<T::Key>>, kor_data::Error>>
-    where
-        T::Key: linqr::FromRow,
+    ) -> linqr::BoxFuture<'_, Result<Vec<kor_data::Pending<Vec<linqr::ir::Scalar>>>, kor_data::Error>>
     {
-        Box::pin(async move { Ok(self.outbox()?.pending().await?) })
+        Box::pin(async move {
+            Ok(crate::outbox::rows(
+                &self.db,
+                Arc::new(self.work_layout()?.ok_or(Error::Unsupported)?),
+                self.descriptor.schema,
+            )
+            .await?)
+        })
     }
-
     fn verify<'a>(
         &'a self,
         partition: &'a Partition,
-        policy: &'a Policy<T>,
+        policy: &'a dyn Requirements,
     ) -> linqr::BoxFuture<'a, Result<(), kor_data::Error>> {
         Box::pin(async move {
-            let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
+            let layout = self.partition_layout(partition, (self.descriptor.retained)()?)?;
             Ok(self.verify_layout(layout, policy).await?)
         })
     }
@@ -634,11 +677,11 @@ impl<T: HasKey> kor_data::provider::Catalog<T> for Table<T> {
     fn change_rules<'a>(
         &'a self,
         partition: &'a Partition,
-        old: &'a Policy<T>,
-        new: &'a Policy<T>,
+        old: &'a dyn Requirements,
+        new: &'a dyn Requirements,
     ) -> linqr::BoxFuture<'a, Result<(), kor_data::Error>> {
         Box::pin(async move {
-            let layout = self.partition_layout(partition, kor_data::retains::<T>()?)?;
+            let layout = self.partition_layout(partition, (self.descriptor.retained)()?)?;
             Ok(self.change_layout_rules(layout, old, new).await?)
         })
     }

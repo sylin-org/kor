@@ -1,6 +1,6 @@
 //! Await a scoped read or compose a write.
 use crate::{
-    Choice, Error, ReadRows, Record, Records,
+    Choice, Error, Record, Records,
     operation::Choices,
     provider::{Group, GroupLimit, Intent},
     record,
@@ -13,54 +13,15 @@ use std::{future::IntoFuture, num::NonZeroUsize, pin::Pin, sync::Arc};
 
 /// Compose a whole-record LinqR question before execution.
 pub trait WriteQuery<T: Record>: Sized {
-    fn with(self, choice: impl Into<Choice>) -> ReadMany<T>;
     fn save(self) -> WriteMany<T>;
     fn insert(self) -> WriteMany<T>;
 }
 impl<T: Record> WriteQuery<T> for Query<Records<T>> {
-    fn with(self, choice: impl Into<Choice>) -> ReadMany<T> {
-        ReadMany::new(self).with(choice)
-    }
     fn save(self) -> WriteMany<T> {
-        ReadMany::new(self).save()
-    }
-    fn insert(self) -> WriteMany<T> {
-        ReadMany::new(self).insert()
-    }
-}
-/// Await to collect. Compose a write to pull only as the writer is ready.
-#[must_use]
-pub struct ReadMany<T: Record> {
-    query: Query<Records<T>>,
-    choices: Choices,
-}
-impl<T: Record> ReadMany<T> {
-    pub(crate) fn new(query: Query<Records<T>>) -> Self {
-        Self {
-            query,
-            choices: Choices::default(),
-        }
-    }
-    pub fn with(mut self, choice: impl Into<Choice>) -> Self {
-        self.choices = self.choices.with(choice);
-        self
-    }
-    pub fn explain(&self) -> Result<crate::Explanation, Error> {
-        self.choices.clone().scope()?.enter(|| self.query.explain())
-    }
-    pub fn save(self) -> WriteMany<T> {
         WriteMany::new(Input::Read(Box::new(self)), Intent::Replace)
     }
-    pub fn insert(self) -> WriteMany<T> {
+    fn insert(self) -> WriteMany<T> {
         WriteMany::new(Input::Read(Box::new(self)), Intent::Create)
-    }
-}
-impl<T: Record> IntoFuture for ReadMany<T> {
-    type Output = Result<Vec<T>, Error>;
-    type IntoFuture = BoxFuture<'static, Self::Output>;
-    fn into_future(self) -> Self::IntoFuture {
-        let collect: BoxFuture<'static, Self::Output> = Box::pin(self.query.all());
-        Box::pin(async move { self.choices.run(collect).await? })
     }
 }
 
@@ -92,7 +53,7 @@ impl<T: Record> InputRows<T> {
 }
 
 enum Input<T: Record> {
-    Read(Box<ReadMany<T>>),
+    Read(Box<Query<Records<T>>>),
     Rows(InputRows<T>),
 }
 
@@ -231,18 +192,19 @@ impl Progress {
 }
 
 impl<T: Record> Sink<'_, T> {
-    async fn copy(&mut self, read: ReadMany<T>) -> Result<(), Error> {
-        read.choices
+    async fn copy(&mut self, read: Query<Records<T>>) -> Result<(), Error> {
+        let (mut source, plan) = read.into_parts();
+        std::mem::take(&mut source.choices)
             .run(async move {
+                let mut rows = plan.on(source).stream();
                 let source = Arc::new(selected::<T>()?);
                 let group = self.plan(&source)?;
-                let mut rows = read.query.rows();
                 Scope::current()
                     .map_err(Error::Scope)?
                     .carry(async move {
                         if let Some(group) = group {
                             let mut pending = Vec::new();
-                            while let Some(row) = rows.try_next().await? {
+                            while let Some(row) = rows.next().await? {
                                 pending.push(row);
                                 if pending.len() == group.size.get() {
                                     self.flush(&group, &pending).await?;
@@ -253,7 +215,7 @@ impl<T: Record> Sink<'_, T> {
                                 self.flush(&group, &pending).await?;
                             }
                         } else {
-                            while let Some(row) = rows.try_next().await? {
+                            while let Some(row) = rows.next().await? {
                                 self.write(row).await?;
                             }
                         }
@@ -266,7 +228,7 @@ impl<T: Record> Sink<'_, T> {
             .await?
     }
 
-    fn plan(&self, source: &record::Selected<T>) -> Result<Option<Group<T>>, Error> {
+    fn plan(&self, source: &record::Selected<T>) -> Result<Option<Group>, Error> {
         let (Some(from), Some(to)) = (&source.source.database, &self.target.source.database) else {
             return Err(Error::Incompatible);
         };
@@ -294,7 +256,7 @@ impl<T: Record> Sink<'_, T> {
         })
     }
 
-    async fn flush(&mut self, group: &Group<T>, values: &[T]) -> Result<(), Error> {
+    async fn flush(&mut self, group: &Group, values: &[T]) -> Result<(), Error> {
         let target = &self.target;
         let intent = self.intent;
         let result = self

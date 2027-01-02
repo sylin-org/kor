@@ -25,7 +25,7 @@ fn keep_and_replace_attachments_without_a_preview_contributor() -> Test {
             private.allowed = false;
             private.save().await?;
             Attachment::new(3, "screen.png", b"first").save().await?;
-            let mut file = Attachment::require(3).await?;
+            let mut file = Attachment::get(3).require().await?;
             let first_image = file.content.clone();
             file.replace(b"second");
             file.save().await?;
@@ -38,7 +38,7 @@ fn keep_and_replace_attachments_without_a_preview_contributor() -> Test {
             assert_eq!(pending[0].filename, "screen.png");
             assert_eq!(&*pending[0].content.open().await?, b"second");
             assert!(pending[0].preview.open().await?.is_empty());
-            let log = Attachment::require(1).await?;
+            let log = Attachment::get(1).require().await?;
             assert_eq!(&*log.content.open().await?, b"startup");
             Test::Ok(())
         })

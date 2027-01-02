@@ -4,8 +4,8 @@
 use futures_executor::block_on;
 use kor::prelude::*;
 use kor_data::{
-    Database, Error, Manage, Record, Store, WriteQuery, WriteStatus, WriteUnit, Writes, manage,
-    records,
+    Database, Error, Manage, QueryChoice, Record, Store, WriteQuery, WriteStatus, WriteUnit,
+    Writes, manage, records,
 };
 use kor_data_relational::Value;
 
@@ -85,9 +85,15 @@ fn a_postgres_transaction_is_one_acknowledgement() -> Test {
             .map(|id| vec![Value::I64(id)])
             .collect::<Vec<_>>();
         assert_eq!(keys, expected);
-        assert_eq!(SERVER.scope(Letter::require(34)).await??.title, "keep");
+        assert_eq!(
+            SERVER.scope(Letter::get(34).require()).await??.title,
+            "keep"
+        );
         assert_eq!(selection().save().with(SERVER).await?, 37);
-        assert_eq!(SERVER.scope(Letter::require(34)).await??.title, "new 34");
+        assert_eq!(
+            SERVER.scope(Letter::get(34).require()).await??.title,
+            "new 34"
+        );
         assert_eq!(Letter::all().await?.len(), 37);
         assert_eq!(Letter::all().with(SERVER).await?.len(), 37);
         Test::Ok(())

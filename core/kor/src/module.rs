@@ -12,6 +12,19 @@ pub enum Visibility {
     Local,
 }
 
+/// Let a contributor declare host inputs using types private to its crate.
+/// Only exported declarations participate. They run once before graph resolution.
+pub struct Setup(
+    pub(crate) std::sync::Arc<dyn Fn(super::AppBuilder) -> super::AppBuilder + Send + Sync>,
+);
+impl Setup {
+    pub fn new(
+        install: impl Fn(super::AppBuilder) -> super::AppBuilder + Send + Sync + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(install))
+    }
+}
+
 /// A group of contributions that can be composed before a host exists.
 ///
 /// Use an ordinary function to make fresh instances for different apps.

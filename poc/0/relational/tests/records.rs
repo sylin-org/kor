@@ -113,7 +113,7 @@ async fn contract(db: Database) -> Test {
             })
             .save()
             .await?;
-            let mut loaded = Book::require(saved.id).await?;
+            let mut loaded = Book::get(saved.id).require().await?;
             assert_eq!(loaded.details.title, "The Book");
             loaded.details.pages += 1;
             loaded.save().await?;
@@ -144,21 +144,21 @@ async fn contract(db: Database) -> Test {
         };
         let mut br = country.save().await?;
         let code = br.code.clone();
-        assert_eq!(Country::require(&code).await?.name, "Brazil");
+        assert_eq!(Country::get(&code).require().await?.name, "Brazil");
         br.name = "Brasil".into();
         br.save().await?;
-        assert_eq!(Country::require("BR").await?.name, "Brasil");
+        assert_eq!(Country::get("BR").require().await?.name, "Brasil");
         let Err(duplicate) = country.insert().await else {
             panic!("insert replaced an existing country")
         };
         assert!(matches!(duplicate.reason, Error::Conflict));
-        assert_eq!(Country::require("BR").await?.name, "Brasil");
-        assert!(Country::find("PT").await?.is_none());
+        assert_eq!(Country::get("BR").require().await?.name, "Brasil");
+        assert!(Country::get("PT").await?.is_none());
         br.code = "PT".into();
         br.name = "Portugal".into();
         br.save().await?;
-        assert_eq!(Country::require("PT").await?.name, "Portugal");
-        assert_eq!(Country::require("BR").await?.name, "Brasil");
+        assert_eq!(Country::get("PT").require().await?.name, "Portugal");
+        assert_eq!(Country::get("BR").require().await?.name, "Brasil");
 
         let mut doc = Document {
             code: "q1".into(),
@@ -170,12 +170,15 @@ async fn contract(db: Database) -> Test {
         .await?;
         doc.title = "Two".into();
         doc.save().await?;
-        let mut recovered = Document::require("q1").await?;
+        let mut recovered = Document::get("q1").require().await?;
         assert_eq!(recovered.notes, None);
         assert_eq!(recovered.content, [0, 255, 0, 4]);
         recovered.notes = Some(String::new());
         recovered.save().await?;
-        assert_eq!(Document::require("q1").await?.notes.as_deref(), Some(""));
+        assert_eq!(
+            Document::get("q1").require().await?.notes.as_deref(),
+            Some("")
+        );
 
         Test::Ok(())
     })
@@ -195,7 +198,7 @@ async fn contract(db: Database) -> Test {
                 row.save().await.err().unwrap().reason,
                 Error::ReadOnly
             ));
-            assert_eq!(Todo::require(id).await?.title, "Another");
+            assert_eq!(Todo::get(id).require().await?.title, "Another");
             assert!(matches!(
                 task("Never", false).save().await.err().unwrap().reason,
                 Error::ReadOnly
@@ -283,7 +286,7 @@ async fn correct(
     assert_eq!(refused.proposal.id, id);
     assert_eq!(proposal.id, id);
     assert!(proposal.done && proposal.title.is_empty());
-    assert!(Todo::find(id).await?.is_none());
+    assert!(Todo::get(id).await?.is_none());
 
     proposal.title = title.into();
     let mut saved = submit(&proposal).await?;
@@ -295,20 +298,20 @@ async fn correct(
         Error::Rejected(_)
     ));
     assert!(saved.title.is_empty());
-    assert_eq!(Todo::require(id).await?.title, title);
+    assert_eq!(Todo::get(id).require().await?.title, title);
     saved.title = format!("{title} revised");
     // The same value can be saved to another scope without changing this one.
     app.scope(saved.save()).with(Account("copy")).await??;
     assert_eq!(
-        app.scope(Todo::require(id))
+        app.scope(Todo::get(id).require())
             .with(Account("copy"))
             .await??
             .title,
         saved.title
     );
-    assert_eq!(Todo::require(id).await?.title, title);
+    assert_eq!(Todo::get(id).require().await?.title, title);
     saved.save().await?;
-    assert_eq!(Todo::require(id).await?.title, saved.title);
+    assert_eq!(Todo::get(id).require().await?.title, saved.title);
     Ok(())
 }
 
@@ -352,11 +355,11 @@ async fn cancel_after_admission(db: Database, reader: &App, id: TodoId) -> Test 
     );
     let release = waiting.recv_timeout(WAIT)?;
     drop(pending);
-    assert!(reader.scope(Todo::find(id)).with(account).await??.is_none());
+    assert!(reader.scope(Todo::get(id)).with(account).await??.is_none());
     release.send(())?;
     committed.recv_timeout(WAIT)?;
     assert_eq!(sessions.try_iter().count(), 1);
-    let read = |partition| reader.scope(Todo::require(id)).with(partition);
+    let read = |partition| reader.scope(Todo::get(id).require()).with(partition);
     assert_eq!(read(account).await??.title, "In flight");
     assert_eq!(read(Account("helper")).await??.title, "Helper revised");
     Ok(())

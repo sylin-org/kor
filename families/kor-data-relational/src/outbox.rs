@@ -5,7 +5,7 @@ use crate::mapping::{Layout, REVISION, check_name, native, quote};
 use crate::{Column, Database, Dialect, Error, Table, Value};
 use kor_data::Pending;
 use linqr::entity::ColType;
-use linqr::{FromRow, HasKey};
+use linqr::{FromRow, HasKey, entity::Schema, ir::Scalar};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -67,52 +67,78 @@ where
         if T::Key::WIDTH != T::KEY_FIELDS.len() {
             return Err(Error::Schema);
         }
-        let work = self.work.clone();
-        let rows = self
-            .db
-            .snapshot(move |session| {
-                work.verify(session)?;
-                let fields = work
-                    .columns
-                    .iter()
-                    .map(|col| quote(&col.name))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let sql = format!(
-                    "SELECT {fields} FROM {} ORDER BY {fields}",
-                    quote(&work.name)
-                );
-                session.query(&sql, &[])
-            })
-            .await?;
-        rows.into_iter()
-            .map(|row| decode::<T>(row, self.db.dialect()))
+        rows(&self.db, self.work.clone(), T::schema())
+            .await?
+            .into_iter()
+            .map(decode_key::<T>)
             .collect()
     }
 }
 
-fn decode<T: HasKey>(row: Vec<Value>, dialect: Dialect) -> Result<Pending<T::Key>, Error>
-where
-    T::Key: FromRow,
-{
+pub(crate) async fn rows(
+    db: &Database,
+    work: Arc<Layout>,
+    schema: &'static Schema,
+) -> Result<Vec<Pending<Vec<Scalar>>>, Error> {
+    let rows = db
+        .snapshot(move |session| {
+            work.verify(session)?;
+            let fields = work
+                .columns
+                .iter()
+                .map(|col| quote(&col.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT {fields} FROM {} ORDER BY {fields}",
+                quote(&work.name)
+            );
+            session.query(&sql, &[])
+        })
+        .await?;
+    rows.into_iter()
+        .map(|row| decode(row, db.dialect(), schema))
+        .collect()
+}
+fn decode(
+    row: Vec<Value>,
+    dialect: Dialect,
+    schema: &'static Schema,
+) -> Result<Pending<Vec<Scalar>>, Error> {
     let mut row = row.into_iter();
     let (Some(Value::Text(name)), Some(Value::I64(revision))) = (row.next(), row.next()) else {
         return Err(Error::InvalidValue);
     };
     if revision <= 0
-        || !kor_data::Reaction::<T>::valid_name(&name)
-        || row.len() != T::KEY_FIELDS.len()
+        || !kor_data::provider::Obligation::valid_name(&name)
+        || row.len() != schema.key.len()
     {
         return Err(Error::InvalidValue);
     }
-    let mut key = row
-        .zip(T::KEY_FIELDS)
+    let key = row
+        .zip(schema.key)
         .map(|(value, &id)| {
-            let field = T::schema().col(id);
+            let field = schema.col(id);
             scalar(value, field.value_type(), dialect).map_err(|_| Error::InvalidValue)
         })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter();
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Pending {
+        name,
+        revision,
+        key,
+    })
+}
+fn decode_key<T: HasKey>(
+    Pending {
+        name,
+        revision,
+        key,
+    }: Pending<Vec<Scalar>>,
+) -> Result<Pending<T::Key>, Error>
+where
+    T::Key: FromRow,
+{
+    let mut key = key.into_iter();
     let decoded = T::Key::try_from_row(&mut key).map_err(|_| Error::InvalidValue)?;
     if key.next().is_some() {
         return Err(Error::InvalidValue);
@@ -143,7 +169,12 @@ mod tests {
         let read = |revision, key: Vec<Value>| {
             let mut row = vec![Text("publish".into()), I64(revision)];
             row.extend(key);
-            decode::<Edition>(row, Dialect::SqliteHeadless)
+            decode(
+                row,
+                Dialect::SqliteHeadless,
+                <Edition as linqr::Queryable>::schema(),
+            )
+            .and_then(decode_key::<Edition>)
         };
         let language = || Text("pt".into());
         let valid = read(1, vec![language(), I64(3)]).unwrap();

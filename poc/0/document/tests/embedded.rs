@@ -164,7 +164,7 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
         .store(db.named_collection::<Article>("stories")?)
         .build()?;
     block_on(scoped.scope(async {
-        assert!(matches!(Article::find(1).await, Err(kor_data::Error::Incompatible)));
+        assert!(matches!(Article::get(1).await, Err(kor_data::Error::Incompatible)));
         let proposal = Article { id: 1, title: "Wrong region".into(), draft: None };
         assert!(matches!(proposal.save().await, Err(refused) if matches!(refused.reason, kor_data::Error::Incompatible)));
     }).with(Region))?;
@@ -224,7 +224,7 @@ fn mongodb_projects_only_the_draft_field_an_editor_may_read() -> Test {
     assert!(replies.try_recv().is_err());
 
     block_on(app.scope(async {
-        let mut edit = Article::require(1).await?;
+        let mut edit = Article::get(1).require().await?;
         replies.try_recv()?; // Full read by the original author.
         edit.title = "My proposal".into();
         edit.draft.as_mut().unwrap().summary = "Proposed summary".into();
@@ -342,7 +342,7 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
     };
 
     let app = open(SchemaChange::Unchanged)?;
-    let read = || block_on(app.scope(Article::require(7)));
+    let read = || block_on(app.scope(Article::get(7).require()));
     let edited = read()??;
     assert_eq!(edited.title, "Second title");
     let draft = edited.draft.as_ref().unwrap();

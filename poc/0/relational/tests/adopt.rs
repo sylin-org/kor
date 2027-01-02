@@ -178,7 +178,7 @@ async fn contract(db: Database, independent: Database) -> Test {
         .store(tickets)
         .build()?;
     app.scope(async {
-        let mut owner = Agent::require(full).await?;
+        let mut owner = Agent::get(full).require().await?;
         assert_eq!(owner.capacity, 3);
         let refused = ticket(full, true).save().await.err().unwrap();
         assert!(matches!(refused.reason, Error::Rejected(_)));
@@ -295,7 +295,7 @@ async fn local_rules(db: &Database) -> Test {
             let rejected = reserved.save().await.err().unwrap();
             assert!(matches!(rejected.reason, Error::Rejected(codes) if codes == ["reserved"]));
             refused.proposal.save().await?;
-            let mut owner = Agent::require(id).await?;
+            let mut owner = Agent::get(id).require().await?;
             for (capacity, code) in [(6, "ceiling"), (0, "over_limit")] {
                 owner.capacity = capacity;
                 let refused = owner.save().await.err().unwrap();
@@ -304,7 +304,7 @@ async fn local_rules(db: &Database) -> Test {
             }
             let extra = ticket(id, true).save().await.err().unwrap();
             assert!(matches!(extra.reason, Error::Rejected(codes) if codes == ["over_limit"]));
-            assert_eq!(Agent::require(id).await?.capacity, 1);
+            assert_eq!(Agent::get(id).require().await?.capacity, 1);
             Test::Ok(())
         })
         .await??;

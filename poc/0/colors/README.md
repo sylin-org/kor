@@ -6,7 +6,7 @@ The [gallery](tests/gallery.rs) saves PNGs in PostgreSQL and opens them through 
 let allowed = Artwork::records().under(&permit)
     .select(|a| a.id).all().await?;
 let hits = colors.nearest(point, &allowed, 3).await?;
-let works = Artwork::find_many(hits.iter().map(|hit| hit.0))
+let works = Artwork::get(hits.iter().map(|hit| hit.0)).mapped()
     .under(&permit).await?;
 ```
 

@@ -108,7 +108,7 @@ async fn contract(db: Database) -> Test {
     );
     before
         .scope(async {
-            Ticket::require(id).await?.archive().await?;
+            Ticket::get(id).require().await?.archive().await?;
             Test::Ok(())
         })
         .with(desk.clone())
@@ -125,14 +125,14 @@ async fn contract(db: Database) -> Test {
     // endpoint may write through it, even for a change that needs no count.
     let (p, c) = agents()?.related(tickets()?, staffing()?)?.into_tables();
     let old = host().store(p).store(c).build()?;
-    let mut stale = old.scope(Agent::require(owner)).await??;
+    let mut stale = old.scope(Agent::get(owner).require()).await??;
     stale.name = "Wrong".into();
     assert!(
         matches!(old.scope(stale.save()).await?, Err(e) if matches!(e.reason, Error::Incompatible)),
         "unshared agent writer survived adoption"
     );
     old.scope(async {
-        let mut stale = Ticket::require(id).await?;
+        let mut stale = Ticket::get(id).require().await?;
         stale.subject = "Wrong".into();
         assert!(
             matches!(stale.save().await, Err(e) if matches!(e.reason, Error::Incompatible)),
@@ -146,7 +146,7 @@ async fn contract(db: Database) -> Test {
 
     let (p, c) = pair()?.into_tables();
     let app = host().store(p).store(c).build()?;
-    let mut sam = app.scope(Agent::require(owner)).await??;
+    let mut sam = app.scope(Agent::get(owner).require()).await??;
     sam.capacity = 1;
     assert!(
         matches!(app.scope(sam.save()).await?,
@@ -154,7 +154,7 @@ async fn contract(db: Database) -> Test {
         "shared parent ignored scoped assignments"
     );
     app.scope(async {
-        assert!(Ticket::find(id).await?.is_none());
+        assert!(Ticket::get(id).await?.is_none());
         let Err(full) = assignment().save().await else {
             panic!("assignment ignored other desks")
         };
@@ -168,7 +168,12 @@ async fn contract(db: Database) -> Test {
             panic!("restore ignored other desks")
         };
         assert!(matches!(denied.reason, Error::Rejected(codes) if codes == ["over_limit"]));
-        let refused = Agent::require(owner).await?.delete().await.unwrap_err();
+        let refused = Agent::get(owner)
+            .require()
+            .await?
+            .delete()
+            .await
+            .unwrap_err();
         assert!(
             matches!(refused.reason, Error::Rejected(codes) if codes == ["missing_parent"]),
             "deleted a shared parent with live references outside this branch"
@@ -182,8 +187,8 @@ async fn contract(db: Database) -> Test {
     .await??;
 
     app.scope(async {
-        let mut sam = Agent::require(owner).await?;
-        let mut request = Ticket::require(id).await?;
+        let mut sam = Agent::get(owner).require().await?;
+        let mut request = Ticket::get(id).require().await?;
         assert_eq!(request.subject, "Returns East");
         sam.capacity = 0;
         request.assigned = false;
@@ -198,8 +203,8 @@ async fn contract(db: Database) -> Test {
                 Err(Error::Rejected(codes)) if codes == ["over_limit"]),
             "transaction forgot the assignment at another desk"
         );
-        assert!(Ticket::require(id).await?.assigned);
-        assert_eq!(Agent::require(owner).await?.capacity, 2);
+        assert!(Ticket::get(id).require().await?.assigned);
+        assert_eq!(Agent::get(owner).require().await?.capacity, 2);
         sam.capacity = 1;
         transaction(async {
             sam.save().await?;
@@ -207,20 +212,20 @@ async fn contract(db: Database) -> Test {
             Ok(())
         })
         .await?;
-        assert!(!Ticket::require(id).await?.assigned);
+        assert!(!Ticket::get(id).require().await?.assigned);
         Test::Ok(())
     })
     .with(returns)
     .with(east)
     .await??;
     let remaining = app
-        .scope(Ticket::require(id))
+        .scope(Ticket::get(id).require())
         .with(desk)
         .with(west)
         .await??;
     assert_eq!(remaining.subject, "Desk West");
     assert!(remaining.assigned);
-    assert_eq!(app.scope(Agent::require(owner)).await??.capacity, 1);
+    assert_eq!(app.scope(Agent::get(owner).require()).await??.capacity, 1);
     assert_eq!(app.scope(roster.audit()).await??, Audit::default());
     Ok(())
 }

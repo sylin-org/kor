@@ -191,9 +191,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 - Direct keys are installed in sorted order. They retain their full names for `select::<T>("team-kor-queue")`. The usual ambiguity rules apply. A matching name never elects a provider or publishes an endpoint.
 - Optional features and target `cfg(...)` predicates gate the generated calls. Matching entries under exact target triples or crate-local predicates such as `cfg(test)` require a plain alias or exclusion and explicit composition.
 
-If a feature needs to work with the concrete types returned by `module()`, pass its setup to `kor::app!(using = [queue, dispatch])?`. You can combine `using` and `without`. Setup expressions run once in the caller's scope and can use local values, `?` and `.await`.
+For each participating key, KoR calls `module()` once. A contributor returns a value convertible into `Module`. A library that supplies shared types or algorithms can export `pub use kor::library as module;`. It contributes no installation or entry in the host inventory.
 
-For each participating key, KoR calls `module()` once. It passes the result by reference to each setup's `accept` method in list order, then converts the value into a `Module`. After discovery it calls `setup.install(app)` on each setup in the same order. Each call returns the next `AppBuilder`. Rust checks those methods against the active dependencies, including any plain `Module` results. The [console example](tests/launch/tests/discovery.rs) shows two sections sharing one optional contributor.
+Pass host choices to `kor::app!(using = [queue, dispatch])?`. You can combine `using` and `without`. Setup expressions run once in the caller’s scope and can use local values, `?` and `.await`. After discovery KoR calls `setup.install(app)` in list order. The [console example](tests/launch/tests/discovery.rs) adds two sections independently of the optional banner provider.
+
+A contributor that needs private types during assembly can export a `kor::Setup` inside its module. The builder applies visible setups before resolving the graph. A setup declares inputs for the host. It has no access to running services.
 
 For explicit composition of a typed contributor, use `app.with(kor::Module::from(vendor::module()))`. Passing the typed value straight to `with` would register the value itself.
 

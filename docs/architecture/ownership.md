@@ -7,7 +7,7 @@ Use this page to assign a responsibility in KoR. The [founding laws](../../VISIO
 Start with the Rust an author would try. Ask which part of the request would stop working if you took a mechanism away.
 
 ```rust
-let mut ticket = Ticket::require(id).await?;
+let mut ticket = Ticket::get(id).require().await?;
 ticket.subject = "Delivery delayed".into();
 ticket.save().await?;
 ```

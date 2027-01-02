@@ -104,7 +104,7 @@ fn plan(inputs: &[Contribution<'_, ResourcePart>]) -> Result<Plan, Error> {
 
 /// Portable model name, before native overrides or scoped name parts.
 /// A family can take the final segment or retain the complete namespace.
-pub fn resource_name<T: crate::Entity>() -> Result<Option<&'static str>, Error> {
+pub fn resource_name<T: linqr::HasKey>() -> Result<Option<&'static str>, Error> {
     let name = T::schema().note("kor.data", "name");
     if name.is_some_and(|value| !value.split('.').all(slug)) {
         return Err(Error::InvalidValue);

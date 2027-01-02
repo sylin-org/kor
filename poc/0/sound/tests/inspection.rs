@@ -106,7 +106,7 @@ async fn round_trip(db: Database, dir: &Path) -> Test {
             refused.reason,
             Error::MissingDestination("unbound")
         ));
-        assert!(writer.scope(Inspection::find(3)).await??.is_none());
+        assert!(writer.scope(Inspection::get(3)).await??.is_none());
         for (id, count) in [(1, 2000), (2, 2001)] {
             let signal = Recording::from_wav(wav(&samples[..count], 8000))?;
             writer.scope(Inspection { id, signal }.save()).await??;

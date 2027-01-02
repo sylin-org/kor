@@ -89,7 +89,7 @@ async fn archive(db: &Database, directory: &Path) -> Test<Table<Document>> {
 }
 
 async fn check(app: &App, n: u128, title: &str, bytes: &[u8]) -> Test {
-    let row = app.scope(Document::require(id(n))).await??;
+    let row = app.scope(Document::get(id(n)).require()).await??;
     assert_eq!(row.title, title);
     assert_eq!(&*row.content.open().await?, bytes);
     Ok(())
@@ -120,7 +120,7 @@ async fn run(db: Database, directory: &Path, phase: &str) -> Test {
             } else {
                 external().await?
             })?;
-            let mut row = app.scope(Document::require(id(1))).await??;
+            let mut row = app.scope(Document::get(id(1)).require()).await??;
             row.title = "Uncommitted".into();
             row.content = REPLACEMENT.into();
             app.scope(row.save()).await??;

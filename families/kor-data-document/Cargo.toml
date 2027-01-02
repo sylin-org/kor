@@ -8,9 +8,14 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+watch = ["kor-data/watch"]
+blob = ["kor-data/blob"]
+storage = ["blob"]
+
 [dependencies]
 linqr.workspace = true
-linqr-store = { version = "=0.4.2", default-features = false, features = ["doc"] }
+linqr-store = { version = "=0.4.3", default-features = false, features = ["doc"] }
 kor-data = { path = "../../pillars/kor-data", features = ["store"] }
 blocking = "1.7"
 

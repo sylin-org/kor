@@ -65,9 +65,9 @@ impl DatabaseLocation<'_> {
         &self,
         instance: &Instance,
         managed: &Managed<T>,
-    ) -> Result<(Arc<dyn Catalog<T>>, Partition), Error> {
+    ) -> Result<(Arc<dyn Catalog>, Partition), Error> {
         let configured = Scope::get::<super::Configured>().map_err(Error::Scope)?;
-        let host = &configured.0;
+        let host = &configured.databases;
         if !Arc::ptr_eq(&host.inventory, &self.db.inventory) {
             return Err(Error::Incompatible);
         }
@@ -86,9 +86,9 @@ impl DatabaseLocation<'_> {
 
     async fn check<T: Entity>(&self, instance: &Instance) -> Result<(), Error> {
         let policy = rules::<T>().map_err(Error::Access)?;
-        let sources = Scope::get::<Sources<T>>().map_err(Error::Scope)?;
+        let sources = crate::databases::sources::<T>()?;
         let (catalog, shape) = self.bind(instance, sources.configured()?)?;
-        catalog.verify(&shape, &policy).await
+        catalog.verify(&shape, policy.as_ref()).await
     }
 
     pub async fn verify<T: Entity>(&self) -> Result<(), Error> {
@@ -102,9 +102,20 @@ impl DatabaseLocation<'_> {
         T::Key: linqr::FromRow,
     {
         let instance = self.db.inventory.read().unwrap().get(&self.store)?;
-        let sources = Scope::get::<Sources<T>>().map_err(Error::Scope)?;
+        let sources = crate::databases::sources::<T>()?;
         let (catalog, _) = self.bind(&instance, sources.configured()?)?;
-        catalog.pending().await
+        catalog
+            .pending()
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok(crate::Pending {
+                    name: row.name,
+                    revision: row.revision,
+                    key: crate::record::decode::<T::Key>(row.key)?,
+                })
+            })
+            .collect()
     }
 
     /// Ask the adapter to prepare this mapping under the location's grant,
@@ -113,13 +124,13 @@ impl DatabaseLocation<'_> {
     pub async fn make_available<T: Entity>(&self) -> Result<(), Error> {
         let instance = self.db.inventory.read().unwrap().get(&self.store)?;
         let policy = rules::<T>().map_err(Error::Access)?;
-        let sources = Scope::get::<Sources<T>>().map_err(Error::Scope)?;
+        let sources = crate::databases::sources::<T>()?;
         let model = sources.configured()?;
         let (catalog, shape) = self.bind(&instance, model)?;
         if instance.create {
             model.source(&instance, &shape)?.prepare().await?;
         }
-        catalog.verify(&shape, &policy).await
+        catalog.verify(&shape, policy.as_ref()).await
     }
 
     /// Replace the rules for the whole table, including every row sharing
@@ -128,8 +139,8 @@ impl DatabaseLocation<'_> {
     pub async fn change_rules<T: Entity>(&self, next: &Policy<T>) -> Result<(), Error> {
         let instance = self.db.inventory.read().unwrap().get(&self.store)?;
         let old = rules::<T>().map_err(Error::Access)?;
-        let sources = Scope::get::<Sources<T>>().map_err(Error::Scope)?;
+        let sources = crate::databases::sources::<T>()?;
         let (catalog, shape) = self.bind(&instance, sources.configured()?)?;
-        catalog.change_rules(&shape, &old, next).await
+        catalog.change_rules(&shape, old.as_ref(), next).await
     }
 }

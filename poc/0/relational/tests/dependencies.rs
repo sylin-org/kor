@@ -159,7 +159,7 @@ async fn contract(db: Database) -> Test {
         other.id = p1_domain::TicketId::fresh();
         other.assignee = Some(sam);
         let mut other = other.save().await?;
-        let mut member = Agent::require(sam).await?;
+        let mut member = Agent::get(sam).require().await?;
         member.capacity = 1;
         jo.capacity = 1;
         transaction(async {
@@ -181,8 +181,8 @@ async fn contract(db: Database) -> Test {
             2,
             "collapsed different assignees"
         );
-        assert_eq!(Ticket::require(ticket.id).await?.assignee, Some(sam));
-        assert_eq!(Ticket::require(other.id).await?.assignee, Some(jo.id));
+        assert_eq!(Ticket::get(ticket.id).require().await?.assignee, Some(sam));
+        assert_eq!(Ticket::get(other.id).require().await?.assignee, Some(jo.id));
 
         member.capacity = 2;
         jo.capacity = 0;
@@ -196,7 +196,7 @@ async fn contract(db: Database) -> Test {
             matches!(result, Err(kor_data::Error::Rejected(codes)) if codes == ["over_limit"]),
             "only checked the first parent"
         );
-        assert_eq!(Agent::require(member.id).await?.capacity, 1);
+        assert_eq!(Agent::get(member.id).require().await?.capacity, 1);
         Test::Ok(())
     })
     .with(account)

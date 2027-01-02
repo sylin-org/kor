@@ -9,7 +9,7 @@ use kor_data::{Error, Manage, Record, transaction};
 use kor_data_relational::{Database, Table};
 use linqr::FirstRow;
 use observe::Reads;
-use p2_placement::{Document, DocumentId};
+use p2_placement::Document;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -120,7 +120,7 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
                     refused.reason,
                     Error::MissingDestination("missing")
                 ));
-                assert!(Document::find(refused.proposal.id).await?.is_none());
+                assert!(Document::get(refused.proposal.id).await?.is_none());
                 let backup = kor_data::Destination::named("backup");
                 let copy = kor_data::copy_blob!(refused.proposal, content, preferring backup);
                 let Err(refused) = requested.scope(copy).await? else {
@@ -168,17 +168,18 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
             }
             "replace" => {
                 let row = Document::query(|d| d.title == "Filed")
-                    .first()
+                    .order_by(|d| d.id)
+                    .page(1)
                     .await?
+                    .items
+                    .pop()
                     .unwrap();
-                let mut rows = Document::find_many([row.id, DocumentId::fresh(), row.id]).await?;
-                let [Some(first), None, Some(second)] = rows.as_mut_slice() else {
-                    panic!("expected two independent values and one missing key");
-                };
+                let mut first = Document::get(row.id).require().await?;
+                let mut second = Document::get(row.id).require().await?;
                 reads.expect(0);
                 first.content = b"proposal".as_slice().into();
                 first.save().await?;
-                let saved = Document::require(row.id).await?;
+                let saved = Document::get(row.id).require().await?;
                 assert_eq!(saved.content.version(), first.content.version());
                 assert_eq!(second.content.version(), row.content.version());
                 // A later save replaces the row. Both earlier versions remain readable.

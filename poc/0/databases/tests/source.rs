@@ -50,20 +50,24 @@ fn explicit_store_overrides_session_and_session_overrides_deployment() -> Test {
             host.scope(task.save()).await??;
         }
         assert!(matches!(
-            undecided.scope(Task::find(1)).await?,
+            undecided.scope(Task::get(1)).await?,
             Err(Error::AmbiguousStore)
         ));
         assert_eq!(
-            undecided.scope(Task::require(1)).with(WEST).await??.title,
+            undecided
+                .scope(Task::get(1).require())
+                .with(WEST)
+                .await??
+                .title,
             "west"
         );
         assert_eq!(
-            app.scope(Task::require(1)).await??.title,
+            app.scope(Task::get(1).require()).await??.title,
             "east",
             "deployment choice was lost"
         );
         assert_eq!(
-            app.scope(Task::require(1))
+            app.scope(Task::get(1).require())
                 .with(Allocation(WEST))
                 .await??
                 .title,
@@ -71,7 +75,7 @@ fn explicit_store_overrides_session_and_session_overrides_deployment() -> Test {
             "session did not replace deployment"
         );
         assert_eq!(
-            app.scope(Task::require(1))
+            app.scope(Task::get(1).require())
                 .with(Allocation(WEST))
                 .with(EAST)
                 .await??
@@ -79,9 +83,9 @@ fn explicit_store_overrides_session_and_session_overrides_deployment() -> Test {
             "east",
             "operation did not replace session"
         );
-        assert_eq!(fixed.scope(Task::require(1)).await??.title, "east");
+        assert_eq!(fixed.scope(Task::get(1).require()).await??.title, "east");
         assert!(matches!(
-            app.scope(Task::find(1))
+            app.scope(Task::get(1))
                 .with(Allocation(Store::named("missing")))
                 .await?,
             Err(Error::UnknownStore(_))
@@ -129,7 +133,7 @@ fn catalog_addresses_are_explicit_and_local_to_the_host() -> Test {
             .with(Allocation(WEST))
             .await??;
         assert!(
-            app.scope(Task::find(1))
+            app.scope(Task::get(1))
                 .with(Allocation(WEST))
                 .await??
                 .is_none()

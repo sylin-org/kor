@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use futures_lite::StreamExt;
 use kor::{App, Module, prelude::*};
-use kor_data::{Error, Manage, ReadRows, Record, Store, Stores};
+use kor_data::{Error, Manage, Record, Store, Stores};
 use kor_data_relational::{Column, Error as SqlError, Session, Value};
 use kor_data_sqlite::sqlite;
 use p1_archive::{Archive, InspectArchive, archive};
@@ -46,8 +45,8 @@ impl Job {
     ) -> Result<(), (Step, Error)> {
         self.app
             .scope(async {
-                let mut rows = Todo::query(|t| t.completed).order_by(|t| t.id).rows();
-                while let Some(row) = rows.try_next().await.map_err(|e| (Read, e))? {
+                let mut rows = Todo::query(|t| t.completed).order_by(|t| t.id).stream();
+                while let Some(row) = rows.next().await.map_err(|e| (Read, e.into()))? {
                     let insert = InsertCold(row.id, row.generation);
                     let remove = RemoveLiveSource(row.id, row.generation);
                     row.insert()
@@ -57,7 +56,7 @@ impl Job {
                     confirmed(insert).await;
                     // This job promises to remove only the generation it copied.
                     kor_data::transaction(async {
-                        let current = Todo::find(row.id).await?.ok_or(Error::Conflict)?;
+                        let current = Todo::get(row.id).await?.ok_or(Error::Conflict)?;
                         if current.generation != row.generation {
                             return Err(Error::Conflict);
                         }
@@ -219,10 +218,10 @@ fn keep_unselected_and_unconfirmed_rows() -> Test {
         assert_eq!(effects, [InsertCold(1, 10), RemoveLiveSource(1, 10)]);
         job.app
             .scope(async {
-                assert!(Todo::find(1).await?.is_none());
-                assert_eq!(Todo::require(2).await?, draft);
+                assert!(Todo::get(1).await?.is_none());
+                assert_eq!(Todo::get(2).require().await?, draft);
                 for id in 3..=12 {
-                    assert_eq!(Todo::require(id).await?, todo(id, id * 10));
+                    assert_eq!(Todo::get(id).require().await?, todo(id, id * 10));
                 }
                 assert_eq!(
                     COLD.scope(Todo::query(|t| t.id > 0).order_by(|t| t.id).all())
@@ -309,14 +308,14 @@ fn never_delete_an_edit_or_a_recreated_key() -> Test {
                 "{stopped:?}"
             );
             assert_eq!(
-                job.app.scope(Todo::require(1)).await??,
+                job.app.scope(Todo::get(1).require()).await??,
                 Todo {
                     completed: recreate,
                     ..todo(1, 11)
                 }
             );
             assert_eq!(
-                job.app.scope(Todo::require(1)).with(COLD).await??,
+                job.app.scope(Todo::get(1).require()).with(COLD).await??,
                 todo(1, 10)
             );
             Test::Ok(())
@@ -335,7 +334,7 @@ fn removal_obeys_retention_even_when_enumeration_finishes() -> Test {
             .await
             .unwrap();
         assert_eq!(effects, [InsertCold(1, 10), RemoveLiveSource(1, 10)]);
-        assert!(job.app.scope(Todo::find(1)).await??.is_none());
+        assert!(job.app.scope(Todo::get(1)).await??.is_none());
         assert_eq!(
             job.app
                 .scope(Todo::archived().find(1))
@@ -344,7 +343,7 @@ fn removal_obeys_retention_even_when_enumeration_finishes() -> Test {
             Some(todo(1, 10))
         );
         assert_eq!(
-            job.app.scope(Todo::require(1)).with(COLD).await??,
+            job.app.scope(Todo::get(1).require()).with(COLD).await??,
             todo(1, 10)
         );
         Test::Ok(())
@@ -376,7 +375,7 @@ fn a_refused_removal_leaves_two_copies() -> Test {
         assert_eq!(effects, [InsertCold(1, 10)]);
         for store in [HOME, COLD] {
             assert_eq!(
-                job.app.scope(Todo::require(1)).with(store).await??,
+                job.app.scope(Todo::get(1).require()).with(store).await??,
                 todo(1, 10)
             );
         }
@@ -413,11 +412,11 @@ fn lost_commit_replies_are_never_counted() -> Test {
                 }
             );
             assert_eq!(
-                job.app.scope(Todo::require(1)).with(COLD).await??,
+                job.app.scope(Todo::get(1).require()).with(COLD).await??,
                 todo(1, 10)
             );
             assert_eq!(
-                job.app.scope(Todo::find(1)).await??,
+                job.app.scope(Todo::get(1)).await??,
                 (store == COLD).then(|| todo(1, 10))
             );
             Test::Ok(())
@@ -450,7 +449,7 @@ fn cancellation_after_confirmation_stops_before_removal() -> Test {
         }
         for store in [HOME, COLD] {
             assert_eq!(
-                job.app.scope(Todo::require(1)).with(store).await??,
+                job.app.scope(Todo::get(1).require()).with(store).await??,
                 todo(1, 10)
             );
         }
@@ -486,7 +485,7 @@ fn restart_after_insert_requires_reconciliation() -> Test {
         );
         for store in [HOME, COLD] {
             assert_eq!(
-                job.app.scope(Todo::require(1)).with(store).await??,
+                job.app.scope(Todo::get(1).require()).with(store).await??,
                 todo(1, 10)
             );
         }

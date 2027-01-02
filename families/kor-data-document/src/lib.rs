@@ -5,11 +5,12 @@ mod shape;
 use kor_data::{
     Entity,
     provider::{
-        Intent, Observation, Partition, Proposal, Read, ReadScope, Write, managed, unique_fields,
+        Descriptor, Intent, Observation, Partition, Proposal, Read, Requirements, Selection, Write,
+        managed, unique_fields,
     },
 };
 use linqr::{
-    BoxFuture, Fetch, HasKey,
+    BoxFuture, HasKey,
     ir::{ParamId, Scalar},
     policy::Policy,
 };
@@ -136,35 +137,32 @@ pub struct Database<P> {
 }
 
 impl<P: Provider> kor_data::provider::Database for Database<P> {
-    type Binding<T: Entity> = Collection<T, P>;
-
-    fn bind<T: Entity>(&self, partition: &Partition) -> Result<Self::Binding<T>, kor_data::Error> {
-        let mut binding = self.collection::<T>()?;
+    type Binding = Collection<(), P>;
+    fn bind(
+        &self,
+        model: Descriptor,
+        partition: &Partition,
+    ) -> Result<Self::Binding, kor_data::Error> {
+        let mut binding = self.conventional(model)?;
         binding.layout = binding.resolve(partition)?;
         binding.bound = Some(Box::new(partition.clone()));
         Ok(binding)
     }
-
-    fn identifier<T: Entity>(
-        binding: &Self::Binding<T>,
-        partition: &Partition,
-    ) -> Result<Option<String>, kor_data::Error> {
-        Ok(Some(binding.resolve(partition)?.name.clone()))
+    fn identifier(binding: &Self::Binding) -> Option<String> {
+        Some(binding.name().to_owned())
     }
-
-    fn catalog<T: Entity>(
-        binding: Arc<Self::Binding<T>>,
-    ) -> Result<Arc<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
+    fn catalog(
+        binding: Arc<Self::Binding>,
+    ) -> Result<Arc<dyn kor_data::provider::Catalog>, kor_data::Error> {
         Ok(binding)
     }
-
-    async fn provision<T: Entity>(
-        binding: &Self::Binding<T>,
+    async fn provision(
+        binding: &Self::Binding,
         partition: &Partition,
+        policy: &dyn Requirements,
     ) -> Result<(), kor_data::Error> {
-        let policy = kor_data::rules::<T>().map_err(kor_data::Error::Access)?;
         binding
-            .install(binding.admin_layout(partition)?, &policy)
+            .install(binding.admin_layout(partition)?, policy)
             .await?;
         Ok(())
     }
@@ -178,33 +176,43 @@ impl<P: Provider> Database<P> {
     }
 
     pub fn collection<T: Entity>(&self) -> Result<Collection<T, P>, Error> {
-        let schema = T::schema();
+        self.conventional(Descriptor::of::<T>().map_err(|_| Error::Schema)?)
+    }
+    fn conventional<T>(&self, descriptor: Descriptor) -> Result<Collection<T, P>, Error> {
+        let schema = descriptor.schema;
         // LinqR also honors a relational table declaration as the collection fallback.
         let fixed = schema.note(linqr_store::doc::OWNER, "collection").is_some()
             || schema.note("relational", "table").is_some();
         let mut name = linqr_store::doc::collection_name(schema);
-        if !fixed
-            && let Some(logical) =
-                kor_data::provider::resource_name::<T>().map_err(|_| Error::Schema)?
-        {
+        if !fixed && let Some(logical) = descriptor.name {
             name = logical.to_owned();
         }
-        self.map(name, fixed)
+        self.map(descriptor, name, fixed)
     }
     pub fn named_collection<T: Entity>(
         &self,
         name: impl Into<String>,
     ) -> Result<Collection<T, P>, Error> {
-        self.map(name.into(), true)
+        self.map(
+            Descriptor::of::<T>().map_err(|_| Error::Schema)?,
+            name.into(),
+            true,
+        )
     }
 
-    fn map<T: Entity>(&self, name: String, fixed: bool) -> Result<Collection<T, P>, Error> {
+    fn map<T>(
+        &self,
+        descriptor: Descriptor,
+        name: String,
+        fixed: bool,
+    ) -> Result<Collection<T, P>, Error> {
         if name.to_ascii_lowercase().contains("__k_") {
             return Err(Error::Schema);
         }
         Ok(Collection {
             provider: self.provider.clone(),
-            layout: Arc::new(Layout::new::<T>(name)?),
+            layout: Arc::new(Layout::new(descriptor, name)?),
+            retained: descriptor.retained,
             bound: None,
             fixed,
             model: PhantomData,
@@ -212,7 +220,9 @@ impl<P: Provider> Database<P> {
     }
 }
 
+impl<T: HasKey, P> kor_data::provider::Mapped<T> for Collection<T, P> {}
 pub struct Collection<T, P> {
+    retained: fn() -> Result<bool, kor_data::Error>,
     provider: Arc<P>,
     layout: Arc<Layout>,
     // A configured source receives the physical shape without row values.
@@ -222,11 +232,11 @@ pub struct Collection<T, P> {
     model: PhantomData<fn() -> T>,
 }
 
-impl<T: Entity, P: Provider> kor_data::provider::Catalog<T> for Collection<T, P> {
+impl<P: Provider> kor_data::provider::Catalog for Collection<(), P> {
     fn verify<'a>(
         &'a self,
         partition: &'a Partition,
-        policy: &'a Policy<T>,
+        policy: &'a dyn Requirements,
     ) -> BoxFuture<'a, Result<(), kor_data::Error>> {
         Box::pin(async move {
             let layout = self.admin_layout(partition)?;
@@ -236,7 +246,7 @@ impl<T: Entity, P: Provider> kor_data::provider::Catalog<T> for Collection<T, P>
     }
 }
 
-impl<T: HasKey, P: Provider> Collection<T, P> {
+impl<T, P: Provider> Collection<T, P> {
     pub fn name(&self) -> &str {
         &self.layout.name
     }
@@ -251,7 +261,7 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
         if self.fixed && !partition.keys.is_empty() {
             return Err(kor_data::Error::Incompatible);
         }
-        for field in unique_fields::<T>() {
+        for field in unique_fields(self.layout.schema) {
             let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
             if partition.is_split(axis) {
                 return Err(kor_data::Error::Incompatible);
@@ -261,12 +271,11 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
         if name == self.name() && partition.keys.is_empty() {
             return Ok(self.layout.clone());
         }
-        Ok(Arc::new(self.layout.scoped::<T>(name, &partition.keys)?))
+        Ok(Arc::new(self.layout.scoped(name, &partition.keys)?))
     }
 
-    fn requirement(&self, policy: &Policy<T>) -> Result<Requirement, Error> {
-        let (plan, params) = linqr_store::lower_to_physical(None, &policy.passing(), Fetch::All)
-            .map_err(|_| Error::Unsupported)?;
+    fn requirement(&self, policy: &dyn Requirements) -> Result<Requirement, Error> {
+        let (plan, params) = policy.lower().map_err(|_| Error::Unsupported)?;
         let pipeline = DocumentCompiler::compile_with_dialect(&plan, P::DIALECT, false)
             .map_err(|_| Error::Unsupported)?;
         Ok(Requirement {
@@ -276,12 +285,13 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
     }
 
     fn admin_layout(&self, partition: &Partition) -> Result<Arc<Layout>, kor_data::Error> {
-        if kor_data::retains::<T>()? {
+        if (self.retained)()? {
             return Err(kor_data::Error::Incompatible);
         }
         self.resolve(partition)
     }
-
+}
+impl<T: HasKey, P: Provider> Collection<T, P> {
     fn effective_layout(&self) -> Result<Arc<Layout>, Error> {
         match Partition::declared::<T>().and_then(|shape| match shape {
             Some(shape) => self.admin_layout(&shape),
@@ -305,13 +315,19 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
     pub async fn verify_with(&self, policy: &Policy<T>) -> Result<(), Error> {
         self.inspect(self.effective_layout()?, Some(policy)).await
     }
-
-    async fn inspect(&self, layout: Arc<Layout>, policy: Option<&Policy<T>>) -> Result<(), Error> {
+}
+impl<T, P: Provider> Collection<T, P> {
+    async fn inspect(
+        &self,
+        layout: Arc<Layout>,
+        policy: Option<&dyn Requirements>,
+    ) -> Result<(), Error> {
         let required = policy.map(|p| self.requirement(p)).transpose()?;
         let backend = self.provider.clone();
         blocking::unblock(move || backend.verify(&layout, required.as_ref())).await
     }
-
+}
+impl<T: HasKey, P: Provider> Collection<T, P> {
     /// Use the host's assembled declarations, or the model alone outside a host.
     pub async fn ensure(&self) -> Result<SchemaChange, Error>
     where
@@ -328,11 +344,12 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
     pub async fn ensure_with(&self, policy: &Policy<T>) -> Result<SchemaChange, Error> {
         self.install(self.effective_layout()?, policy).await
     }
-
+}
+impl<T, P: Provider> Collection<T, P> {
     async fn install(
         &self,
         layout: Arc<Layout>,
-        policy: &Policy<T>,
+        policy: &dyn Requirements,
     ) -> Result<SchemaChange, Error> {
         let required = self.requirement(policy)?;
         let backend = self.provider.clone();
@@ -340,28 +357,28 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
     }
 }
 
-fn prepare<T: HasKey>(
+fn prepare(
     dialect: DocDialect,
     layout: &Layout,
-    scope: &ReadScope<'_, T>,
-    question: &linqr::ir::LogicalPlan<T>,
-    fetch: Fetch,
-    whole: bool,
+    selection: Selection<'_>,
 ) -> Result<(DocPipeline, Vec<Scalar>), Error> {
+    let whole = selection.whole;
     let managed::Lowered {
         plan,
         mut params,
         input,
-    } = managed::lower(scope, scope.visible, question, fetch, whole)
-        .map_err(|_| Error::Unsupported)?;
+    } = selection.single().map_err(|_| Error::Unsupported)?;
     if input.rows.is_some() {
         return Err(Error::Incompatible);
     }
     let mut compiled = DocumentCompiler::compile_with_dialect(&plan, dialect, false)
         .map_err(|_| Error::Unsupported)?;
     if compiled.relation_slots != 1
-        || compiled.result != DocumentResult::Projected
-        || (whole && compiled.outputs.len() != T::LEAVES)
+        || !matches!(
+            compiled.result,
+            DocumentResult::Projected | DocumentResult::Count
+        )
+        || (whole && compiled.outputs.len() != layout.schema.columns.len())
     {
         return Err(Error::Unsupported);
     }
@@ -384,7 +401,7 @@ fn prepare<T: HasKey>(
         let DocVal::Doc(entries) = stage else {
             return Err(Error::Unsupported);
         };
-        if !matches!(entries.as_slice(),[(name,_)] if matches!(name.as_ref(),"$match"|"$sort"|"$addFields"|"$unset"|"$limit"|"$skip"|"$project"|"$group"|"$set"))
+        if !matches!(entries.as_slice(),[(name,_)] if matches!(name.as_ref(),"$match"|"$sort"|"$addFields"|"$unset"|"$limit"|"$skip"|"$project"|"$count"|"$group"|"$set"))
         {
             return Err(Error::Unsupported);
         }
@@ -392,18 +409,16 @@ fn prepare<T: HasKey>(
     Ok((compiled, params))
 }
 
-impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
+impl<T: 'static, P: Provider> Read for Collection<T, P> {
     fn scan(
         &self,
-        scope: &ReadScope<'_, T>,
-        question: &linqr::ir::LogicalPlan<T>,
-        whole: bool,
+        selection: Selection<'_>,
     ) -> Result<kor_data::provider::Cursor, kor_data::Error> {
         if kor_data::provider::in_transaction() {
             return Err(kor_data::Error::Incompatible);
         }
-        let layout = self.resolve(scope.partition)?;
-        let (query, params) = prepare(P::DIALECT, &layout, scope, question, Fetch::All, whole)?;
+        let layout = self.resolve(selection.scope.partition)?;
+        let (query, params) = prepare(P::DIALECT, &layout, selection)?;
         let backend = self.provider.clone();
         kor_data::provider::cursor(move |emit| {
             Ok(backend.scan(&layout, &query, &params, &mut |values| {
@@ -414,13 +429,10 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
 
     fn read(
         &self,
-        scope: &ReadScope<'_, T>,
-        question: &linqr::ir::LogicalPlan<T>,
-        fetch: Fetch,
-        whole: bool,
+        selection: Selection<'_>,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        let prepared = self.resolve(scope.partition).and_then(|layout| {
-            let (query, params) = prepare(P::DIALECT, &layout, scope, question, fetch, whole)?;
+        let prepared = self.resolve(selection.scope.partition).and_then(|layout| {
+            let (query, params) = prepare(P::DIALECT, &layout, selection)?;
             Ok((layout, query, params))
         });
         let backend = self.provider.clone();
@@ -435,8 +447,8 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
     }
 }
 
-impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
-    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<(), kor_data::Error>> {
+impl<T: 'static, P: Provider> Write for Collection<T, P> {
+    fn write(&self, proposal: Proposal<'_>) -> BoxFuture<'static, Result<(), kor_data::Error>> {
         if proposal.retained() {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
@@ -470,3 +482,6 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
         })
     }
 }
+
+/// This library supplies family contracts. Only adapters install a provider.
+pub use kor_data::provider::family as module;

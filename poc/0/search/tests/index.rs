@@ -85,8 +85,7 @@ impl Embed for Model {
 
 fn stories() -> kor::AppBuilder {
     let postgres = kor_data_postgres::module();
-    let mut stories = manage::<Story>();
-    stories.accept(&postgres);
+    let stories = manage::<Story>();
     stories.install(
         App::builder()
             .with(kor::Module::from(postgres))

@@ -156,3 +156,6 @@ impl std::error::Error for Error {
         }
     }
 }
+
+/// This library supplies family contracts. Only adapters install a provider.
+pub use kor_data::provider::family as module;

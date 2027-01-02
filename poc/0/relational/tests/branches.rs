@@ -53,12 +53,12 @@ async fn contract(db: Database) -> Test {
         assert_eq!(mine().select(|t| t.id).all().await?, [1]);
         assert_eq!(Ticket::records().count().await?, 2);
 
-        let mut ticket = Ticket::require(1).await?;
+        let mut ticket = Ticket::get(1).require().await?;
         ticket.branch = "West".into();
         ticket.save().await?;
         assert_eq!(mine().count().await?, 0);
         assert_eq!(Ticket::query(|t| t.branch == "West").count().await?, 2);
-        assert_eq!(Ticket::require(1).await?.branch, "West");
+        assert_eq!(Ticket::get(1).require().await?.branch, "West");
         Test::Ok(())
     })
     .await?

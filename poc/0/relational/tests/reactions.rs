@@ -50,13 +50,13 @@ async fn contract(open: impl Fn() -> Database) -> Test {
                 // Starting outside the rule creates no exit.
                 todo(TodoId::fresh(), true).save().await?;
                 let mut task = todo(id, false).save().await?;
-                let mut stale = Todo::require(id).await?;
+                let mut stale = Todo::get(id).require().await?;
                 task.title = "Pack today".into();
                 task.save().await?;
                 stale.done = true;
                 let refused = stale.insert().await.err().unwrap();
                 assert!(matches!(refused.reason, Error::Conflict));
-                assert!(!Todo::require(id).await?.done);
+                assert!(!Todo::get(id).require().await?.done);
                 Ok::<_, Box<dyn std::error::Error>>(refused.proposal)
             })
             .await??;
@@ -67,7 +67,7 @@ async fn contract(open: impl Fn() -> Database) -> Test {
             // Saving the refused proposal replaces the current fields and
             // generates the exit from the pending set.
             let mut task = proposed.save().await?;
-            let stored = Todo::require(id).await?;
+            let stored = Todo::get(id).require().await?;
             assert!(stored.done);
             assert_eq!(stored.title, "Pack");
             task.title = "Packed".into();
@@ -117,7 +117,7 @@ async fn missing_reaction(db: &Database, current: &App) -> Test {
     let id = TodoId::fresh();
     let refused = partial.scope(todo(id, false).save()).await?.err().unwrap();
     assert!(matches!(refused.reason, Error::Incompatible));
-    assert!(current.scope(Todo::find(id)).await??.is_none());
+    assert!(current.scope(Todo::get(id)).await??.is_none());
     Ok(())
 }
 
@@ -194,7 +194,7 @@ async fn composite_key(db: &Database) -> Test {
         }
         .save()
         .await?;
-        let mut edition = Edition::require((language, number)).await?;
+        let mut edition = Edition::get((language, number)).require().await?;
         edition.released = true;
         edition.save().await?;
         Test::Ok(())

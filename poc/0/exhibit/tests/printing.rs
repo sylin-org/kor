@@ -133,7 +133,8 @@ fn supplied_prints() -> Check {
         let trace = Trace::default();
         let input = upload()?;
         let build = || {
-            Brief::require(1)
+            Brief::get(1)
+                .require()
                 .poster(input.clone())
                 .render()
                 .save_print(TITLE)
@@ -146,7 +147,7 @@ fn supplied_prints() -> Check {
 
         let plain = app
             .scope(async {
-                let brief = timed("read", Brief::require(1)).await?;
+                let brief = timed("read", Brief::get(1).require()).await?;
                 let poster = brief.poster(input.clone());
                 let page = timed("render", poster.render()).await?;
                 steps::save_print(&page, TITLE).await
@@ -178,7 +179,7 @@ fn preview_under_the_polling_host_then_reuse_one_page() -> Check {
         seed(&east, "").await?;
         seed(&west, "Night Market").await?;
         let picture = upload()?;
-        let preview = || Brief::require(1).poster(picture.clone()).render();
+        let preview = || Brief::get(1).require().poster(picture.clone()).render();
         let pending = east.run(preview)?;
         a.expect(&[]);
         let page = west.scope(pending).await??;
@@ -193,7 +194,8 @@ fn preview_under_the_polling_host_then_reuse_one_page() -> Check {
         b.expect(&["read", "render", "read", "render"]);
         let failed = east
             .scope(
-                Brief::require(1)
+                Brief::get(1)
+                    .require()
                     .poster(upload()?)
                     .render()
                     .save_print(TITLE),
@@ -208,7 +210,8 @@ fn preview_under_the_polling_host_then_reuse_one_page() -> Check {
         a.expect(&["read", "render"]);
         let missing = west
             .scope(
-                Brief::require(2)
+                Brief::get(2)
+                    .require()
                     .poster(upload()?)
                     .render()
                     .save_print(TITLE),
@@ -259,7 +262,8 @@ fn local_artist() -> Check {
         let app = open(home.path(), &trace, true).await?;
         seed(&app, "Night Market").await?;
         let build = || {
-            Brief::require(1)
+            Brief::get(1)
+                .require()
                 .generate_poster(&artist)
                 .render()
                 .save_print(TITLE)
@@ -269,7 +273,8 @@ fn local_artist() -> Check {
         let missing = ollama("kor-test-absent-model").at_port(port);
         let failed = app
             .scope(
-                Brief::require(1)
+                Brief::get(1)
+                    .require()
                     .generate_poster(&missing)
                     .render()
                     .save_print(TITLE),
@@ -283,7 +288,7 @@ fn local_artist() -> Check {
 
         let plain = app
             .scope(async {
-                let brief = timed("read", Brief::require(1)).await?;
+                let brief = timed("read", Brief::get(1).require()).await?;
                 let poster = brief.generate_poster(&artist).await?;
                 let page = timed("render", poster.render()).await?;
                 steps::save_print(&page, TITLE).await
@@ -303,7 +308,7 @@ fn local_artist() -> Check {
         let refused = failure.downcast::<Refused<Artwork>>()?;
         assert!(matches!(refused.reason, Error::ReadOnly));
         let id = refused.proposal.id;
-        assert!(reader.scope(Artwork::find(id)).await??.is_none());
+        assert!(reader.scope(Artwork::get(id)).await??.is_none());
         let retry = app.scope(refused.proposal.insert()).await??;
         assert_eq!(retry.id, id);
         trace.expect(&[]);
@@ -322,7 +327,9 @@ fn borrow_a_layout_and_retry_only_the_refused_write() -> Check {
         let app = open(home.path(), &trace, true).await?;
         seed(&app, "").await?;
         let reader = open(home.path(), &trace, false).await?;
-        let mut poster = reader.scope(Brief::require(1).poster(upload()?)).await??;
+        let mut poster = reader
+            .scope(Brief::get(1).require().poster(upload()?))
+            .await??;
         let id = poster.id;
         // The opaque future here belongs to Poster. Its error survives the extension.
         let failed = reader
@@ -348,7 +355,7 @@ fn borrow_a_layout_and_retry_only_the_refused_write() -> Check {
         assert!(matches!(refusal.reason, Error::ReadOnly));
         let key = refusal.proposal.id;
         let bytes = refusal.proposal.image.bytes.open().await?;
-        assert!(reader.scope(Artwork::find(key)).await??.is_none());
+        assert!(reader.scope(Artwork::get(key)).await??.is_none());
         let kept = app.scope(refusal.proposal.insert()).await??;
         assert_eq!(kept.id, key);
         assert_eq!(kept.image.bytes.open().await?, bytes);

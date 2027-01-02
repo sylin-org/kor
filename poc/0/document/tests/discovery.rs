@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::prelude::*;
-use kor_data::{Database, Databases, Record, Store, manage};
+use kor_data::{Database, Databases, Record, Store};
 
 #[entity]
 struct Memo {
@@ -13,7 +13,7 @@ struct Memo {
 fn a_direct_document_provider_serves_the_same_record_api() -> Result<(), Box<dyn std::error::Error>>
 {
     let uri = std::env::var("KOR_TEST_MONGODB")?;
-    let app = kor::app!(using = [manage::<Memo>()])?
+    let app = kor::app!()?
         .with(
             Database::new("mongodb", uri)
                 .database("owner")
@@ -32,13 +32,16 @@ fn a_direct_document_provider_serves_the_same_record_api() -> Result<(), Box<dyn
             )
             .await??;
         let draft = app
-            .scope(Memo::require(entry.id))
+            .scope(Memo::get(entry.id).require())
             .with(Store::named("mongodb"))
             .await??;
         assert_eq!(draft.text, "draft");
         entry.text = "published".into();
         app.scope(entry.save()).await??;
-        assert_eq!(app.scope(Memo::require(entry.id)).await??.text, "published");
+        assert_eq!(
+            app.scope(Memo::get(entry.id).require()).await??.text,
+            "published"
+        );
         Ok(())
     })
 }

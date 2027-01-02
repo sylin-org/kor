@@ -59,37 +59,41 @@ async fn contract(db: Database) -> Test {
             })
             .await?;
             assert_eq!(
-                Letter::require(1).await?.title,
+                Letter::get(1).require().await?.title,
                 "Open",
                 "the scoped save changed the source"
             );
             assert_eq!(
-                with(partition("cold"), Letter::require(1)).await?.title,
+                with(partition("cold"), Letter::get(1).require())
+                    .await?
+                    .title,
                 "Closed"
             );
             rollback("Not approved")
         })
         .await?;
         assert!(matches!(cancel, Outcome::RolledBack(_)));
-        assert_eq!(Letter::require(1).await?.title, "Open");
+        assert_eq!(Letter::get(1).require().await?.title, "Open");
 
         with(partition("cold"), async {
             original.save().await?;
             Ok(())
         })
         .await?;
-        assert_eq!(Letter::require(1).await?.title, "Open");
+        assert_eq!(Letter::get(1).require().await?.title, "Open");
         original.title = "Re-opened".into();
         with(partition("cold"), async {
             original.save().await?;
             Ok(())
         })
         .await?;
-        assert_eq!(Letter::require(1).await?.title, "Open");
+        assert_eq!(Letter::get(1).require().await?.title, "Open");
         original.save().await?;
-        assert_eq!(Letter::require(1).await?.title, "Re-opened");
+        assert_eq!(Letter::get(1).require().await?.title, "Re-opened");
         assert_eq!(
-            with(partition("cold"), Letter::require(1)).await?.title,
+            with(partition("cold"), Letter::get(1).require())
+                .await?
+                .title,
             "Re-opened"
         );
 
@@ -103,9 +107,11 @@ async fn contract(db: Database) -> Test {
             Ok(())
         })
         .await?;
-        assert!(Letter::find(1).await?.is_none());
+        assert!(Letter::get(1).await?.is_none());
         assert_eq!(
-            with(partition("archive"), Letter::require(1)).await?.title,
+            with(partition("archive"), Letter::get(1).require())
+                .await?
+                .title,
             "Re-opened"
         );
         let mut letter = letter(2).save().await?;
@@ -116,9 +122,11 @@ async fn contract(db: Database) -> Test {
             .move_to(partition("archive"))
             .await
             .expect("could not move an edited letter");
-        assert!(Letter::find(2).await?.is_none());
+        assert!(Letter::get(2).await?.is_none());
         assert_eq!(
-            with(partition("archive"), Letter::require(2)).await?.title,
+            with(partition("archive"), Letter::get(2).require())
+                .await?
+                .title,
             "Dispatched"
         );
         moved.title = "Delivered".into();
@@ -138,16 +146,16 @@ async fn contract(db: Database) -> Test {
         .await?;
         let same = same.move_to(kor_data::unpartitioned()).await?;
         assert_eq!(same.id, 3);
-        assert!(Letter::find(3).await?.is_some());
+        assert!(Letter::get(3).await?.is_some());
         let result: Outcome<()> = transaction(async {
             same.move_to(partition("archive")).await?;
-            assert!(Letter::find(3).await?.is_none());
+            assert!(Letter::get(3).await?.is_none());
             rollback("Leave it here")
         })
         .await?;
         assert!(matches!(result, Outcome::RolledBack(_)));
-        assert!(Letter::find(3).await?.is_some());
-        assert!(with(partition("archive"), Letter::find(3)).await?.is_none());
+        assert!(Letter::get(3).await?.is_some());
+        assert!(with(partition("archive"), Letter::get(3)).await?.is_none());
 
         let mut live = Letter {
             id: 2,
@@ -164,9 +172,11 @@ async fn contract(db: Database) -> Test {
             Ok(())
         })
         .await?;
-        assert_eq!(Letter::require(2).await?.title, "Still here");
+        assert_eq!(Letter::get(2).require().await?.title, "Still here");
         assert_eq!(
-            with(partition("archive"), Letter::require(2)).await?.title,
+            with(partition("archive"), Letter::get(2).require())
+                .await?
+                .title,
             "Delivered"
         );
         Test::Ok(())
@@ -200,12 +210,12 @@ fn a_handled_removal_failure_undoes_the_destination_insert() -> Test {
             Ok(())
         })
         .await?;
-        assert_eq!(Letter::require(1).await?.title, "Open");
+        assert_eq!(Letter::get(1).require().await?.title, "Open");
         assert!(
-            with(partition("archive"), Letter::find(1)).await?.is_none(),
+            with(partition("archive"), Letter::get(1)).await?.is_none(),
             "failed move left a copy"
         );
-        assert!(Letter::find(2).await?.is_some());
+        assert!(Letter::get(2).await?.is_some());
         Test::Ok(())
     }))??;
     dir.close()?;
@@ -247,7 +257,7 @@ fn one_transaction_does_not_open_a_second_database() -> Test {
         })
         .await;
         assert!(matches!(result, Err(Error::SplitTransaction)), "{result:?}");
-        assert!(Letter::find(2).await?.is_none());
+        assert!(Letter::get(2).await?.is_none());
         assert!(!outside.exists());
         Test::Ok(())
     }))??;

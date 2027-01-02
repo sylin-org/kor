@@ -147,9 +147,9 @@ fn a_provider_can_take_the_parameters_without_copying_the_pending_bytes() {
         partition: crate::provider::Partition::new(vec![("account", "east".into())]),
         values: record.try_leaf_scalars().unwrap(),
         intent: Intent::Replace,
-        policy: &linqr::policy::Policy::new(),
+        policy: &linqr::policy::Policy::<File>::new(),
     };
-    let handle = get(proposal.record(), File::F_CONTENT).unwrap();
+    let handle = proposal.record().blob(File::F_CONTENT).unwrap();
     let (partition, values, intent, _) = proposal.into_parts();
     assert_eq!(partition.get("account"), Some("east"));
     assert_eq!(intent, Intent::Replace);

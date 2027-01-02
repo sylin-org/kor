@@ -152,16 +152,13 @@ fn native_names_cannot_erase_distinct_coordinates() -> Test {
             let shape = resource::<Todo>()?;
             assert_eq!(shape.name.as_deref(), Some("todo"));
             todo.save().await?;
-            assert!(matches!(Other::find(1).await, Err(Error::NameCollision)));
-            assert!(matches!(
-                CaseAlias::find(1).await,
-                Err(Error::NameCollision)
-            ));
+            assert!(matches!(Other::get(1).await, Err(Error::NameCollision)));
+            assert!(matches!(CaseAlias::get(1).await, Err(Error::NameCollision)));
             assert!(matches!(
                 db.at(Store::named("sqlite")).verify::<Other>().await,
                 Err(Error::NameCollision)
             ));
-            assert_eq!(Todo::require(1).await?.title, "keep");
+            assert_eq!(Todo::get(1).require().await?.title, "keep");
             Test::Ok(())
         })
         .with(Project(None))
@@ -209,14 +206,21 @@ fn removing_the_prefix_restores_the_ordinary_collection() -> Test {
         plain.scope(todo.save()).await??;
         todo.title = "north only".into();
         scoped.scope(todo.save()).with(north()).await??;
-        assert_eq!(scoped.scope(Todo::require(1)).await??.title, "ordinary");
         assert_eq!(
-            plain.scope(Todo::require(1)).with(north()).await??.title,
+            scoped.scope(Todo::get(1).require()).await??.title,
+            "ordinary"
+        );
+        assert_eq!(
+            plain
+                .scope(Todo::get(1).require())
+                .with(north())
+                .await??
+                .title,
             "ordinary"
         );
         assert!(
             scoped
-                .scope(Todo::find(1))
+                .scope(Todo::get(1))
                 .with(Project(Some("south")))
                 .await??
                 .is_none()
@@ -224,7 +228,7 @@ fn removing_the_prefix_restores_the_ordinary_collection() -> Test {
         for unrelated in [1, 2] {
             assert_eq!(
                 scoped
-                    .scope(Todo::require(1))
+                    .scope(Todo::get(1).require())
                     .with(north())
                     .with(unrelated)
                     .await??
@@ -319,11 +323,11 @@ fn a_prefix_reader_can_observe_a_live_fact_or_accept_a_snapshot() -> Test {
             setting.store(false, Relaxed);
             todo("south").save().await?;
             let old = kor::Scope::current()?
-                .carry(Todo::require(1))
+                .carry(Todo::get(1).require())
                 .with(snapshot)
                 .await??;
             assert_eq!(old.title, "north");
-            assert_eq!(Todo::require(1).await?.title, "south");
+            assert_eq!(Todo::get(1).require().await?.title, "south");
             Test::Ok(())
         })
         .with(Region::Live(setting.clone())),
@@ -377,7 +381,7 @@ fn measure_repeated_resolution() -> Test {
 
 #[test]
 fn explaining_borrows_the_request_and_never_reserves_a_database() -> Test {
-    use kor_data::{Action, WriteQuery, provider::Intent};
+    use kor_data::{Action, QueryChoice, WriteQuery, provider::Intent};
 
     let dir = p1_relational::scratch()?;
     let file = dir.path().join("explanation.sqlite");
@@ -392,8 +396,8 @@ fn explaining_borrows_the_request_and_never_reserves_a_database() -> Test {
     .save()
     .with(partition("cold"));
     let query = Todo::query(|t| t.title == "secret");
-    let keys = Todo::find_many([9]);
-    assert!(Todo::find_many(Vec::<i64>::new()).explain()?.is_none());
+    let keys = Todo::get([9]);
+    assert!(Todo::get(Vec::<i64>::new()).explain()?.is_none());
     block_on(
         app.scope(async {
             let plan = write.explain()?;
@@ -443,7 +447,7 @@ fn explaining_borrows_the_request_and_never_reserves_a_database() -> Test {
             refused.proposal.save().with(partition("cold")).await?;
             assert!(query.all().await?.is_empty());
             let rows = partition("cold").scope(keys).await??;
-            assert_eq!(rows[0].as_ref().unwrap().title, "secret");
+            assert_eq!(rows[0].title, "secret");
             Test::Ok(())
         })
         .with(Project(Some("south"))),

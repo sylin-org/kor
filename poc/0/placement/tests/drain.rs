@@ -75,8 +75,8 @@ fn cleanup_sees_the_final_commit_after_a_writer_loses_its_file_guard() -> Test {
     assert!(blocked?, "cleanup did not wait for the uncommitted writer");
     assert_eq!(removed, 0);
 
-    let first = block_on(app.scope(Document::require(saved.id)))??;
-    let survivor = block_on(app.scope(Document::require(second)))??;
+    let first = block_on(app.scope(Document::get(saved.id).require()))??;
+    let survivor = block_on(app.scope(Document::get(second).require()))??;
     assert_eq!(&*block_on(first.content.open())?, b"replacement");
     assert_eq!(survivor.content.version(), original);
     assert_eq!(&*block_on(survivor.content.open())?, b"original");

@@ -118,8 +118,8 @@ async fn contract(main: Database, other: Database) -> Test {
             );
             assert_eq!(remote.capacity, 3);
             assert_eq!(ticket.subject, "Approved");
-            assert_eq!(Agent::require(remote.id).await?.capacity, 1);
-            assert_eq!(Ticket::require(id).await?.subject, "Draft");
+            assert_eq!(Agent::get(remote.id).require().await?.capacity, 1);
+            assert_eq!(Ticket::get(id).require().await?.subject, "Draft");
 
             app.scope(async {
                 // Choose one store for both proposals. The member exists
@@ -132,11 +132,11 @@ async fn contract(main: Database, other: Database) -> Test {
                     Ok(())
                 })
                 .await?;
-                let mut agent = Agent::require(remote.id).await?;
+                let mut agent = Agent::get(remote.id).require().await?;
                 assert_eq!(agent.name, "Sam");
-                assert_eq!(Ticket::require(id).await?.subject, "Approved");
+                assert_eq!(Ticket::get(id).require().await?.subject, "Approved");
 
-                let mut rival = Ticket::require(id).await?;
+                let mut rival = Ticket::get(id).require().await?;
                 rival.subject = "Revised".into();
                 rival.save().await?;
                 agent.capacity = 4;
@@ -173,8 +173,8 @@ async fn contract(main: Database, other: Database) -> Test {
                     agent.compare(&restricted, |a| a.capacity).await?,
                     Conflict::Unavailable
                 );
-                assert_eq!(Agent::require(agent.id).await?.capacity, 2);
-                assert_eq!(Ticket::require(id).await?.subject, "Revised");
+                assert_eq!(Agent::get(agent.id).require().await?.capacity, 2);
+                assert_eq!(Ticket::get(id).require().await?.subject, "Revised");
 
                 // Switch from insert to save to overwrite the existing ticket.
                 events.try_iter().for_each(drop);
@@ -188,8 +188,8 @@ async fn contract(main: Database, other: Database) -> Test {
                     events.try_iter().collect::<Vec<_>>(),
                     [Opened("main"), Begin, Wrote(1), Wrote(1), Commit]
                 );
-                assert_eq!(Agent::require(agent.id).await?.capacity, 4);
-                assert_eq!(Ticket::require(id).await?.subject, "Approved");
+                assert_eq!(Agent::get(agent.id).require().await?.capacity, 4);
+                assert_eq!(Ticket::get(id).require().await?.subject, "Approved");
                 agent.capacity = 5;
                 ticket.subject = "Final".into();
                 transaction(async {
@@ -198,14 +198,14 @@ async fn contract(main: Database, other: Database) -> Test {
                     Ok(())
                 })
                 .await?;
-                assert_eq!(Agent::require(agent.id).await?.capacity, 5);
+                assert_eq!(Agent::get(agent.id).require().await?.capacity, 5);
                 Test::Ok(())
             })
             .with(MAIN)
             .await??;
-            assert_eq!(Ticket::require(id).await?.subject, "Final");
-            assert_eq!(Agent::require(remote.id).await?.capacity, 1);
-            assert!(app.scope(Ticket::find(id)).with(OTHER).await??.is_none());
+            assert_eq!(Ticket::get(id).require().await?.subject, "Final");
+            assert_eq!(Agent::get(remote.id).require().await?.capacity, 1);
+            assert!(app.scope(Ticket::get(id)).with(OTHER).await??.is_none());
             Ok::<_, Box<dyn std::error::Error>>((remote.id, id))
         })
         .with(Account("Desk".into()))
@@ -221,8 +221,8 @@ async fn contract(main: Database, other: Database) -> Test {
         .build()?;
     alias
         .scope(async {
-            let mut agent = Agent::require(member).await?;
-            let mut ticket = Ticket::require(request).await?;
+            let mut agent = Agent::get(member).require().await?;
+            let mut ticket = Ticket::get(request).require().await?;
             events.try_iter().for_each(drop);
             assert!(matches!(
                 transaction(async {
@@ -257,8 +257,8 @@ async fn contract(main: Database, other: Database) -> Test {
                 events.try_iter().collect::<Vec<_>>(),
                 [Opened("other"), Begin, Wrote(1), Wrote(1), Commit]
             );
-            assert_eq!(Agent::require(member).await?.capacity, 3);
-            assert_eq!(Ticket::require(request).await?.subject, "Final");
+            assert_eq!(Agent::get(member).require().await?.capacity, 3);
+            assert_eq!(Ticket::get(request).require().await?.subject, "Final");
             assert_eq!(ticket.subject, "Optional");
             Test::Ok(())
         })
@@ -274,20 +274,20 @@ async fn contract(main: Database, other: Database) -> Test {
         .build()?;
     local
         .scope(async {
-            let mut agent = Agent::require(member).await?;
-            let mut ticket = Ticket::require(request).await?;
+            let mut agent = Agent::get(member).require().await?;
+            let mut ticket = Ticket::get(request).require().await?;
             ticket.subject = "Signed".into();
             let outcome: kor_data::Outcome<()> = local
                 .scope(transaction(async {
                     ticket.save().await?;
-                    assert_eq!(Ticket::require(request).await?.subject, "Signed");
+                    assert_eq!(Ticket::get(request).require().await?.subject, "Signed");
                     kor_data::rollback("Review first")
                 }))
                 .with(MAIN)
                 .await??;
             assert!(matches!(outcome, kor_data::Outcome::RolledBack(_)));
             assert_eq!(
-                Ticket::require(request).await?.subject,
+                Ticket::get(request).require().await?.subject,
                 "Final",
                 "rollback leaked the edit"
             );
@@ -301,8 +301,8 @@ async fn contract(main: Database, other: Database) -> Test {
                 }))
                 .with(MAIN)
                 .await??;
-            assert_eq!(Ticket::require(request).await?.subject, "Signed");
-            assert_eq!(Agent::require(member).await?.capacity, 6);
+            assert_eq!(Ticket::get(request).require().await?.subject, "Signed");
+            assert_eq!(Agent::get(member).require().await?.capacity, 6);
             Test::Ok(())
         })
         .with(Account("Desk".into()))

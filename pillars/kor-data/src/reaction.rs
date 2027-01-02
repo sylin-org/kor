@@ -26,7 +26,7 @@ impl<T: HasKey> Clone for Reaction<T> {
 impl<T: HasKey> Reaction<T> {
     /// Names are durable identifiers, shared by declarations and stored work.
     pub fn valid_name(name: &str) -> bool {
-        !name.trim().is_empty() && !name.contains('\0')
+        crate::provider::Obligation::valid_name(name)
     }
 }
 

@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, Deployment, Module, Setting, SettingSource, prelude::*};
-use kor_data::{Database, Databases, Error, Record, manage, resource};
+use kor_data::{Database, Databases, Error, Record, resource};
 use p1_allocation::{INHERIT, example::*, sign_in, tenancy};
 use std::{collections::BTreeMap, env, fs, process::Command};
 
@@ -25,16 +25,14 @@ const DPI: Setting<u16> = Setting::new(KEY, 72);
 
 async fn settings() -> Result<Deployment, Error> {
     let mut values = BTreeMap::new();
-    if let Some(entry) = Override::find(KEY.to_owned()).await? {
+    if let Some(entry) = Override::get(KEY.to_owned()).await? {
         values.insert(entry.id, entry.value);
     }
     Ok(values.into())
 }
 
 fn host(contributions: Module) -> Test<App> {
-    Ok(kor::app!(using = [manage::<Note>(), manage::<Override>()])?
-        .with(contributions)
-        .build()?)
+    Ok(kor::app!()?.with(contributions).build()?)
 }
 
 async fn populate(text: &str, dpi: u16) -> Test {
@@ -65,7 +63,7 @@ fn names() -> Test {
 
 async fn check(text: &str, dpi: u16) -> Test {
     names()?;
-    assert_eq!(Note::require(7).await?.text, text);
+    assert_eq!(Note::get(7).require().await?.text, text);
     let resolved = DPI.resolve(&settings().await?)?;
     assert!(matches!(resolved.source, SettingSource::Deployment { .. }));
     assert_eq!(resolved.value, dpi);
@@ -102,13 +100,13 @@ async fn run(phase: &str) -> Test {
             app.scope(check("private", 300)).with(private()?).await??;
             app.scope(check("ordinary", 96)).await??;
             db.retire(PRIVATE)?;
-            assert!(matches!(app.scope(Note::find(7)).with(private()?).await?,
+            assert!(matches!(app.scope(Note::get(7)).with(private()?).await?,
                 Err(Error::UnknownStore(name)) if name == PRIVATE));
             app.scope(check("ordinary", 96)).await??;
         }
         "removed" => {
             host(Module::new())?.scope(check("ordinary", 96)).await??;
-            let explicit = kor::app!(using = [manage::<Note>(), manage::<Override>()])?
+            let explicit = kor::app!()?
                 .with(Database::new("sqlite", "private.sqlite"))
                 .build()?;
             explicit.scope(check("private", 300)).await??;
@@ -119,7 +117,10 @@ async fn run(phase: &str) -> Test {
                 db.add(Database::new("sqlite", "shared.sqlite").named(SHARED))
             })??;
             assert_eq!(
-                app.scope(Note::require(7)).with(shared()?).await??.text,
+                app.scope(Note::get(7).require())
+                    .with(shared()?)
+                    .await??
+                    .text,
                 "shared"
             );
             app.scope(check("ordinary", 96)).await??;

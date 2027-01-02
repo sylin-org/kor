@@ -33,7 +33,7 @@ async fn work(db: Database) -> Result<(), Box<dyn std::error::Error>> {
         }).save().await?;
         todo.done = true;
         todo.save().await?;
-        assert!(Todo::require(todo.id).await?.done);
+        assert!(Todo::get(todo.id).require().await?.done);
         Ok::<_, Box<dyn std::error::Error>>(())
     }).await??;
     Ok(())

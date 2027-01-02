@@ -5,14 +5,14 @@ use crate::transaction::Operation;
 use crate::{Dialect, Error, Table, Value};
 #[cfg(feature = "blob")]
 use kor_data::provider::Partition;
-use kor_data::provider::{KeySelection, Observation, Read, ReadScope, Rows, managed};
+use kor_data::provider::{Observation, Read, ReadScope, Rows, Selection, managed};
+use linqr::BoxFuture;
 use linqr::ir::{Scalar, ValueKind, ValueType};
-use linqr::{BoxFuture, Fetch, HasKey};
 use linqr_store::sql::{bind_relational_params, compile_relational};
 use linqr_store::{PhysicalTemplate, TerminalDemand};
 use std::collections::HashSet;
 
-impl<T: HasKey> Read<T> for Table<T> {
+impl<T: 'static> Read for Table<T> {
     fn supports_transactions(&self) -> bool {
         self.can_enlist()
     }
@@ -26,46 +26,25 @@ impl<T: HasKey> Read<T> for Table<T> {
     }
 
     #[cfg(feature = "blob")]
-    fn bind(&self, _partition: &Partition, record: &T) -> Result<(), kor_data::Error> {
-        self.bind_content(record)
-    }
-
-    fn read(
+    fn attach(
         &self,
-        scope: &ReadScope<'_, T>,
-        question: &linqr::ir::LogicalPlan<T>,
-        fetch: Fetch,
-        whole: bool,
-    ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        let db = self.db.clone();
-        let dialect = db.dialect();
-        let prepared = self.statement(scope, question, fetch, whole);
-        Box::pin(async move {
-            let (layout, statement) = prepared?;
-            let rows = db
-                .managed(Operation::Read, move |session, _| {
-                    layout.verify(session)?;
-                    session.query(&statement.sql, &statement.params)
-                })
-                .await?;
-            rows.into_iter()
-                .map(|row| observe(row, &statement.outputs, dialect))
-                .collect()
-        })
+        _partition: &Partition,
+        record: &dyn kor_data::provider::Content,
+    ) -> Result<(), kor_data::Error> {
+        self.bind_content(record)
     }
 
     fn scan(
         &self,
-        scope: &ReadScope<'_, T>,
-        question: &linqr::ir::LogicalPlan<T>,
-        whole: bool,
+        selection: Selection<'_>,
     ) -> Result<kor_data::provider::Cursor, kor_data::Error> {
         if kor_data::provider::in_transaction() {
             return Err(kor_data::Error::SplitTransaction);
         }
         let db = self.db.clone();
         let dialect = db.dialect();
-        let (layout, stmt) = self.statement(scope, question, Fetch::All, whole)?;
+        let (layout, stmt) =
+            self.statement(selection.single().map_err(lower_error)?, selection.whole)?;
         kor_data::provider::cursor(move |emit| {
             let mut session = (db.open)(crate::Access::ReadOnly)?;
             layout.verify(session.as_mut())?;
@@ -85,24 +64,31 @@ impl<T: HasKey> Read<T> for Table<T> {
         })
     }
 
-    fn read_many(
+    fn read(
         &self,
-        scope: &ReadScope<'_, T>,
-        selection: &KeySelection<T>,
+        selection: Selection<'_>,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        let chunks = selection.chunks(self.db.keys_per_query);
-        if chunks.len() <= 1 {
-            return self.read(scope, selection.combined().plan(), Fetch::All, true);
-        }
         let db = self.db.clone();
         let dialect = db.dialect();
-        let statements = chunks
-            .map(|question| self.statement(scope, question.plan(), Fetch::All, true))
-            .collect::<Result<Vec<_>, _>>();
+        let statements = selection
+            .lower(Some(db.keys_per_query))
+            .map_err(lower_error)
+            .map_err(kor_data::Error::from)
+            .and_then(|chunks| {
+                chunks
+                    .into_iter()
+                    .map(|q| self.statement(q, selection.whole))
+                    .collect::<Result<Vec<_>, _>>()
+            });
         Box::pin(async move {
             let statements = statements?;
+            let op = if statements.len() > 1 {
+                Operation::Snapshot
+            } else {
+                Operation::Read
+            };
             let rows = db
-                .managed(Operation::Snapshot, move |session, _| {
+                .managed(op, move |session, _| {
                     let (layout, _) = statements.first().ok_or(Error::InvalidValue)?;
                     layout.verify(session)?;
                     let mut rows = Vec::new();
@@ -126,24 +112,25 @@ impl<T: HasKey> Read<T> for Table<T> {
     }
 }
 
-impl<T: HasKey> Table<T> {
+fn lower_error(e: managed::Error) -> Error {
+    match e {
+        managed::Error::Schema => Error::Schema,
+        managed::Error::Unsupported => Error::Unsupported,
+    }
+}
+impl<T> Table<T> {
     fn statement(
         &self,
-        scope: &ReadScope<'_, T>,
-        question: &linqr::ir::LogicalPlan<T>,
-        fetch: Fetch,
+        lowered: managed::Lowered<ReadScope<'_>>,
         whole: bool,
     ) -> Result<(std::sync::Arc<Layout>, Statement), kor_data::Error> {
         let managed::Lowered {
             plan,
             params,
             input,
-        } = managed::lower(scope, scope.visible, question, fetch, whole).map_err(|e| match e {
-            managed::Error::Schema => Error::Schema,
-            managed::Error::Unsupported => Error::Unsupported,
-        })?;
+        } = lowered;
         let layout = self.partition_layout(input.partition, input.rows.is_some())?;
-        let statement = compile::<T>(
+        let statement = compile(
             &layout,
             &plan,
             &params,
@@ -162,7 +149,7 @@ struct Statement {
     outputs: Vec<ValueType>,
 }
 
-fn compile<T: HasKey>(
+fn compile(
     layout: &Layout,
     plan: &PhysicalTemplate,
     params: &[Scalar],
@@ -187,7 +174,7 @@ fn compile<T: HasKey>(
     }) {
         return Err(Error::Unsupported);
     }
-    if whole && compiled.outputs.len() != T::LEAVES {
+    if whole && compiled.outputs.len() != plan.schema.columns.len() {
         return Err(Error::Schema);
     }
     let alias = if layout.name.eq_ignore_ascii_case("__kor_source") {
@@ -198,7 +185,7 @@ fn compile<T: HasKey>(
     let body = compiled
         .render_sql_with_tables(dialect.capabilities().placeholder_style, &[alias])
         .map_err(|_| Error::Unsupported)?;
-    let fields = inputs::<T>(layout, plan, keys.len())?;
+    let fields = inputs(layout, plan, keys.len())?;
     let mut params = bind_relational_params(&compiled.binds, params, dialect)
         .map_err(|_| Error::InvalidValue)?;
     // The source relation is already partitioned when LinqR applies the
@@ -211,7 +198,7 @@ fn compile<T: HasKey>(
         Some(Rows::Archived) => format!(" WHERE {}", quote(crate::mapping::ARCHIVED)),
         _ => String::new(),
     };
-    for (column, (_, value)) in layout.columns[T::LEAVES..].iter().zip(keys) {
+    for (column, (_, value)) in layout.columns[plan.schema.columns.len()..].iter().zip(keys) {
         let slot = crate::mapping::slot(dialect, params.len());
         filter.push_str(if filter.is_empty() {
             " WHERE "
@@ -238,23 +225,19 @@ fn compile<T: HasKey>(
     })
 }
 
-fn inputs<T: HasKey>(
-    layout: &Layout,
-    plan: &PhysicalTemplate,
-    keys: usize,
-) -> Result<String, Error> {
+fn inputs(layout: &Layout, plan: &PhysicalTemplate, keys: usize) -> Result<String, Error> {
     let inputs = plan.map_inputs(|_, _, _| ());
     let [input] = inputs.as_slice() else {
         return Err(Error::Unsupported);
     };
     let needed: HashSet<_> = input.demanded_columns.iter().copied().collect();
-    let width = T::LEAVES;
+    let width = plan.schema.columns.len();
     if width + keys + usize::from(layout.retained()) + usize::from(layout.sequenced())
         != layout.columns.len()
     {
         return Err(Error::Schema);
     }
-    // LinqR 0.4.2 names every column when carrying a row across a
+    // LinqR names every column when carrying a row across a
     // window. Supply unused names without reading the stored values.
     let carries_row = plan.blocks.len() > 1 || plan.nodes.iter().any(|n| n.can_error());
     let mut fields = layout.columns[..width]
@@ -335,8 +318,14 @@ mod tests {
             #[linqr(key)]
             id: i64,
         }
-        let managed::Lowered { plan, params, .. } =
-            managed::lower((), None, Entry::plan().count().plan(), Fetch::All, false).unwrap();
+        let managed::Lowered { plan, params, .. } = managed::lower(
+            (),
+            None,
+            Entry::plan().count().plan(),
+            linqr::Fetch::All,
+            false,
+        )
+        .unwrap();
         assert!(plan.mandatory_scope.is_empty());
         let layout = Layout {
             name: "entries".into(),
@@ -349,8 +338,7 @@ mod tests {
             unique: vec![],
         };
         for dialect in [Dialect::Postgres, Dialect::SqliteHeadless] {
-            let statement =
-                compile::<Entry>(&layout, &plan, &params, dialect, false, &[], None).unwrap();
+            let statement = compile(&layout, &plan, &params, dialect, false, &[], None).unwrap();
             assert!(statement.sql.contains(r#"SELECT 1 FROM "entries""#));
             assert!(!statement.sql.contains(crate::mapping::ARCHIVED));
             assert!(statement.params.is_empty());

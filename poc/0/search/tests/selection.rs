@@ -3,7 +3,7 @@
 use futures_executor::block_on;
 use kor::{App, AppBuilder, Module, linqr::ScopeExt, prelude::*};
 use kor_ai::{Embed, Vector};
-use kor_data::{DATABASE, Database, Record, Store, WriteQuery, manage, partition};
+use kor_data::{DATABASE, Database, QueryChoice, Record, Store, WriteQuery, manage, partition};
 use linqr::Uuid;
 use p1_domain::{Todo, TodoId};
 use rusqlite::{Connection, OpenFlags};
@@ -25,8 +25,7 @@ fn file(dir: &Path, store: Store) -> Database {
 
 fn plain() -> AppBuilder {
     let sqlite = kor_data_sqlite::module();
-    let mut todos = manage::<Todo>();
-    todos.accept(&sqlite);
+    let todos = manage::<Todo>();
     let builder = App::builder()
         .with(Module::from(sqlite))
         .with(kor_data::module());
@@ -400,8 +399,8 @@ fn presentation_does_not_authorize_ranking_or_change_a_typed_value() -> Test {
                 Err(GuardedError::Denied(_))
             ));
             assert_eq!(contacts().all().await?[0].email, address);
-            let found = Contact::find_many([1]).within(contacts()).await?;
-            assert_eq!(found[0].as_ref().unwrap().email, address);
+            let found = Contact::get([1]).mapped().within(contacts()).await?;
+            assert_eq!(found.get(1).unwrap().email, address);
             assert!(
                 matches!(
                     contacts().similar_to("travel").take(1).await,

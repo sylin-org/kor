@@ -42,12 +42,12 @@ The [common caller](../../poc/0/records/src/lib.rs) supplies cases for [SQL](../
 Find the unfinished items, mark them done and save each edit.
 
 ```rust
-for mut todo in Todo::query(|t| !t.done).all().await? {
+for mut todo in Todo::query(|t| !t.done).await? {
     todo.done = true;
     todo.save().await?;
 }
 
-assert!(Todo::require(id).await?.done);
+assert!(Todo::get(id).require().await?.done);
 ```
 
 The query yields plain `Todo` values. A projection such as `.select(|t| t.title)` yields just the requested field. Saving an older value can overwrite another person's edits, including fields you left alone. If the application needs a condition on a write, its owner must choose it and arrange enforcement. A GUIDv7 `last_updated` value could be one input. The conditional API is open.
@@ -160,7 +160,7 @@ Suppose the team also requires a new active owner to be on shift. The author wou
 With the staffing rule installed, this assignment should fail. Jo already holds ticket `#41`.
 
 ```rust
-let mut ticket = Ticket::require(id_43).await?;
+let mut ticket = Ticket::get(id_43).require().await?;
 ticket.assign(&jo);
 let Err(refusal) = ticket.save().await else {
     panic!("Jo was already at capacity");
@@ -232,7 +232,7 @@ The team wants a draft when a ticket enters the attention queue. It chooses the 
 
 ### Share a view across HTTP, MCP and a live stream
 
-Supervisors need the ticket ID, subject and priority. The [SQL example](../../poc/0/relational/tests/tickets.rs) uses `Ticket::query(|t| t.needs_attention()).select(AttentionItem::project).all().await?`. The [MongoDB example](../../poc/0/document/tests/embedded.rs) checks which fields reached the caller for an embedded summary.
+Supervisors need the ticket ID, subject and priority. Await `Ticket::query(|t| t.needs_attention()).select(AttentionItem::project)` to get the [SQL result](../../poc/0/relational/tests/tickets.rs). The [MongoDB example](../../poc/0/document/tests/embedded.rs) checks which fields reached the caller for an embedded summary.
 
 Publishing these fields is an explicit application choice.
 

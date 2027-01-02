@@ -112,16 +112,19 @@ async fn choices(one: Database, two: Database) -> Test {
     let mut row = fallback.scope(task("Default").save()).await??;
     assert!(
         fallback
-            .scope(Todo::find(row.id))
+            .scope(Todo::get(row.id))
             .with(BACKUP)
             .await??
             .is_none()
     );
-    assert_eq!(fixed.scope(Todo::require(row.id)).await??.title, "Default");
+    assert_eq!(
+        fixed.scope(Todo::get(row.id).require()).await??.title,
+        "Default"
+    );
     row.title = "Edited in another host".into();
     single.scope(row.save()).await??;
     assert_eq!(
-        fallback.scope(Todo::require(row.id)).await??.title,
+        fallback.scope(Todo::get(row.id).require()).await??.title,
         row.title
     );
     app.scope(a.ensure_managed()).await??;
@@ -129,7 +132,7 @@ async fn choices(one: Database, two: Database) -> Test {
     app.scope(async {
         let before = sessions.load(SeqCst);
         assert!(matches!(
-            app.scope(Todo::find(task("none").id)).with(UNKNOWN).await?,
+            app.scope(Todo::get(task("none").id)).with(UNKNOWN).await?,
             Err(Error::UnknownStore(name)) if name == UNKNOWN
         ));
         let Err(refusal) = app.scope(task("proposal").save()).with(VIEW).await? else {
@@ -145,8 +148,8 @@ async fn choices(one: Database, two: Database) -> Test {
 
         let draft = refusal.proposal.save().await?;
         let id = draft.id;
-        assert!(MAIN.scope(Todo::find(id)).await??.is_none());
-        let view = app.scope(Todo::require(id)).with(VIEW).await??;
+        assert!(MAIN.scope(Todo::get(id)).await??.is_none());
+        let view = app.scope(Todo::get(id).require()).with(VIEW).await??;
         assert_eq!(view.title, "proposal");
         Test::Ok(())
     })
@@ -156,7 +159,7 @@ async fn choices(one: Database, two: Database) -> Test {
     app.scope(async {
         let mut first = task("first").save().await?;
         let id = first.id;
-        assert_eq!(MAIN.scope(Todo::require(id)).await??.title, "first");
+        assert_eq!(MAIN.scope(Todo::get(id).require()).await??.title, "first");
         app.scope(
             Todo {
                 id,
@@ -166,7 +169,10 @@ async fn choices(one: Database, two: Database) -> Test {
         )
         .with(BACKUP)
         .await??;
-        assert_eq!(BACKUP.scope(Todo::require(id)).await??.title, "second");
+        assert_eq!(
+            BACKUP.scope(Todo::get(id).require()).await??.title,
+            "second"
+        );
         first.title = "edited backup".into();
         assert_eq!(
             BACKUP
@@ -179,15 +185,18 @@ async fn choices(one: Database, two: Database) -> Test {
         );
         BACKUP.scope(first.save()).await??;
         assert_eq!(
-            Todo::require(id).await?.title,
+            Todo::get(id).require().await?.title,
             "first",
             "save ignored the explicit store"
         );
         first.title = "changed".into();
         MAIN.scope(first.save()).await??;
-        assert_eq!(Todo::require(id).await?.title, "changed");
+        assert_eq!(Todo::get(id).require().await?.title, "changed");
         assert_eq!(
-            app.scope(Todo::require(id)).with(BACKUP).await??.title,
+            app.scope(Todo::get(id).require())
+                .with(BACKUP)
+                .await??
+                .title,
             "edited backup"
         );
         Test::Ok(())

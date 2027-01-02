@@ -41,6 +41,14 @@ impl Choices {
         self
     }
 
+    pub(crate) fn enter<R>(&self, work: impl FnOnce() -> Result<R, Error>) -> Result<R, Error> {
+        if self.is_empty() {
+            work()
+        } else {
+            self.clone().scope()?.enter(work)
+        }
+    }
+
     pub(crate) async fn run<F: Future>(self, work: F) -> Result<F::Output, Error> {
         self.scoped(work)?.await.map_err(Error::Scope)
     }

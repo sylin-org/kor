@@ -7,7 +7,7 @@ The support application stores each [attachment](src/lib.rs) with its original b
 use kor_data::Record;
 use p6_attachments::Attachment;
 
-let mut file = Attachment::require(id).await?;
+let mut file = Attachment::get(id).require().await?;
 file.replace(bytes);
 file.save().await?;
 # Ok(())

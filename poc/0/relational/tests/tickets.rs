@@ -105,7 +105,7 @@ async fn contract(db: Database) -> Test {
     );
     let host = App::builder().store(table).build()?;
     host.scope(async {
-        let mut edit = Ticket::require(id).await?;
+        let mut edit = Ticket::get(id).require().await?;
         assert_eq!(edit.assignee, Some(sam.id));
         assert!(edit.assigned());
         edit.assignee = None;
@@ -114,7 +114,7 @@ async fn contract(db: Database) -> Test {
             edit.save().await.err().unwrap().reason,
             Error::Rejected(_)
         ));
-        assert_eq!(Ticket::require(id).await?.assignee, Some(sam.id));
+        assert_eq!(Ticket::get(id).require().await?.assignee, Some(sam.id));
         Test::Ok(())
     })
     .await??;

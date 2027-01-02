@@ -99,7 +99,7 @@ async fn shared(db: &Database, files: &Path) -> Test {
     let ids = RetryIds::default();
     let content = attempt(&app, &ids, b"first").await?;
     let first = app.scope(document(content).save()).await??.id;
-    let observed = app.scope(Document::require(first)).await??;
+    let observed = app.scope(Document::get(first).require()).await??;
     let second = app
         .scope(document(observed.content.clone()).save())
         .await??
@@ -110,7 +110,7 @@ async fn shared(db: &Database, files: &Path) -> Test {
     remove(db, first).await?;
     assert_eq!(cleaner.reclaim().await?, 0);
     let reopened = host(db, files, TABLE).await?;
-    let survivor = reopened.scope(Document::require(second)).await??;
+    let survivor = reopened.scope(Document::get(second).require()).await??;
     assert_eq!(survivor.content.version(), observed.content.version());
     assert_eq!(&*survivor.content.open().await?, b"first");
     remove(db, second).await?;
@@ -155,7 +155,7 @@ async fn isolation(db: &Database, files: &Path) -> Test {
         };
         owner.scope(row.save()).await??;
     }
-    let east = app.scope(Document::require(id)).await??;
+    let east = app.scope(Document::get(id).require()).await??;
     drop(archive);
     let cleaner = table(db, files, TABLE).await?;
     remove(db, id).await?;
@@ -166,16 +166,16 @@ async fn isolation(db: &Database, files: &Path) -> Test {
     let rejected = stale.id;
     let refused = app.scope(stale.save()).await?.err().unwrap();
     assert!(matches!(refused.reason, DataError::Incompatible));
-    assert!(app.scope(Document::find(rejected)).await??.is_none());
+    assert!(app.scope(Document::get(rejected)).await??.is_none());
     drop(app);
     let west = host(db, files, "neighbor_docs")
         .await?
-        .scope(Document::require(id))
+        .scope(Document::get(id).require())
         .await??;
     assert_eq!(&*west.content.open().await?, b"shared");
     let other = host(db, files, "archive_docs")
         .await?
-        .scope(Document::require(archived))
+        .scope(Document::get(archived).require())
         .await??;
     assert_eq!(&*other.content.open().await?, b"remote");
     assert_eq!(public.read(version).await?, b"public");
@@ -207,7 +207,7 @@ async fn publishing(db: &Database, files: &Path) -> Test {
     assert_eq!(cleaner.reclaim().await?, 0);
     let row = host(db, files, TABLE)
         .await?
-        .scope(Document::require(id))
+        .scope(Document::get(id).require())
         .await??;
     assert_eq!(&*row.content.open().await?, b"pending");
     Ok(())

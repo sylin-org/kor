@@ -112,7 +112,7 @@ async fn transfer(source: Database, destination: Database) -> Test {
 
     // No surviving row can tell the destination which revisions were used.
     let next = host(&destination, SchemaChange::Unchanged).await?;
-    assert!(next.scope(Country::find("BR")).await??.is_none());
+    assert!(next.scope(Country::get("BR")).await??.is_none());
     let denied = old.scope(country().save()).await?.err().unwrap();
     assert!(matches!(denied.reason, SaveError::Incompatible));
     next.scope(country().upsert()).await??;

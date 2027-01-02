@@ -159,8 +159,8 @@ async fn save() -> Test {
 }
 
 async fn edit() -> Test {
-    let mut show = Exhibition::require(1).await?;
-    let mut north = Artwork::require(show.featured).await?;
+    let mut show = Exhibition::get(1).require().await?;
+    let mut north = Artwork::get(show.featured).require().await?;
     assert_eq!(north.image.title, "North");
     north.image.title = "Revised".into();
     north.save().await?;
@@ -207,7 +207,7 @@ async fn labels() -> Test {
 }
 
 async fn verify(reads: &observe::Payloads) -> Test {
-    let bill = Handbill::require(1).await?;
+    let bill = Handbill::get(1).require().await?;
     assert_eq!(bill.image.title, "Opening night");
     assert_eq!((bill.image.width, bill.image.height), (3, 2));
     labels().await?;
@@ -215,7 +215,9 @@ async fn verify(reads: &observe::Payloads) -> Test {
         .first()
         .await?
         .unwrap();
-    let featured = Artwork::require(Exhibition::require(1).await?.featured).await?;
+    let featured = Artwork::get(Exhibition::get(1).require().await?.featured)
+        .require()
+        .await?;
     assert_eq!(featured.image.title, "South");
     assert_ne!(featured.id, original.id);
     reads.expect(0);
@@ -229,7 +231,7 @@ async fn verify(reads: &observe::Payloads) -> Test {
     // A loaded picture can also become an independent work.
     let saved = bill.image.save().await?;
     assert_eq!(
-        Artwork::require(saved.id).await?.image.open().await?,
+        Artwork::get(saved.id).require().await?.image.open().await?,
         pixels()
     );
     Ok(())
@@ -267,7 +269,7 @@ async fn mixed(db: &Database, files: &Path, phase: &str) -> Test {
         "verify" => {
             next.ensure().await?;
             let app = App::builder().store(next).build()?;
-            let spread = app.scope(Spread::require(1)).await??;
+            let spread = app.scope(Spread::get(1).require()).await??;
             assert_eq!(spread.cover.open().await?, pixels());
             assert_eq!(spread.proof.open().await?, proof);
             let rows = db

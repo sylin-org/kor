@@ -44,22 +44,31 @@ fn one_transaction_sees_its_own_changes_and_one_window_across_chunks() -> Test {
                         .take(2)
                 };
                 let empty: [i64; 0] = [];
-                assert!(Task::find_many(empty).within(eligible()).await?.is_empty());
-                let rows = Task::find_many([32_999, 1, 3, 16_501, 2, 32_999])
+                assert!(
+                    Task::get(empty)
+                        .mapped()
+                        .within(eligible())
+                        .await?
+                        .is_empty()
+                );
+                let rows = Task::get([32_999, 1, 3, 16_501, 2, 32_999])
+                    .mapped()
                     .within(eligible())
                     .await?;
                 assert_eq!(
-                    rows.iter()
-                        .map(|row| row.as_ref().map(Task::key))
+                    rows.entries()
+                        .iter()
+                        .map(|row| row.value.as_ref().map(Task::key))
                         .collect::<Vec<_>>(),
-                    [Some(32_999), None, None, Some(16_501), None, Some(32_999)]
+                    [Some(32_999), None, None, Some(16_501), None]
                 );
-                let rows = Task::find_many((1i64..=33_000).rev())
+                let rows = Task::get((1i64..=33_000).rev())
+                    .mapped()
                     .within(eligible())
                     .await?;
                 assert_eq!(rows.len(), 33_000);
                 assert_eq!(
-                    rows.iter().flatten().map(Task::key).collect::<Vec<_>>(),
+                    rows.into_values().map(|t| t.key()).collect::<Vec<_>>(),
                     [32_999, 16_501]
                 );
                 Ok(())
@@ -68,7 +77,8 @@ fn one_transaction_sees_its_own_changes_and_one_window_across_chunks() -> Test {
         assert_eq!(outcome, Outcome::Committed(()));
         let permit = Permit::from(Task::rule(|t| !t.hidden));
         app.scope(async {
-            let rows = Task::find_many([1, 2, 3])
+            let rows = Task::get([1, 2, 3])
+                .mapped()
                 .within(
                     Task::records()
                         .under(&permit)
@@ -78,18 +88,21 @@ fn one_transaction_sees_its_own_changes_and_one_window_across_chunks() -> Test {
                 )
                 .await?;
             assert_eq!(
-                rows.iter()
-                    .map(|row| row.as_ref().map(Task::key))
+                rows.entries()
+                    .iter()
+                    .map(|row| row.value.as_ref().map(Task::key))
                     .collect::<Vec<_>>(),
                 [None, None, Some(3)]
             );
             // Filtering by the winner first would let 3 into this window.
-            let rows = Task::find_many([3])
+            let rows = Task::get([3])
+                .mapped()
                 .within(Task::records().order_by(|t| t.id).take(1))
                 .await?;
-            assert!(rows[0].is_none());
+            assert!(rows.get(3).is_none());
             assert!(matches!(
-                Task::find_many([] as [i64; 0])
+                Task::get([] as [i64; 0])
+                    .mapped()
                     .within(Retention::select(Task::records(), Rows::Archived).take(None))
                     .await,
                 Err(Error::RetentionRequired)
@@ -124,7 +137,7 @@ fn empty_and_nonempty_requests_check_bound_predicates_keys_and_whole_rows_before
         let grant = guard.on::<Task>(&());
         for keys in [vec![], vec![1i64]] {
             let query = Task::records().under(&grant).query(|t| !t.done);
-            let result = block_on(Task::find_many(keys).within(query));
+            let result = block_on(Task::get(keys).mapped().within(query));
             assert!(
                 matches!(result, Err(GuardedError::Denied(d)) if d.field == field && d.usage == usage)
             );
@@ -134,22 +147,17 @@ fn empty_and_nonempty_requests_check_bound_predicates_keys_and_whole_rows_before
 
 #[test]
 fn a_suspended_lookup_cannot_deliver_in_another_store_or_after_revocation() -> Test {
-    use kor_data::provider::{Observation, Read, ReadScope};
-    use linqr::{BoxFuture, Fetch};
+    use kor_data::provider::{Mapped, Observation, Read, Selection};
+    use linqr::BoxFuture;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::task::Poll;
 
     // Force a suspension at exactly the boundary between dispatch and
     // delivery. Even the absence of a record is a protected observation.
     struct Paused;
-    impl Read<Task> for Paused {
-        fn read(
-            &self,
-            _: &ReadScope<'_, Task>,
-            _: &linqr::ir::LogicalPlan<Task>,
-            _: Fetch,
-            _: bool,
-        ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
+    impl Mapped<Task> for Paused {}
+    impl Read for Paused {
+        fn read(&self, _: Selection<'_>) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
             let mut pending = true;
             Box::pin(std::future::poll_fn(move |cx| {
                 if std::mem::take(&mut pending) {
@@ -189,7 +197,7 @@ fn a_suspended_lookup_cannot_deliver_in_another_store_or_after_revocation() -> T
     let original = App::builder().read_from(Paused).build()?;
     let other = App::builder().read_from(Paused).build()?;
     block_on(original.scope(async {
-        let pending = start(Task::find_many([1]).within(Task::query(|t| !t.done))).await;
+        let pending = start(Task::get([1]).mapped().within(Task::query(|t| !t.done))).await;
         assert!(matches!(
             other.scope(pending).await?,
             Err(Error::RouteChanged)
@@ -198,7 +206,7 @@ fn a_suspended_lookup_cannot_deliver_in_another_store_or_after_revocation() -> T
         let active = AtomicBool::new(true);
         let permit = Guard::new().with(Session).on::<Task>(&active);
         let query = Task::records().under(&permit).query(|t| !t.done);
-        let pending = start(Task::find_many([1]).within(query)).await;
+        let pending = start(Task::get([1]).mapped().within(query)).await;
         active.store(false, Relaxed);
         assert!(matches!(pending.await, Err(GuardedError::Denied(_))));
         Test::Ok(())

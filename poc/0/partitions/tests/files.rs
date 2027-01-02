@@ -110,7 +110,7 @@ fn one_declaration_separates_names_and_rows() -> Test {
             app.scope(async {
                 assert_eq!(
                     Reports::read(name).await?,
-                    Ticket::require(id).await?.subject.as_bytes()
+                    Ticket::get(id).require().await?.subject.as_bytes()
                 );
                 assert_eq!(calls.try_recv()?, version);
                 Test::Ok(())

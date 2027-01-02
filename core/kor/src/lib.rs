@@ -88,8 +88,8 @@ pub mod explain {
 }
 
 pub use compose::{
-    App, Binding, Call, Capability, Contribution, Demand, Function, Provider, Readiness, RunError,
-    acquire, assemble, managed_by, provide,
+    App, Binding, Call, Capability, Contribution, Declarations, Demand, Function, Provider,
+    Readiness, RunError, acquire, assemble, managed_by, provide,
 };
 pub use error::CompositionError;
 pub use inventory::ModuleDescriptor;
@@ -105,14 +105,34 @@ use inventory::{InstallationInfo, ModuleInfo};
 #[cfg(feature = "watch")]
 use watch::Listener;
 
+/// A direct library may re-export this as `module` to opt out of installation.
+pub fn library() -> Library {
+    Library
+}
+
+pub struct Library;
+#[doc(hidden)]
+pub trait Discovery {
+    fn discover(self) -> Option<Module>;
+}
+impl<T: Into<Module>> Discovery for T {
+    fn discover(self) -> Option<Module> {
+        Some(self.into())
+    }
+}
+impl Discovery for Library {
+    fn discover(self) -> Option<Module> {
+        None
+    }
+}
+
 /// Compose the active direct Cargo contributors for this package.
 /// Direct keys are installed in sorted order. Returns a `Result<AppBuilder, CompositionError>` so the host can supply
 /// additional modules or selections before building. An exclusion such as
 /// `app!(without = ["vendor-kor-mail"])` applies only to this invocation.
 ///
-/// `app!(using = [setup])` calls `setup.accept(&contributor)` for every
-/// participating factory result before conversion to [`Module`]. After
-/// discovery, each setup transforms the builder with `setup.install(app)`.
+/// A library may re-export [`library`] as `module` when it offers no installation.
+/// `app!(using = [setup])` applies `setup.install(app)` after discovery.
 #[cfg(feature = "discovery")]
 #[macro_export]
 macro_rules! app {
@@ -131,7 +151,7 @@ pub use launcher::__launch;
 pub use lifecycle::{
     Lifecycle, Managed, Phase, ResourceChange, ResourceEvidence, ShutdownTimeout, Status, managed,
 };
-pub use module::{Module, Visibility};
+pub use module::{Module, Setup, Visibility};
 pub use scope::{Scope, ScopeError, ScopeInput, Scoped};
 pub use settings::{
     Deployment, Resolved, Setting, SettingError, SettingOffer, SettingOverride, SettingSource,

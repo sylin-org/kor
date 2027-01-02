@@ -28,14 +28,14 @@ pub async fn save_print(page: &Image, title: &str) -> Check<Print> {
 
 // Control for callers who just want to name a reusable sequence.
 pub async fn print(id: i64, picture: Picture, title: &str) -> Check<Print> {
-    let brief = timed("read", Brief::require(id)).await?;
+    let brief = timed("read", Brief::get(id).require()).await?;
     let poster = brief.poster(picture);
     let page = timed("render", poster.render()).await?;
     save_print(&page, title).await
 }
 
 pub async fn generate_print(id: i64, artist: &impl kor_ai::Answer, title: &str) -> Check<Print> {
-    let brief = timed("read", Brief::require(id)).await?;
+    let brief = timed("read", Brief::get(id).require()).await?;
     let poster = brief.generate_poster(artist).await?;
     let page = timed("render", poster.render()).await?;
     save_print(&page, title).await

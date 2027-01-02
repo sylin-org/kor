@@ -32,12 +32,13 @@ jobs:
           tree=$(cargo tree --locked -p kor --no-default-features --target all \
             --edges normal,build,no-proc-macro --prefix none --format '{p} [{f}]')
           echo "$tree"
-          test "$(tail -n +2 <<< "$tree")" = 'linqr v0.4.2 []'
+          test "$(tail -n +2 <<< "$tree")" = 'linqr v0.4.3 []'
       - run: cargo fmt --all -- --check
       - name: Grow the application without rewriting main.rs
         run: |
           RUSTUP_TOOLCHAIN=1.89.0 python -B scripts/check_bootstrap.py
           python -B scripts/check_bootstrap.py
+          python -B scripts/check_conventions.py
       - name: Keep the same application working without the launcher
         run: |
           rustfmt --edition 2024 --check scripts/subtraction/retained.rs

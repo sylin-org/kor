@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, Module, prelude::*};
-use kor_data::{Database, Error, Record, Store, WriteQuery, manage, records};
+use kor_data::{Database, Error, QueryChoice, Record, Store, WriteQuery, manage, records};
 use kor_data_relational::{Adapter, Column, Error as SqlError, Session, Value};
 use kor_data_sqlite::sqlite;
 use std::path::Path;
@@ -65,8 +65,7 @@ fn host(dir: &Path, independent: bool) -> Test<App> {
     } else {
         adapter
     };
-    let mut model = manage::<Item>();
-    model.accept(&adapter);
+    let model = manage::<Item>();
     let file = |name: Store| {
         Database::new("versions", dir.join(name.name()).to_string_lossy())
             .named(name)

@@ -57,7 +57,7 @@ pub(super) async fn check(db: &Database, dir: &Path) -> Test {
     assert_eq!(refused.proposal.signal.bytes.version(), original);
     assert_eq!(refused.proposal.signal.bytes.destination(), Some("missing"));
     assert_eq!(refused.proposal.signal.samples().await?, [33]);
-    assert!(station.scope(Inspection::find(3)).await??.is_none());
+    assert!(station.scope(Inspection::get(3)).await??.is_none());
 
     // The lab already prepared the bytes. Correct only the occupied ID.
     let Err(mut retry) = station.scope(sample(1, 33)?.archive(None)).await? else {
@@ -92,7 +92,7 @@ pub(super) async fn check(db: &Database, dir: &Path) -> Test {
         };
         assert_eq!(*actual, id);
         assert_eq!(&key[..16], library.identity().to_be_bytes());
-        let saved = changed.scope(Inspection::require(id)).await??;
+        let saved = changed.scope(Inspection::get(id).require()).await??;
         assert_eq!(saved.signal.samples().await?, [pulse]);
         if id == 3 {
             assert_eq!(saved.signal.bytes.version(), version);

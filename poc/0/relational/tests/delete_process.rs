@@ -42,7 +42,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
     let (agents, tickets) = roster.into_tables();
     if role == "observe" {
         let app = App::builder().store(agents).store(tickets).build()?;
-        let owner = app.scope(Agent::find(id)).await??;
+        let owner = app.scope(Agent::get(id)).await??;
         let rows = app.scope(Ticket::records().all()).await??;
         if support::winner(dir)? == "north" {
             assert!(owner.is_none() && rows.is_empty());
@@ -56,7 +56,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
 
     let result = if role == "north" {
         let app = App::builder().store(agents).build()?;
-        let row = app.scope(Agent::require(id)).await??;
+        let row = app.scope(Agent::get(id).require()).await??;
         support::ready(dir, role)?;
         app.scope(row.delete()).await?.map_err(|e| e.reason)
     } else {

@@ -1,19 +1,36 @@
-//! Reuse one LinqR key predicate per distinct identity. Only Data knows
-//! which output positions must receive independent observations.
+//! LinqR owns key dispatch and ordered reconciliation. Data applies the
+//! original source restrictions and window before narrowing by requested keys.
 use super::*;
-use linqr::exec::{AllOp, Binding};
-use linqr::{ExecAsync, Plan, Rule, WholeRow};
-use std::collections::BTreeMap;
+use linqr::exec::{AllOp, Binding, Dispatch, FirstOp};
+use linqr::{ExecAsync, Plan, Queryable, Rule, WholeRow, lookup::Lookup};
 
-/// An ordered, lazy lookup. Absent and out-of-scope records both yield None.
-#[must_use = "a lookup does no work until awaited"]
-pub struct FindMany<T: Record> {
-    positions: BTreeMap<Vec<Scalar>, Vec<usize>>,
-    len: usize,
+type Single<T> = Dispatch<Records<T>, Question<T, FirstOp<T, WholeRow>>, ()>;
+type Answer<T> = Lookup<<T as HasKey>::Key, T>;
+
+#[must_use]
+pub struct Get<T: Record>(pub(super) Single<T>);
+impl<T: Record> Get<T> {
+    pub async fn require(self) -> Result<T, Error> {
+        self.await?.ok_or(Error::NotFound)
+    }
+}
+impl<T: Record> IntoFuture for Get<T> {
+    type Output = Result<Option<T>, Error>;
+    type IntoFuture = <Single<T> as IntoFuture>::IntoFuture;
+    fn into_future(self) -> Self::IntoFuture {
+        self.0.into_future()
+    }
+}
+
+/// A batch owns its encoded keys, so borrowed strings need not outlive the call.
+#[must_use]
+pub struct GetMany<T: Record> {
+    keys: Vec<Vec<Scalar>>,
     model: std::marker::PhantomData<fn() -> T>,
 }
 
-type Answer<T> = Vec<Option<T>>;
+#[must_use]
+pub struct MappedLookup<T: Record>(GetMany<T>);
 
 // Reuse find's typed field mapping after taking ownership of a borrowed key.
 pub(super) struct Encoded<'a>(pub(super) &'a [Scalar]);
@@ -38,27 +55,28 @@ pub(super) fn key_rule<T: Record>(values: &[Scalar]) -> Result<Rule<T>, Error> {
     Rule::try_from(plan).map_err(|_| Error::InvalidValue)
 }
 
-impl<T: Record> FindMany<T> {
+impl<T: Record> GetMany<T> {
     pub(super) fn new(keys: impl IntoIterator<Item = impl KeyArg<T::Key>>) -> Self {
-        let mut positions = BTreeMap::<_, Vec<_>>::new();
-        let mut len = 0;
-        for key in keys {
-            let mut values = Vec::with_capacity(T::KEY_FIELDS.len());
-            key.push_key_scalars(&mut values);
-            positions.entry(values).or_default().push(len);
-            len += 1;
-        }
+        let keys = keys
+            .into_iter()
+            .map(|key| {
+                let mut values = Vec::with_capacity(T::KEY_FIELDS.len());
+                key.push_key_scalars(&mut values);
+                values
+            })
+            .collect();
         Self {
-            positions,
-            len,
+            keys,
             model: std::marker::PhantomData,
         }
     }
 
     fn batch(&self, plan: Plan<T>) -> Result<KeySelection<T>, Error> {
+        let mut seen = std::collections::HashSet::new();
         let keys: Box<[_]> = self
-            .positions
-            .keys()
+            .keys
+            .iter()
+            .filter(|values| seen.insert(*values))
             .map(|values| key_rule::<T>(values))
             .collect::<Result<_, _>>()?;
         let question = filter_keys(&plan, &keys);
@@ -69,59 +87,75 @@ impl<T: Record> FindMany<T> {
         })
     }
 
-    fn arrange(mut self, rows: Vec<T>) -> Result<Answer<T>, Error> {
-        let mut ordered = std::iter::repeat_with(|| None)
-            .take(self.len)
-            .collect::<Vec<_>>();
-        for row in rows {
-            let key = &identity(&row)?;
-            let indices = self.positions.remove(key).ok_or(Error::Decode)?;
-            let (&first, rest) = indices.split_first().ok_or(Error::Decode)?;
-            for &index in rest {
-                ordered[index] = Some(row.duplicate());
-            }
-            ordered[first] = Some(row);
-        }
-        Ok(ordered)
+    fn arrange(self, rows: Vec<T>) -> Result<Answer<T>, Error>
+    where
+        T::Key: Queryable,
+    {
+        Lookup::try_new(self.keys.iter().map(|k| Encoded(k)), rows).map_err(|_| Error::Decode)
     }
 
     /// An empty lookup touches no store and has no binding to inspect.
     pub fn explain(&self) -> Result<Option<crate::Explanation>, Error> {
-        if self.len == 0 {
+        if self.keys.is_empty() {
             return Ok(None);
         }
         let batch = self.batch(T::plan())?;
         linqr::inspect::ExplainSource::explain(T::records(), batch.combined()).map(Some)
     }
 
-    /// Deliver only keys still within this whole-record query. Seals and
-    /// grants apply at the source. The requested keys follow every query
-    /// stage, including offsets and limits. Repeated keys keep their slots.
+    /// Retain one entry per distinct key, including absent records.
+    pub fn mapped(self) -> MappedLookup<T> {
+        MappedLookup(self)
+    }
+}
+
+impl<T: Record<Key: Queryable>> GetMany<T> {
+    pub async fn require(self) -> Result<Vec<T>, Error> {
+        let rows = self.mapped().await?;
+        if rows.missing_keys().next().is_some() {
+            return Err(Error::NotFound);
+        }
+        Ok(rows.into_values().collect())
+    }
+}
+
+impl<T: Record<Key: Queryable>> IntoFuture for GetMany<T> {
+    type Output = Result<Vec<T>, Error>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move { Ok(self.mapped().await?.into_values().collect()) })
+    }
+}
+
+impl<T: Record<Key: Queryable>> MappedLookup<T> {
+    /// Apply the requested keys after all stages of the bound query.
     pub async fn within<S: WithinSelection<T>>(self, selection: S) -> Result<Answer<T>, S::Error> {
-        selection.reopen(self).await
+        selection.reopen(self.0).await
     }
 
-    /// Check the complete lookup, including each key's use as a filter.
     #[cfg(feature = "guard")]
     pub async fn under(
         self,
         permit: &linqr::guard::Permit<'_, T>,
     ) -> Result<Answer<T>, linqr::guard::GuardedError<Error>> {
         use linqr::Under;
-        self.within(T::records().under(permit).take(None)).await
+        self.within(linqr::Query::from_input(
+            T::records().under(permit),
+            Plan::new(),
+        ))
+        .await
     }
 }
 
-impl<T: Record> IntoFuture for FindMany<T> {
+impl<T: Record<Key: Queryable>> IntoFuture for MappedLookup<T> {
     type Output = Result<Answer<T>, Error>;
     type IntoFuture = BoxFuture<'static, Self::Output>;
-
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            if self.len == 0 {
-                return Ok(Vec::new());
+            if self.0.keys.is_empty() {
+                return self.0.arrange(Vec::new());
             }
-            self.within(T::records().take(None)).await
+            self.within(T::all()).await
         })
     }
 }
@@ -253,8 +287,10 @@ pub trait WithinSelection<T: Record>: private::Sealed {
     #[doc(hidden)]
     fn reopen(
         self,
-        lookup: FindMany<T>,
-    ) -> impl Future<Output = Result<Answer<T>, Self::Error>> + Send;
+        lookup: GetMany<T>,
+    ) -> impl Future<Output = Result<Answer<T>, Self::Error>> + Send
+    where
+        T::Key: Queryable;
 }
 
 impl<T: Record> private::Sealed for Query<Records<T>> {}
@@ -272,7 +308,10 @@ impl<T: Record> WithinSelection<T> for Query<Records<T>> {
         Ok(answer)
     }
 
-    async fn reopen(self, lookup: FindMany<T>) -> Result<Answer<T>, Error> {
+    async fn reopen(self, lookup: GetMany<T>) -> Result<Answer<T>, Error>
+    where
+        T::Key: Queryable,
+    {
         let (source, plan) = self.into_parts();
         let (rows, _) = lookup.batch(plan)?.exec_async(source, ()).await?;
         lookup.arrange(rows)
@@ -322,7 +361,10 @@ impl<T: Record> WithinSelection<T> for Query<Restricted<'_, Records<T>>> {
         }))
     }
 
-    async fn reopen(self, lookup: FindMany<T>) -> Result<Answer<T>, Self::Error> {
+    async fn reopen(self, lookup: GetMany<T>) -> Result<Answer<T>, Self::Error>
+    where
+        T::Key: Queryable,
+    {
         let (source, plan) = self.into_parts();
         let batch = lookup.batch(plan.clone()).map_err(GuardedError::Source)?;
         let columns = source.columns().clone();

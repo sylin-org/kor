@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use futures_lite::StreamExt;
 use kor::{App, Module, prelude::*};
-use kor_data::{Blob, Database, Error, Manage, ReadRows, Record, Store, manage};
+use kor_data::{Blob, Database, Error, Manage, QueryChoice, Record, Store, WriteQuery, manage};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 const HOME: Store = Store::named("home");
@@ -19,8 +18,7 @@ struct Letter {
 fn a_stream_cannot_copy_a_foreign_content_reference() -> Test {
     let scratch = p1_relational::scratch()?;
     let native = kor_data_sqlite::module();
-    let mut model = manage::<Letter>();
-    model.accept(&native);
+    let model = manage::<Letter>();
     let app = model
         .install(
             App::builder()
@@ -51,17 +49,18 @@ fn a_stream_cannot_copy_a_foreign_content_reference() -> Test {
         assert!(matches!(failed.reason, Error::RouteChanged));
         assert!(Letter::all().with(COLD).await?.is_empty());
 
-        let mut rows = Letter::query(|l| l.id == 1).rows();
-        let mut letter = rows.try_next().await?.unwrap();
+        let mut rows = Letter::query(|l| l.id == 1).stream();
+        let mut letter = rows.next().await?.unwrap();
         let original = letter.body.version();
         letter.body = COLD
             .scope(letter.body.copy_for::<Letter>(|l| l.body, None))
             .await??;
         letter.insert().with(COLD).await?;
-        let cold = COLD.scope(Letter::require(1)).await??;
+        let cold = COLD.scope(Letter::get(1).require()).await??;
         assert_ne!(original, cold.body.version());
         drop(rows);
-        let denied = Letter::require(1)
+        let denied = Letter::get(1)
+            .require()
             .await?
             .delete()
             .await

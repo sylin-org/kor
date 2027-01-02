@@ -3,8 +3,7 @@
 use crate::provider::{Cursor, ReadScope, Rows};
 use crate::record::Selected;
 use crate::{Error, Record, Records, Row, retention};
-use futures_lite::Stream;
-use linqr::Query;
+use linqr::{AsyncCursor, BoxFuture, Plan, RowSource, RunFacts};
 use std::task::{Context, Poll};
 
 pub(crate) fn selected<T: Record>() -> Result<Selected<T>, Error> {
@@ -24,86 +23,130 @@ impl<T: Record> Records<T> {
     /// Call it on resumption and before releasing a retained result. It
     /// holds no lock between calls and does not check individual rows or freeze a route.
     pub(crate) fn binding_check(&self) -> Result<impl Fn() -> Result<(), Error> + use<T>, Error> {
-        let origin = selected::<T>()?;
-        let membership = retention::selection::<T>(self.rows)?;
+        let (origin, membership) = self
+            .choices
+            .enter(|| Ok((selected::<T>()?, retention::selection::<T>(self.rows)?)))?;
+        let choices = self.choices.clone();
         Ok(move || {
-            outside_transaction()?;
-            origin.check(membership)
+            choices.enter(|| {
+                outside_transaction()?;
+                origin.check(membership)
+            })
         })
     }
 }
 
-struct Reading<T: Record> {
+impl linqr::rows::RowFamily for crate::query::Managed {
+    type Timing = linqr::exec::AsyncAdapter;
+}
+
+/// Own only the native read. LinqR owns traversal, buffering and observation.
+pub struct Reading<T: Record, U> {
     cursor: Cursor,
     origin: Selected<T>,
     membership: Option<Rows>,
+    choices: crate::operation::Choices,
+    decode: fn(Row<T>) -> Result<U, Error>,
+    total: Option<u64>,
 }
 
-impl<T: Record> Reading<T> {
-    fn poll_row(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Row<T>>, Error>> {
-        outside_transaction()?;
-        self.origin.check(self.membership)?;
+impl<T: Record, U> AsyncCursor for Reading<T, U> {
+    type Item = U;
+    type Error = Error;
+    fn output_total(&self) -> Option<u64> {
+        self.total
+    }
+    fn check_delivery(&self) -> Result<(), Error> {
+        self.choices.enter(|| {
+            outside_transaction()?;
+            self.origin.check(self.membership)
+        })
+    }
+    fn poll_next_item(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<U>, Error>> {
+        self.check_delivery()?;
         let Some(data) = std::task::ready!(self.cursor.as_mut().poll_next(cx)) else {
             return Poll::Ready(Ok(None));
         };
-        Poll::Ready(Ok(Some(Row {
-            data: data?,
-            partition: self.origin.partition.clone(),
-            source: self.origin.source.clone(),
-        })))
+        Poll::Ready(
+            (self.decode)(Row {
+                data: data?,
+                #[cfg(feature = "blob")]
+                partition: self.origin.partition.clone(),
+                #[cfg(feature = "blob")]
+                source: self.origin.source.clone(),
+                #[cfg(not(feature = "blob"))]
+                model: std::marker::PhantomData,
+            })
+            .map(Some),
+        )
     }
 }
 
-/// Read a managed selection one item at a time. The first pull opens the
-/// source. Later pulls must still have the same binding and inspection grant.
-pub trait ReadRows {
-    type Item;
-    fn rows(self) -> impl Stream<Item = Result<Self::Item, Error>> + Send + Unpin;
+impl<T: Record, U: 'static, Mode> RowSource<U, Mode> for Records<T>
+where
+    Mode: crate::query::ReadAs<T, U, Row = U>,
+{
+    type Item = U;
+    type Error = Error;
+    type Cursor<'a> = Reading<T, U>;
+    type OpenFuture<'a> = BoxFuture<'a, Result<(RunFacts, Reading<T, U>), Error>>;
+    fn open_rows<'a>(mut self, plan: Plan<T, U, Mode>, with_total: bool) -> Self::OpenFuture<'a>
+    where
+        Self: 'a,
+        U: 'a,
+        Mode: 'a,
+    {
+        let choices = std::mem::take(&mut self.choices);
+        Box::pin(async move {
+            let open = async {
+                let origin = selected::<T>()?;
+                let membership = retention::selection::<T>(self.rows)?;
+                origin.source.prepare().await?;
+                let total = if with_total {
+                    Some(origin.total(&self, membership, plan.count().plan()).await?)
+                } else {
+                    None
+                };
+                let scope = ReadScope {
+                    partition: &origin.partition,
+                    rows: membership,
+                };
+                let cursor = crate::provider::select(
+                    scope,
+                    self.visible.as_ref(),
+                    plan.all().plan(),
+                    None,
+                    linqr::Fetch::All,
+                    Mode::WHOLE,
+                    |q| origin.source.read.scan(q),
+                )?;
+                Ok::<_, Error>((cursor, origin, membership, total))
+            };
+            let (cursor, origin, membership, total) = if choices.is_empty() {
+                open.await?
+            } else {
+                choices.clone().run(open).await??
+            };
+            Ok((
+                RunFacts::unknown(),
+                Reading {
+                    cursor,
+                    origin,
+                    membership,
+                    choices,
+                    decode: Mode::decode,
+                    total,
+                },
+            ))
+        })
+    }
 }
 
-impl<T: Record, U: 'static, R: 'static + Send, Mode> ReadRows for Query<Records<T>, U, Mode>
-where
-    Mode: crate::query::ReadAs<T, U, Row = R>,
-{
-    type Item = R;
-    fn rows(self) -> impl Stream<Item = Result<R, Error>> + Send + Unpin {
-        let (request, plan) = self.into_parts();
-        // Never leave a decoded page above the authority check. A suspended
-        // producer can resume under a different host, even within one pull.
-        let open = async move {
-            let origin = selected::<T>()?;
-            let membership = retention::selection::<T>(request.rows)?;
-            origin.source.prepare().await?;
-            let scope = ReadScope {
-                partition: &origin.partition,
-                visible: request.visible.as_ref(),
-                rows: membership,
-            };
-            let cursor = origin
-                .source
-                .read
-                .scan(&scope, plan.all().plan(), Mode::WHOLE)?;
-            Ok::<_, Error>(Reading {
-                cursor,
-                origin,
-                membership,
-            })
-        };
-        enum State<F, T: Record> {
-            Opening(F),
-            Active(Reading<T>),
+impl From<linqr::PageError<Error>> for Error {
+    fn from(error: linqr::PageError<Error>) -> Self {
+        match error {
+            linqr::PageError::Source(reason) => reason,
+            other => Error::Provider(Box::new(other)),
         }
-        Box::pin(futures_lite::stream::try_unfold(
-            State::Opening(open),
-            |state| async move {
-                let mut reader = match state {
-                    State::Opening(open) => open.await?,
-                    State::Active(reader) => reader,
-                };
-                let row = std::future::poll_fn(|cx| reader.poll_row(cx)).await?;
-                row.map(|row| Mode::decode(row).map(|value| (value, State::Active(reader))))
-                    .transpose()
-            },
-        ))
     }
 }

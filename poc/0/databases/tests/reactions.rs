@@ -3,8 +3,8 @@
 use futures_executor::block_on;
 use kor::{App, CompositionError, Module, prelude::*};
 use kor_data::{
-    Database, Databases, Error, Outcome, Pending, Reaction, Record, Store, adapters, manage,
-    on_enter, on_exit, partition, rollback, transaction, while_matching,
+    Database, Databases, Error, Outcome, Pending, Reaction, Record, Store, manage, on_enter,
+    on_exit, partition, rollback, transaction, while_matching,
 };
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -22,6 +22,22 @@ fn announce() -> Module {
 
 fn withdraw() -> Module {
     Module::new().with(on_exit("withdraw", Notice::rule(|n| n.ready)))
+}
+
+#[test]
+fn conventional_save_cannot_ignore_a_contributed_reaction() -> Test {
+    let dir = p1_relational::scratch()?;
+    let file = dir.path().join("notices.sqlite");
+    let app = kor::app!()?
+        .with(announce())
+        .with(Database::new("sqlite", file.to_string_lossy()).create_if_missing())
+        .build()?;
+    let result = block_on(app.scope(Notice { id: 7, ready: true }.save()))?;
+    assert!(
+        matches!(result, Err(e) if matches!(e.reason, Error::Access(kor_data::AccessError::NeedsManagement(_))))
+    );
+    assert!(!file.exists());
+    Ok(())
 }
 
 #[test]
@@ -73,7 +89,7 @@ fn a_rolled_back_edit_keeps_the_previous_request() -> Test {
         })
         .await?;
         assert!(matches!(outcome, Outcome::RolledBack(_)));
-        assert!(Notice::require(7).await?.ready);
+        assert!(Notice::get(7).require().await?.ready);
         let jobs = location.pending::<Notice>().await?;
         assert!(matches!(jobs.as_slice(), [job] if job.name == "send" && job.revision == 2));
         notice.delete().await?;
@@ -114,11 +130,10 @@ fn configured_work_survives_reordering_but_cannot_be_dropped_by_a_writer() -> Te
     }))??;
     drop(app);
 
-    let providers = adapters(kor_data_sqlite::module());
-    let mut notices = manage::<Notice>();
-    notices.accept(&providers);
+    let providers = kor_data::module().with(Module::from(kor_data_sqlite::module()));
+    let notices = manage::<Notice>();
     let app = notices
-        .install(App::builder().with(Module::from(providers)))
+        .install(App::builder().with(providers))
         .with(local())
         .with(withdraw())
         .with(announce())
@@ -155,7 +170,7 @@ fn configured_work_survives_reordering_but_cannot_be_dropped_by_a_writer() -> Te
     let proposal = Notice { id: 8, ready: true };
     let result = block_on(missing.scope(proposal.save()))?;
     assert!(matches!(result, Err(e) if matches!(e.reason, Error::Incompatible)));
-    assert!(block_on(app.scope(Notice::find(8)))??.is_none());
+    assert!(block_on(app.scope(Notice::get(8)))??.is_none());
     Ok(())
 }
 
@@ -184,13 +199,12 @@ fn malformed_or_duplicate_recipients_fail_at_build() -> Test {
 }
 
 #[test]
-fn bundles_cannot_hide_a_repeated_provider() {
-    let providers = adapters(kor_data_sqlite::module()).and(kor_data_sqlite::module());
-    let mut notices = manage::<Notice>();
-    notices.accept(&providers);
-    let result = notices
-        .install(App::builder().with(Module::from(providers)))
-        .build();
+fn duplicate_adapter_modules_are_ambiguous() {
+    let providers = kor_data::module()
+        .with(Module::from(kor_data_sqlite::module()))
+        .with(Module::from(kor_data_sqlite::module()));
+    let notices = manage::<Notice>();
+    let result = notices.install(App::builder().with(providers)).build();
     assert!(
         matches!(result, Err(CompositionError::Assembly { source, .. })
         if matches!(source.downcast_ref::<Error>(), Some(Error::AmbiguousStore)))

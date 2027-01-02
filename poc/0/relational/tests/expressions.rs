@@ -45,7 +45,7 @@ async fn lengths(db: Database) -> Test {
             .save()
             .await?;
         }
-        assert_eq!(Label::require(last).await?.number, last);
+        assert_eq!(Label::get(last).require().await?.number, last);
         let ids = Label::query(|c| c.number > 1)
             .select(|c| c.number)
             .all()

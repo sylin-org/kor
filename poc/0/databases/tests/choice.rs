@@ -63,7 +63,7 @@ fn a_single_database_is_the_default() -> Test {
             .with(Database::new("sqlite", path.to_string_lossy().into_owned()))
             .build()?;
         assert_eq!(
-            reopened.scope(Todo::require(saved.id)).await??.title,
+            reopened.scope(Todo::get(saved.id).require()).await??.title,
             "Ship it"
         );
         Ok(())
@@ -125,9 +125,11 @@ fn a_split_transaction_leaves_both_drafts_for_retry() -> Test {
             Ok(())
         }))
         .await??;
-        assert_eq!(Todo::require(task.id).await?.title, "Call Jo");
+        assert_eq!(Todo::get(task.id).require().await?.title, "Call Jo");
         assert_eq!(
-            HOME.scope(Reminder::require(reminder.id)).await??.message,
+            HOME.scope(Reminder::get(reminder.id).require())
+                .await??
+                .message,
             "Tomorrow"
         );
         assert!(!away.exists());
@@ -165,7 +167,7 @@ fn two_files_need_a_choice_before_the_first_write() -> Test {
             .with(second)
             .build()?;
         assert!(matches!(
-            block_on(app.scope(Todo::find(TodoId::fresh())))?,
+            block_on(app.scope(Todo::get(TodoId::fresh())))?,
             Err(Error::AmbiguousStore)
         ));
         let rejected = block_on(app.scope(todo("Keep me").save()))?.err().unwrap();
@@ -210,19 +212,22 @@ fn an_edit_uses_the_current_default_unless_a_model_or_operation_selects_a_store(
         };
         app.scope(other.save()).with(name.clone()).await??;
         app.run(|db: &Databases| db.set_default(name.clone()))??;
-        assert_eq!(app.scope(Todo::require(id)).await??.title, "Preview");
-        assert_eq!(app.scope(Allocation::require(key)).await??.owner, "Sam");
+        assert_eq!(app.scope(Todo::get(id).require()).await??.title, "Preview");
+        assert_eq!(
+            app.scope(Allocation::get(key).require()).await??.owner,
+            "Sam"
+        );
         assert!(
-            app.scope(Allocation::find(key))
+            app.scope(Allocation::get(key))
                 .with(name.clone())
                 .await??
                 .is_none()
         );
         original.title = "Revised".into();
         app.scope(original.save()).await??;
-        assert_eq!(app.scope(Todo::require(id)).await??.title, "Revised");
+        assert_eq!(app.scope(Todo::get(id).require()).await??.title, "Revised");
         assert_eq!(
-            app.scope(Todo::require(id)).with(HOME).await??.title,
+            app.scope(Todo::get(id).require()).with(HOME).await??.title,
             "Original"
         );
         let grant = Permit::from(Todo::rule(|t| t.title != "Private"));
@@ -246,7 +251,7 @@ fn an_edit_uses_the_current_default_unless_a_model_or_operation_selects_a_store(
         app.run(|db: &Databases| db.retire(name.clone()))??;
         assert_eq!(app.run(Databases::stores)?, [HOME]);
         assert!(matches!(
-            app.scope(Todo::find(id)).await?,
+            app.scope(Todo::get(id)).await?,
             Err(Error::UnknownStore(retired)) if retired == name
         ));
         assert!(matches!(
@@ -258,7 +263,7 @@ fn an_edit_uses_the_current_default_unless_a_model_or_operation_selects_a_store(
             Conflict::Unavailable
         );
         app.run(|db: &Databases| db.set_default(HOME))??;
-        assert_eq!(app.scope(Todo::require(id)).await??.title, "Revised");
+        assert_eq!(app.scope(Todo::get(id).require()).await??.title, "Revised");
         Ok(())
     })
 }
@@ -321,7 +326,7 @@ fn prepare_one_location_without_writing_a_record() -> Test {
                 .await?
                 .is_err()
         );
-        assert!(limited.scope(Todo::find(id)).await?.is_err());
+        assert!(limited.scope(Todo::get(id)).await?.is_err());
         assert!(limited.scope(todo("Denied").save()).await?.is_err());
         assert!(
             !path.exists(),
@@ -343,12 +348,15 @@ fn prepare_one_location_without_writing_a_record() -> Test {
         limited
             .scope(existing.at(HOME).make_available::<Todo>())
             .await??;
-        assert!(limited.scope(Todo::find(id)).await??.is_none());
+        assert!(limited.scope(Todo::get(id)).await??.is_none());
         let saved = permitted.scope(item.save()).with(HOME).await??;
         permitted
             .scope(db.at(HOME).make_available::<Todo>())
             .await??;
-        assert_eq!(limited.scope(Todo::require(id)).await??.title, "First");
+        assert_eq!(
+            limited.scope(Todo::get(id).require()).await??.title,
+            "First"
+        );
         assert!(
             !away.exists(),
             "prepared the default instead of the requested location"
@@ -380,12 +388,15 @@ fn prepare_one_location_without_writing_a_record() -> Test {
         );
         assert!(!path.exists());
         std::fs::rename(&backup, &path)?;
-        assert_eq!(limited.scope(Todo::require(id)).await??.title, "First");
+        assert_eq!(
+            limited.scope(Todo::get(id).require()).await??.title,
+            "First"
+        );
         permitted
             .scope(failed.proposal.delete())
             .with(HOME)
             .await??;
-        assert!(limited.scope(Todo::find(id)).await??.is_none());
+        assert!(limited.scope(Todo::get(id)).await??.is_none());
         assert!(!away.exists(), "a deletion used the default location");
         Ok(())
     })
@@ -418,7 +429,10 @@ fn preparation_can_retry_and_share_a_first_save() -> Test {
         owner.join().unwrap();
         saved.id
     });
-    assert_eq!(block_on(app.scope(Todo::require(id)))??.title, "On arrival");
+    assert_eq!(
+        block_on(app.scope(Todo::get(id).require()))??.title,
+        "On arrival"
+    );
     Ok(())
 }
 
@@ -439,13 +453,19 @@ fn concurrent_first_uses_provision_once_for_the_binding() -> Test {
         let second = save("second");
         (first.join().unwrap(), second)
     });
-    assert_eq!(block_on(app.scope(Todo::require(first)))??.title, "first");
-    assert_eq!(block_on(app.scope(Todo::require(second)))??.title, "second");
+    assert_eq!(
+        block_on(app.scope(Todo::get(first).require()))??.title,
+        "first"
+    );
+    assert_eq!(
+        block_on(app.scope(Todo::get(second).require()))??.title,
+        "second"
+    );
 
     // Losing the table later is a schema error. Do not keep provisioning.
     std::fs::rename(&path, dir.path().join("backup.sqlite"))?;
     assert!(
-        block_on(app.scope(Todo::find(first)))?.is_err(),
+        block_on(app.scope(Todo::get(first)))?.is_err(),
         "recreated missing storage after first use"
     );
     Ok(())

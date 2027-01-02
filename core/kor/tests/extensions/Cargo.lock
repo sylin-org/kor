@@ -44,18 +44,18 @@ dependencies = [
 
 [[package]]
 name = "linqr"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7639b4802b39d5f964913977bbcd9fbf1491981b1c3c3ad9a209f88c0ac1b58"
+checksum = "47e8e1670cdde74eedd71339979ac732764440af99662fe079aa02ec84688113"
 dependencies = [
  "linqr-macros",
 ]
 
 [[package]]
 name = "linqr-macros"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a828d2b48e12b536f2f6ac7f2ab115a6988544fe0eb701be4dd5bc883172c2ad"
+checksum = "65592583c5679130176710ddeca23fb7ff501b9f07297406cf5ed80ad7112637"
 dependencies = [
  "proc-macro2",
  "quote",

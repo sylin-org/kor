@@ -110,33 +110,26 @@ pub struct Database {
 }
 
 impl kor_data::provider::Database for Database {
-    type Binding<T: kor_data::Entity> = Table<T>;
-
-    fn bind<T: kor_data::Entity>(
+    type Binding = Table<()>;
+    fn bind(
         &self,
+        model: kor_data::provider::Descriptor,
         partition: &kor_data::provider::Partition,
-    ) -> Result<Self::Binding<T>, kor_data::Error> {
-        let mut table = self.table::<T>()?;
-        table.layout = table.partition_layout(partition, kor_data::retains::<T>()?)?;
+    ) -> Result<Self::Binding, kor_data::Error> {
+        let mut table = self.conventional(model)?;
+        table.layout = table.partition_layout(partition, (model.retained)()?)?;
         table.bound = Some(Box::new(partition.clone()));
         Ok(table)
     }
-
-    fn with_reaction<T: kor_data::Entity>(
-        binding: Self::Binding<T>,
-        reaction: kor_data::Reaction<T>,
-    ) -> Result<Self::Binding<T>, kor_data::Error> {
-        Ok(binding.with(reaction)?)
+    fn with_reaction(
+        binding: Self::Binding,
+        reaction: kor_data::provider::Obligation,
+    ) -> Result<Self::Binding, kor_data::Error> {
+        Ok(binding.attach(reaction)?)
     }
-
-    fn identifier<T: kor_data::Entity>(
-        binding: &Self::Binding<T>,
-        partition: &kor_data::provider::Partition,
-    ) -> Result<Option<String>, kor_data::Error> {
-        let layout = binding.partition_layout(partition, kor_data::retains::<T>()?)?;
-        Ok(Some(layout.name.clone()))
+    fn identifier(binding: &Self::Binding) -> Option<String> {
+        Some(binding.layout.name.clone())
     }
-
     fn identifier_key(&self, name: Arc<str>) -> Arc<str> {
         if self.dialect == Dialect::SqliteHeadless && name.bytes().any(|c| c.is_ascii_uppercase()) {
             return name.to_ascii_lowercase().into();
@@ -144,17 +137,17 @@ impl kor_data::provider::Database for Database {
         name
     }
 
-    fn catalog<T: kor_data::Entity>(
-        binding: Arc<Self::Binding<T>>,
-    ) -> Result<Arc<dyn kor_data::provider::Catalog<T>>, kor_data::Error> {
+    fn catalog(
+        binding: Arc<Self::Binding>,
+    ) -> Result<Arc<dyn kor_data::provider::Catalog>, kor_data::Error> {
         Ok(binding)
     }
-
-    async fn provision<T: kor_data::Entity>(
-        binding: &Self::Binding<T>,
+    async fn provision(
+        binding: &Self::Binding,
         partition: &kor_data::provider::Partition,
+        policy: &dyn kor_data::provider::Requirements,
     ) -> Result<(), kor_data::Error> {
-        binding.ensure_partition(partition).await?;
+        binding.ensure_partition(partition, policy).await?;
         Ok(())
     }
 }
@@ -363,3 +356,6 @@ impl From<Error> for kor_data::Error {
         }
     }
 }
+
+/// This library supplies family contracts. Only adapters install a provider.
+pub use kor_data::provider::family as module;

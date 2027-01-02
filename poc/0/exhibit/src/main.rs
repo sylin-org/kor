@@ -45,7 +45,9 @@ async fn exhibit() -> Result<(), Box<dyn std::error::Error>> {
             .contains("<figcaption>Shape &amp; Color</figcaption>")
     );
     let reader = App::builder().read_from(db.table::<Artwork>()?).build()?;
-    let saved = reader.scope(Artwork::require(figure.artwork)).await??;
+    let saved = reader
+        .scope(Artwork::get(figure.artwork).require())
+        .await??;
     assert!(saved.image.open().await?.as_bytes() == icon.as_bytes());
     println!(
         "Prepared {} bytes of HTML and reopened the original pixels",

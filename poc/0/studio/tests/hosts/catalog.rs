@@ -62,9 +62,9 @@ async fn studios(left: Database, right: Database) -> Test {
         let reader = App::builder()
             .read_from(db.named_table::<Artwork>(name)?)
             .build()?;
-        let work = reader.scope(Artwork::require(own)).await??;
+        let work = reader.scope(Artwork::get(own).require()).await??;
         assert_eq!(work.image.bytes.open().await?, input.bytes.open().await?);
-        assert!(reader.scope(Artwork::find(foreign)).await??.is_none());
+        assert!(reader.scope(Artwork::get(foreign)).await??.is_none());
         let Err(ReleaseError::Save(refused)) = reader
             .scope(campaign.render_and_save_original(input.clone()))
             .await?

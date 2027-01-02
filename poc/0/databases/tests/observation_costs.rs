@@ -21,7 +21,7 @@ async fn sample() -> Test {
     }
     let elapsed = started.elapsed();
     eprintln!("{SAVES} saves in {elapsed:?}");
-    assert_eq!(Counter::require(1).await?.value, SAVES);
+    assert_eq!(Counter::get(1).require().await?.value, SAVES);
     Ok(())
 }
 

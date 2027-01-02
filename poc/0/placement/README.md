@@ -18,7 +18,7 @@ async fn save(db: Database) -> Result<(), Box<dyn std::error::Error>> {
             title: "Notes".into(),
             content: vec![0, 1, 255].into(),
         }).save().await?;
-        let mut document = Document::require(draft.id).await?;
+        let mut document = Document::get(draft.id).require().await?;
         document.title = "Minutes".into();
         document.save().await?;
         assert_eq!(&*document.content.open().await?, &[0, 1, 255]);

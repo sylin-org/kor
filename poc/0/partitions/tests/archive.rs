@@ -112,7 +112,7 @@ async fn contract(db: Database) -> Test {
             .with(east.clone())
             .await??;
         assert_eq!(
-            app.scope(Ticket::require(id))
+            app.scope(Ticket::get(id).require())
                 .with(west.clone())
                 .await??
                 .subject,
@@ -128,7 +128,7 @@ async fn contract(db: Database) -> Test {
             .with(desk()?)
             .store(db.named_table::<Ticket>(name)?)
             .build()?;
-        assert!(incomplete.scope(Ticket::find(id)).await?.is_err());
+        assert!(incomplete.scope(Ticket::get(id)).await?.is_err());
         let overwrite = Ticket {
             id,
             ..ticket("Overwrite", 9)
@@ -141,7 +141,7 @@ async fn contract(db: Database) -> Test {
 async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     let id = original.id;
     let mut stale = original.save().await?;
-    let mut invalid = Ticket::require(id).await?;
+    let mut invalid = Ticket::get(id).require().await?;
     invalid.priority = 0;
     let before = sessions.load(SeqCst);
     assert!(matches!(invalid.save().await, Err(r) if matches!(r.reason, Error::Rejected(_))));
@@ -156,27 +156,27 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
         "an invalid proposal reached the store"
     );
 
-    let mut renamed = Ticket::require(id).await?;
+    let mut renamed = Ticket::get(id).require().await?;
     renamed.id = ticket("Other", 9).id;
     assert!(matches!(
         renamed.archive().await,
         Err(r) if matches!(r.reason, Error::Conflict)
     ));
 
-    let mut dirty = Ticket::require(id).await?;
+    let mut dirty = Ticket::get(id).require().await?;
     dirty.subject = "Uncommitted".into();
     let Err(refused) = dirty.archive().await else {
         panic!("archived an unsaved edit")
     };
     assert!(matches!(refused.reason, Error::UnsavedChanges));
     assert_eq!(refused.proposal.subject, "Uncommitted");
-    assert_eq!(Ticket::require(id).await?.subject, "B archived");
+    assert_eq!(Ticket::get(id).require().await?.subject, "B archived");
     let mut reverted = refused.proposal;
     reverted.subject = "B archived".into();
     let retained = reverted.archive().await?;
     assert_eq!(retained.subject, "B archived");
     assert!(
-        Ticket::find(id).await?.is_none(),
+        Ticket::get(id).await?.is_none(),
         "archive leaked into a live lookup"
     );
     assert!(
@@ -205,11 +205,12 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     assert!(live().find(id).await?.is_none());
     assert!(live().find(private).await?.is_none());
     assert_eq!(live().find(visible).await?.unwrap().id, visible);
-    let batch = Ticket::find_many([id, private, visible])
+    let batch = Ticket::get([id, private, visible])
+        .mapped()
         .under(&staff)
         .await?;
-    assert!(batch[0].is_none() && batch[1].is_none());
-    assert_eq!(batch[2].as_ref().unwrap().id, visible);
+    assert!(batch.get(id).is_none() && batch.get(private).is_none());
+    assert_eq!(batch.get(visible).unwrap().id, visible);
 
     assert!(Ticket::archived().count().await.is_err());
     assert!(Ticket::including_archived().count().await.is_err());
@@ -263,7 +264,7 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
         assert!(Ticket::archived().count().await.is_err());
         let restored = retained.restore().await?;
         assert_eq!(restored.subject, "B archived");
-        assert_eq!(Ticket::require(id).await?.subject, "B archived");
+        assert_eq!(Ticket::get(id).require().await?.subject, "B archived");
         Test::Ok(())
     })
     .with(Restore)
@@ -278,7 +279,7 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
         }
     );
     stale.save().await?;
-    assert_eq!(Ticket::require(id).await?.subject, "Stale edit");
+    assert_eq!(Ticket::get(id).require().await?.subject, "Stale edit");
     assert_eq!(live().count().await?, 2);
     Ok(())
 }
@@ -318,7 +319,7 @@ async fn plain_and_retained(db: &Database) -> Test {
         table.ensure_managed().await?;
         let mut a = todo("A").save().await?;
         let mut b = todo("B").save().await?;
-        let archived = Todo::require(b.id).await?.archive().await?;
+        let archived = Todo::get(b.id).require().await?.archive().await?;
         a.done = true;
         b.done = true;
         let outcome = transaction(async {
@@ -331,7 +332,7 @@ async fn plain_and_retained(db: &Database) -> Test {
             matches!(outcome, Err(Error::Conflict)),
             "saving an archived key should conflict, got {outcome:?}"
         );
-        assert!(!Todo::require(a.id).await?.done);
+        assert!(!Todo::get(a.id).require().await?.done);
         assert!(a.done && b.done, "rollback lost the proposed edits");
         archived.restore().await?;
         transaction(async {
@@ -351,7 +352,7 @@ async fn plain_and_retained(db: &Database) -> Test {
         third.title = "Unsaved".into();
         third.delete().await.expect("delete bypassed retention");
         assert!(
-            Todo::find(id).await?.is_none(),
+            Todo::get(id).await?.is_none(),
             "archive leaked into a live lookup"
         );
         let row = Todo::archived()
@@ -379,7 +380,7 @@ async fn plain_and_retained(db: &Database) -> Test {
     let id = row.id;
     let denied = restricted.scope(row.delete()).await?.unwrap_err();
     assert!(matches!(denied.reason, Error::Scope(_)));
-    assert!(restricted.scope(Todo::find(id)).await??.is_some());
+    assert!(restricted.scope(Todo::get(id)).await??.is_some());
     restricted
         .scope(denied.proposal.delete())
         .with(MayRemove)

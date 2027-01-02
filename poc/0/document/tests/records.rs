@@ -37,7 +37,7 @@ fn reopened_records_keep_their_scope_and_refuse_duplicate_inserts() -> Test {
             SchemaChange::Unchanged
         );
         app.scope(async {
-            assert_eq!(Todo::require(untitled).await?.title, "");
+            assert_eq!(Todo::get(untitled).require().await?.title, "");
             // A document store without transaction support must refuse
             // before the first write reaches the collection.
             let draft = || {
@@ -55,15 +55,20 @@ fn reopened_records_keep_their_scope_and_refuse_duplicate_inserts() -> Test {
             })
             .await;
             assert!(matches!(refused, Err(Error::SplitTransaction)));
-            assert!(Todo::find(ids.0).await?.is_none());
-            assert!(Todo::find(ids.1).await?.is_none());
+            assert!(Todo::get(ids.0).await?.is_none());
+            assert!(Todo::get(ids.1).await?.is_none());
             let visible = Permit::from(Todo::rule(|t| t.title == "Another"));
-            let mut rows = Todo::find_many([untitled, id, TodoId::fresh(), id])
+            let missing = TodoId::fresh();
+            let rows = Todo::get([untitled, id, missing, id])
+                .mapped()
                 .under(&visible)
                 .await?;
-            let [None, Some(first), None, Some(stale)] = rows.as_mut_slice() else {
-                panic!("expected a hidden key, two copies of one row and a missing key");
-            };
+            assert_eq!(
+                rows.missing_keys().collect::<Vec<_>>(),
+                [&untitled, &missing]
+            );
+            let mut first = rows.into_values().next().unwrap();
+            let stale = Todo::get(id).require().await?;
             assert_eq!(first.title, "Another");
             first.title = "Edited".into();
             first.save().await?;
@@ -72,13 +77,13 @@ fn reopened_records_keep_their_scope_and_refuse_duplicate_inserts() -> Test {
             let refused = stale.insert().await.err().expect("key is occupied");
             assert!(matches!(refused.reason, Error::Conflict));
             assert_eq!(refused.proposal.title, "Another");
-            assert_eq!(Todo::require(id).await?.title, "Edited");
+            assert_eq!(Todo::get(id).require().await?.title, "Edited");
             Test::Ok(())
         })
         .await??;
         app.scope(async {
-            assert_eq!(Todo::require(id).await?.title, "Z");
-            assert!(Todo::find(untitled).await?.is_none());
+            assert_eq!(Todo::get(id).require().await?.title, "Z");
+            assert!(Todo::get(untitled).await?.is_none());
             Test::Ok(())
         })
         .with(Account("west"))

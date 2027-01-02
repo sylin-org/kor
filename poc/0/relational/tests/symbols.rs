@@ -109,7 +109,10 @@ async fn contract(db: Database) -> Test {
     })
     .await?;
     app.scope(async {
-        assert!(matches!(Article::require(2).await, Err(Error::Decode)));
+        assert!(matches!(
+            Article::get(2).require().await,
+            Err(Error::Decode)
+        ));
         let row = || Article::query(|a| a.id == 2);
         assert!(matches!(
             row().select(|a| a.previous).all().await,

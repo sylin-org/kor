@@ -85,14 +85,14 @@ async fn contract(db: Database) -> Test {
             panic!("restored an assignment beyond capacity")
         };
         assert!(matches!(full.reason, Error::Rejected(codes) if codes == ["over_limit"]));
-        assert!(Ticket::find(id).await?.is_none());
+        assert!(Ticket::get(id).await?.is_none());
         let Err(parent) = agent.archive().await else {
             panic!("archived the owner of a live assignment")
         };
         assert!(matches!(parent.reason, Error::Rejected(codes) if codes == ["missing_parent"]));
 
         visible.archive().await?;
-        let archived_owner = Agent::require(owner).await?.archive().await?;
+        let archived_owner = Agent::get(owner).require().await?.archive().await?;
         let hidden = Ticket::archived().find(id).await?.unwrap();
         let Err(orphan) = hidden.restore().await else {
             panic!("restored an assignment to an archived owner")
@@ -189,11 +189,17 @@ async fn independent_hosts(db: &Database) -> Test {
         "transaction accepted an archived parent"
     );
     assert_eq!(
-        writer.scope(Ticket::require(other.id)).await??.subject,
+        writer
+            .scope(Ticket::get(other.id).require())
+            .await??
+            .subject,
         "Pending"
     );
     assert_eq!(
-        writer.scope(Ticket::require(edit.id)).await??.assignee,
+        writer
+            .scope(Ticket::get(edit.id).require())
+            .await??
+            .assignee,
         None
     );
     admin.scope(owner.restore()).with(Restore).await??;
@@ -205,11 +211,17 @@ async fn independent_hosts(db: &Database) -> Test {
         }))
         .await??;
     assert_eq!(
-        writer.scope(Ticket::require(other.id)).await??.subject,
+        writer
+            .scope(Ticket::get(other.id).require())
+            .await??
+            .subject,
         "Reviewed"
     );
     assert_eq!(
-        writer.scope(Ticket::require(edit.id)).await??.assignee,
+        writer
+            .scope(Ticket::get(edit.id).require())
+            .await??
+            .assignee,
         edit.assignee
     );
     // The inactive reference above leaves the only slot available.

@@ -30,7 +30,7 @@ The host can verify the schema before anyone signs in. When a request arrives, s
 
 ```rust
 let work = async {
-    let ticket = Ticket::require(id).await?;
+    let ticket = Ticket::get(id).require().await?;
     let report = Attachments::<Ticket>::read("report.pdf").await?;
     Ok::<_, Box<dyn std::error::Error>>((ticket, report))
 };
@@ -66,7 +66,7 @@ app.scope(east.ensure_managed()).await??;
 app.scope(west.ensure_managed()).await??;
 ```
 
-Inside the caller's selected partition, the ticket author still writes `Ticket::require(id).await?` and `ticket.save().await?`. The result of a read is a plain `Ticket`. If West switches while someone is editing, saving writes to West’s newly selected database. It creates a missing ticket or replaces a live ticket with the same ID there. The original database stays unchanged. Use `ticket.insert().await?` when the key must be new.
+Inside the caller's selected partition, the ticket author still writes `Ticket::get(id).require().await?` and `ticket.save().await?`. The result of a read is a plain `Ticket`. If West switches while someone is editing, saving writes to West’s newly selected database. It creates a missing ticket or replaces a live ticket with the same ID there. The original database stays unchanged. Use `ticket.insert().await?` when the key must be new.
 
 An explicit `WEST.scope(work).await??` inside the application then wins for that work. The [choices test](tests/choices.rs) also checks the host default, model default, read-only access and invalid destinations. See the [selection rules](../../../pillars/kor-data/README.md#choose-the-store-for-this-operation).
 

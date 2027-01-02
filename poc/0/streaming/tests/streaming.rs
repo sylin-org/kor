@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use futures_lite::StreamExt;
 use kor::{App, prelude::*};
-use kor_data::{Database, Error, ReadRows, Record, WriteQuery, manage, partition, store};
+use kor_data::{Database, Error, QueryChoice, Record, WriteQuery, manage, partition, store};
 use mongodb::{
     bson::{Document, doc},
     sync::Client,
@@ -168,7 +167,7 @@ fn deferred_copy_and_filtered_return_keep_their_own_stores_and_partitions() -> T
             let expected: Vec<_> = (2..=74).step_by(2).map(todo).collect();
             assert_eq!(collected, expected);
             assert_eq!(sqlite_rows(&sql, "todo_done")?, expected);
-            assert_eq!(Todo::require(1).await?, original);
+            assert_eq!(Todo::get(1).require().await?, original);
             Test::Ok(())
         })
         .await??;
@@ -232,18 +231,18 @@ fn a_partly_consumed_cursor_cannot_follow_the_caller_into_another_host() -> Test
     let other_path = dir.path().join("other.sqlite");
     let other = host(&other_path, &uri, "other")?;
     block_on(async {
-        let mut rows = Todo::query(|t| t.completed).order_by(|t| t.id).rows();
+        let mut rows = Todo::query(|t| t.completed).order_by(|t| t.id).stream();
         app.scope(async {
             for id in 1..=16 {
                 todo(id).insert().await?;
             }
-            assert_eq!(rows.try_next().await?, Some(todo(2)));
+            assert_eq!(rows.next().await?, Some(todo(2)));
             Test::Ok(())
         })
         .await??;
         assert!(matches!(
-            other.scope(rows.try_next()).await?,
-            Err(Error::RouteChanged)
+            other.scope(rows.next()).await?,
+            Err(kor::linqr::PageError::Source(Error::RouteChanged))
         ));
         drop(rows);
         assert!(!other_path.exists());
@@ -307,8 +306,11 @@ fn a_required_session_store_changes_the_adapter_without_changing_the_model() -> 
                     assert_eq!(resource::<Todo>()?.provider, "sqlite");
                     todo(1).save().await?;
                     todo(2).save().with(partition("cold")).await?;
-                    assert_eq!(store("default").scope(Todo::require(1)).await??, baseline);
-                    assert_eq!(Todo::require(1).await?, todo(1));
+                    assert_eq!(
+                        store("default").scope(Todo::get(1).require()).await??,
+                        baseline
+                    );
+                    assert_eq!(Todo::get(1).require().await?, todo(1));
                     databases.retire(store("enterprise"))?;
                     assert!(matches!(Todo::all().await, Err(Error::UnknownStore(_))));
                     Test::Ok(())
@@ -317,7 +319,7 @@ fn a_required_session_store_changes_the_adapter_without_changing_the_model() -> 
                 .await??;
             let again = resource::<Todo>()?;
             assert_eq!(parent.name, again.name);
-            assert_eq!(Todo::require(1).await?, baseline);
+            assert_eq!(Todo::get(1).require().await?, baseline);
             Test::Ok(())
         })
         .with(login(None)),
@@ -333,4 +335,68 @@ fn a_required_session_store_changes_the_adapter_without_changing_the_model() -> 
         .unwrap();
     assert_eq!(record.get_str("title")?, "Default");
     Ok(())
+}
+
+#[test]
+fn the_same_selection_can_resume_after_a_tie_without_returning_the_key() -> Test {
+    let dir = p1_relational::scratch()?;
+    let uri = std::env::var("KOR_TEST_MONGODB")?;
+    let app = host(&dir.path().join("pages.sqlite"), &uri, "pages")?;
+    block_on(app.scope(async {
+        for name in ["home", "cold"] {
+            let target = store(name);
+            for id in [5, 4, 1, 2, 3, 6] {
+                todo(id).save().with(target.clone()).await?;
+            }
+            let titles = Todo::query(|t| t.id < 6)
+                .order_by(|t| t.completed)
+                .select(|t| t.title)
+                .with(target.clone());
+            let expected = [1, 3, 5, 2, 4].map(|id| todo(id).title);
+
+            let first = titles.clone().page(2).await?;
+            assert_eq!(first.items, expected[..2]);
+            let second = titles.clone().page(2).after(first.next).await?;
+            assert_eq!(second.items, expected[2..4]);
+            let numbered = titles.clone().page(2).number(2).with_total().await?;
+            assert_eq!(numbered.items, second.items);
+            assert_eq!(numbered.total, 5);
+            let last = titles.clone().page(2).after(numbered.next).await?;
+            assert_eq!(last.items, expected[4..]);
+            assert!(last.next.is_none());
+            let empty = Todo::query(|t| t.id < 0)
+                .with(target.clone())
+                .order_by(|t| t.id)
+                .page(2)
+                .with_total()
+                .await?;
+            assert_eq!(empty.total, 0);
+            assert!(empty.items.is_empty());
+            let ordered = Todo::all()
+                .with(target.clone())
+                .order_by(|t| t.id)
+                .select(|t| t.title);
+            let expected = ordered.clone().await?;
+            assert_eq!(expected, (1..=6).map(|i| todo(i).title).collect::<Vec<_>>());
+            let mut counted = titles.with_total().stream();
+            assert_eq!(counted.total(), None);
+            assert!(counted.next().await?.is_some());
+            assert_eq!(counted.total(), Some(5));
+            drop(counted);
+            let mut batches = ordered.chunks(4)?;
+            assert_eq!(batches.next().await?.unwrap(), expected[..4]);
+            assert_eq!(batches.next().await?.unwrap(), expected[4..]);
+            assert!(batches.next().await?.is_none());
+            assert!(matches!(
+                Todo::all()
+                    .with(target)
+                    .order_by(|t| t.id)
+                    .take(3)
+                    .page(2)
+                    .await,
+                Err(Error::Page(_))
+            ));
+        }
+        Test::Ok(())
+    }))?
 }

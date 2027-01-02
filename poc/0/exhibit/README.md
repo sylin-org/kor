@@ -17,7 +17,7 @@ Each row starts with its own input. Import `p7_marketing::Campaign` and `kor_dat
 A gallery has a brief with a headline and a subject. A campaign also carries a placement preference. The [outside test](tests/printing.rs) stores the brief and leaves the preference with Marketing. The author chooses an artist and a title for the finished print.
 
 ```rust
-let brief = Brief::require(id).await?;
+let brief = Brief::get(id).require().await?;
 let poster = brief.generate_poster(&artist).await?;
 let page = poster.render().await?;
 let print = Picture::encode("Market print", &page)?.save().await?;
@@ -26,7 +26,7 @@ let print = Picture::encode("Market print", &page)?.save().await?;
 The test compares those steps with a named async function and a third spelling.
 
 ```rust
-let print = Brief::require(id)
+let print = Brief::get(id).require()
     .generate_poster(&artist)
     .render()
     .save_print("Market print")

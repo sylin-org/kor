@@ -121,13 +121,16 @@ async fn contract(db: Database, other: Database) -> Test {
         .with(west.clone())
         .with(account.clone())
         .await??;
-    assert_eq!(app.scope(Country::require("BR")).await??.name, "Brasil");
+    assert_eq!(
+        app.scope(Country::get("BR").require()).await??.name,
+        "Brasil"
+    );
     assert!(matches!(
-        app.scope(Address::find(1)).await?,
+        app.scope(Address::get(1)).await?,
         Err(Error::Scope(_))
     ));
     app.scope(async {
-        Address::require(1).await?.archive().await?;
+        Address::get(1).require().await?.archive().await?;
         let blocked = country
             .delete()
             .await
@@ -152,13 +155,13 @@ async fn contract(db: Database, other: Database) -> Test {
     .await??;
     let next = host(&other, SchemaChange::Unchanged).await?;
     next.scope(async {
-        Address::require(1).await?.archive().await?;
+        Address::get(1).require().await?.archive().await?;
         Test::Ok(())
     })
     .with(west)
     .with(account.clone())
     .await??;
-    let parent = next.scope(Country::require("BR")).await??;
+    let parent = next.scope(Country::get("BR").require()).await??;
     next.scope(parent.delete()).await??;
     next.scope(async {
         let archived = Address::archived().find(1).await?.unwrap();

@@ -1,7 +1,8 @@
 //! LinqR owns query construction, lazy dispatch and observation. Data chooses
 //! which results need content readers and how to read them from the current scope.
+mod page;
 use linqr::scoped::{NarrowScope, OneShotSource};
-use linqr::{Rule, ScopeExt};
+use linqr::{Query, Rule, ScopeExt};
 use std::time::Instant;
 
 use linqr::exec::{
@@ -20,6 +21,7 @@ use crate::{Error, Record, Row};
 
 /// A LinqR source for a managed entity. Building a question starts no work.
 pub struct Records<T: HasKey> {
+    pub(crate) choices: crate::operation::Choices,
     pub(crate) rows: crate::provider::Rows,
     pub(crate) visible: Option<Rule<T>>,
 }
@@ -27,6 +29,7 @@ pub struct Records<T: HasKey> {
 impl<T: HasKey> Clone for Records<T> {
     fn clone(&self) -> Self {
         Self {
+            choices: self.choices.clone(),
             rows: self.rows,
             visible: self.visible.clone(),
         }
@@ -36,9 +39,26 @@ impl<T: HasKey> Clone for Records<T> {
 impl<T: HasKey> Records<T> {
     pub(crate) fn new() -> Self {
         Self {
+            choices: Default::default(),
             rows: crate::provider::Rows::Live,
             visible: None,
         }
+    }
+}
+
+/// Refine the source of this operation, preserving its query and delivery.
+pub trait QueryChoice: Sized {
+    fn with(self, choice: impl Into<crate::Choice>) -> Self;
+}
+impl<S: linqr::Refine<crate::Choice>, U, M, D> QueryChoice for Query<S, U, M, S, D> {
+    fn with(self, choice: impl Into<crate::Choice>) -> Self {
+        self.refine(choice.into())
+    }
+}
+impl<T: Record> linqr::Refine<crate::Choice> for Records<T> {
+    fn refine(mut self, choice: crate::Choice) -> Self {
+        self.choices = self.choices.with(choice);
+        self
     }
 }
 
@@ -180,7 +200,7 @@ impl<T: Record, K> ReadBinding for &linqr::Question<T, K> {}
 
 impl<T, U, Mode, R, M, Q> QuestionAsync<Records<T>, M, Managed, Q> for AllOp<U, Mode>
 where
-    T: HasKey + Send + Sync,
+    T: Record,
     U: 'static,
     R: 'static,
     Mode: ReadAs<T, U, Row = R>,
@@ -208,7 +228,7 @@ where
 
 impl<T, U, Mode, R, M, Q> QuestionAsync<Records<T>, M, Managed, Q> for FirstOp<U, Mode>
 where
-    T: HasKey + Send + Sync,
+    T: Record,
     U: 'static,
     R: 'static,
     Mode: ReadAs<T, U, Row = R>,

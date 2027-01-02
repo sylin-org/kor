@@ -10,10 +10,21 @@ use super::{Catalog, Factory, Input, Need, Provider};
 use crate::scope::Fact;
 use crate::{AppBuilder, CompositionError, Scope};
 
+/// A read-only view of the host catalog. Presence includes local installations
+/// and gives no access to their values.
+#[derive(Clone, Default)]
+pub struct Declarations(Arc<std::collections::HashMap<std::any::TypeId, Vec<usize>>>);
+impl Declarations {
+    pub fn contains<T: 'static>(&self) -> bool {
+        self.0.contains_key(&std::any::TypeId::of::<T>())
+    }
+}
+
 /// A borrowed declaration and its position in this application. The same
 /// library source can supply two different installations.
 pub struct Contribution<'a, T> {
     pub value: &'a T,
+    pub declarations: &'a Declarations,
     pub id: usize,
     pub path: &'a [usize],
     pub name: Option<&'a str>,
@@ -85,12 +96,14 @@ where
                      catalog: &Catalog,
                      ids: &[usize],
                      scoped: &RefCell<Vec<(usize, Input)>>| {
+        let declarations = Declarations(catalog.by_type.clone());
         let parts = ids
             .iter()
             .map(|&id| {
                 let item = catalog.item(app, id);
                 Contribution {
                     id,
+                    declarations: &declarations,
                     scoped,
                     value: item.value::<T>().expect("checked literal input"),
                     path: catalog.path(Some(id)),

@@ -76,7 +76,7 @@ async fn collision(db: &Database, table: Table<Document>) -> Test {
             let refused = saved.save().await.err().unwrap();
             assert!(matches!(refused.reason, Error::Conflict));
             assert_eq!(&*saved.content.open().await?, b"diff");
-            let observed = Document::require(saved.id).await?;
+            let observed = Document::get(saved.id).require().await?;
             assert_eq!(observed.title, "original");
             assert_eq!(&*observed.content.open().await?, b"same");
 
@@ -87,7 +87,12 @@ async fn collision(db: &Database, table: Table<Document>) -> Test {
             .save()
             .await?;
             assert_eq!(
-                &*Document::require(other.id).await?.content.open().await?,
+                &*Document::get(other.id)
+                    .require()
+                    .await?
+                    .content
+                    .open()
+                    .await?,
                 b"same"
             );
             Ok::<_, Box<dyn std::error::Error>>(observed.content)

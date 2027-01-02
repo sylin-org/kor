@@ -5,21 +5,21 @@ mod group;
 use crate::mapping::{ARCHIVED, Layout, REVISION, quote};
 use crate::transaction::Operation;
 use crate::{Dialect, Error, Session, Table, Value, contract};
+use kor_data::provider::Requirements;
 use kor_data::provider::{Group, Intent, Partition, Proposal, Write};
+use linqr::BoxFuture;
 use linqr::ir::Scalar;
-use linqr::policy::Policy;
-use linqr::{BoxFuture, HasKey};
 use linqr_store::sql::{check_relational_scalar, scalar_to_relational};
 use std::any::Any;
 use std::sync::Arc;
 
-impl<T: HasKey> Write<T> for Table<T> {
+impl<T: 'static> Write for Table<T> {
     fn group(
         self: Arc<Self>,
         partition: &Partition,
         intent: Intent,
         retained: bool,
-    ) -> Option<Group<T>> {
+    ) -> Option<Group> {
         group::plan(self, partition, intent, retained)
     }
 
@@ -30,15 +30,15 @@ impl<T: HasKey> Write<T> for Table<T> {
         field: linqr::ir::FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, kor_data::Error> {
-        self.partition_layout(partition, kor_data::retains::<T>()?)?;
+        self.partition_layout(partition, (self.descriptor.retained)()?)?;
         self.destination_for(field, requested)
     }
 
     fn move_from(
         &self,
-        source: &dyn Write<T>,
-        remove: Proposal<'_, T>,
-        create: Proposal<'_, T>,
+        source: &dyn Write,
+        remove: Proposal<'_>,
+        create: Proposal<'_>,
     ) -> Result<BoxFuture<'static, Result<(), kor_data::Error>>, kor_data::Error> {
         let source = (source as &dyn Any)
             .downcast_ref::<Self>()
@@ -73,7 +73,7 @@ impl<T: HasKey> Write<T> for Table<T> {
         }))
     }
 
-    fn write(&self, proposal: Proposal<'_, T>) -> BoxFuture<'static, Result<(), kor_data::Error>> {
+    fn write(&self, proposal: Proposal<'_>) -> BoxFuture<'static, Result<(), kor_data::Error>> {
         #[cfg(feature = "blob")]
         let record = proposal.record();
         let retained = proposal.retained();
@@ -142,17 +142,16 @@ struct Prepared {
     params: Vec<Value>,
 }
 
-impl<T: HasKey> Table<T> {
+impl<T> Table<T> {
     fn prepare_write(
         &self,
         partition: Partition,
         retained: bool,
         values: Vec<Scalar>,
         intent: Intent,
-        policy: &Policy<T>,
+        policy: &dyn Requirements,
     ) -> Result<Prepared, kor_data::Error> {
-        if matches!(intent, Intent::Delete) && !kor_data::provider::content_fields::<T>().is_empty()
-        {
+        if matches!(intent, Intent::Delete) && self.has_content() {
             return Err(kor_data::Error::Incompatible);
         }
         let layout = self.partition_layout(&partition, retained)?;
@@ -182,7 +181,7 @@ impl<T: HasKey> Table<T> {
     }
 
     fn parameters(&self, partition: &Partition, values: Vec<Scalar>) -> Result<Vec<Value>, Error> {
-        let mut params = bind::<T>(values, self.db.dialect())?;
+        let mut params = bind(self.descriptor.schema, values, self.db.dialect())?;
         params.extend(
             partition
                 .keys
@@ -294,8 +293,12 @@ fn parameter(value: &Scalar, dialect: Dialect, index: usize) -> Result<Value, Er
     scalar_to_relational(value, dialect.capabilities()).map_err(|_| Error::InvalidValue)
 }
 
-fn bind<T: HasKey>(values: Vec<Scalar>, dialect: Dialect) -> Result<Vec<Value>, Error> {
-    let fields = &T::schema().columns;
+fn bind(
+    schema: &'static linqr::entity::Schema,
+    values: Vec<Scalar>,
+    dialect: Dialect,
+) -> Result<Vec<Value>, Error> {
+    let fields = &schema.columns;
     if values.len() != fields.len() {
         return Err(Error::InvalidValue);
     }
@@ -451,7 +454,7 @@ mod tests {
             (Dialect::SqliteHeadless, Value::I64(1)),
         ] {
             let values = entry.try_leaf_scalars().unwrap();
-            let params = bind::<Entry>(values, dialect).unwrap();
+            let params = bind(Entry::schema(), values, dialect).unwrap();
             assert_eq!(
                 params,
                 [Value::Text("B".into()), flag, Value::I64(12), Value::Null,]
@@ -469,7 +472,11 @@ mod tests {
         };
         entry.number = i64::MAX as u64 + 1;
         assert_eq!(
-            bind::<Entry>(entry.try_leaf_scalars().unwrap(), Dialect::Postgres),
+            bind(
+                Entry::schema(),
+                entry.try_leaf_scalars().unwrap(),
+                Dialect::Postgres
+            ),
             Err(Error::InvalidValue)
         );
     }

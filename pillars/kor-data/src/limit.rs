@@ -1,4 +1,4 @@
-use crate::Record;
+use linqr::HasKey;
 use linqr::capture::Val;
 use linqr::ir::{ColumnOrigin, FieldId};
 use linqr::{CaptureError, ColumnType, Rule};
@@ -7,14 +7,14 @@ use std::marker::PhantomData;
 
 /// A live child must refer to a live parent. Scope matches by default.
 /// A count limit also imposes this requirement on nonempty references.
-pub struct Reference<P: Record, C: Record> {
+pub struct Reference<P: HasKey, C: HasKey> {
     owner: FieldId,
     count: Option<(Rule<C>, FieldId)>,
     shared: bool,
     parent: PhantomData<fn() -> P>,
 }
 
-impl<P: Record, C: Record> Reference<P, C> {
+impl<P: HasKey, C: HasKey> Reference<P, C> {
     pub(crate) fn new(field: impl Fn(&C::Proxy) -> Val<P::Key>) -> Result<Self, LimitError>
     where
         P::Key: ColumnType,
@@ -51,7 +51,7 @@ impl<P: Record, C: Record> Reference<P, C> {
     }
 }
 
-impl<P: Record, C: Record> From<CountLimit<P, C>> for Reference<P, C> {
+impl<P: HasKey, C: HasKey> From<CountLimit<P, C>> for Reference<P, C> {
     fn from(limit: CountLimit<P, C>) -> Self {
         Self {
             owner: limit.owner,
@@ -62,7 +62,7 @@ impl<P: Record, C: Record> From<CountLimit<P, C>> for Reference<P, C> {
     }
 }
 
-fn validate_key<P: Record>() -> Result<(), LimitError>
+fn validate_key<P: HasKey>() -> Result<(), LimitError>
 where
     P::Key: ColumnType,
 {
@@ -77,14 +77,14 @@ where
 
 /// Each parent limits the number of matching children that refer to it.
 /// The same declaration supplies both write checks and audits.
-pub struct CountLimit<P: Record, C: Record> {
+pub struct CountLimit<P: HasKey, C: HasKey> {
     rows: Rule<C>,
     owner: FieldId,
     capacity: FieldId,
     parent: PhantomData<fn() -> P>,
 }
 
-impl<P: Record, C: Record> CountLimit<P, C> {
+impl<P: HasKey, C: HasKey> CountLimit<P, C> {
     /// Capture which rows count, whose allowance they use and where it is stored.
     pub fn new(
         rows: Rule<C>,
@@ -125,7 +125,7 @@ impl<P: Record, C: Record> CountLimit<P, C> {
     }
 }
 
-fn matches_field<T: Record, V: ColumnType>(field: FieldId) -> bool {
+fn matches_field<T: HasKey, V: ColumnType>(field: FieldId) -> bool {
     T::schema()
         .columns
         .get(usize::from(field.0))
@@ -134,7 +134,7 @@ fn matches_field<T: Record, V: ColumnType>(field: FieldId) -> bool {
         })
 }
 
-fn direct<T: Record, V: ColumnType>(
+fn direct<T: HasKey, V: ColumnType>(
     select: impl Fn(&T::Proxy) -> Val<V>,
     error: LimitError,
 ) -> Result<FieldId, LimitError> {
@@ -184,7 +184,7 @@ impl std::error::Error for LimitError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use linqr::{HasKey, Queryable};
+    use linqr::Queryable;
 
     #[derive(Queryable)]
     struct Room {
@@ -205,7 +205,7 @@ mod tests {
     fn the_selected_role_and_the_rule_keep_their_own_fields() {
         let cutoff = 17;
         let active = Booking::rule(|b| b.expires > cutoff);
-        let limit = Room::limit(active, |b| b.confirmed, |r| r.seats).unwrap();
+        let limit = CountLimit::<Room, Booking>::new(active, |b| b.confirmed, |r| r.seats).unwrap();
         assert_eq!(limit.owner(), Booking::F_CONFIRMED);
         assert_eq!(limit.capacity(), Room::F_SEATS);
         let mut fields = Vec::new();

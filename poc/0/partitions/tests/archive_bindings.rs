@@ -170,7 +170,7 @@ async fn exercise(db: &Database, name: &str, scoped: bool, retained: bool) -> Te
     );
     revised
         .scope(async {
-            let mut current = Ticket::require(edit.id).await?;
+            let mut current = Ticket::get(edit.id).require().await?;
             assert_eq!(current.subject, "Edited");
             current.subject = "Reserved".into();
             assert!(matches!(
@@ -181,7 +181,7 @@ async fn exercise(db: &Database, name: &str, scoped: bool, retained: bool) -> Te
                 let archived = Ticket::archived().find(id).await?.unwrap();
                 archived.restore().await?;
                 assert!(Ticket::archived().find(id).await?.is_none());
-                assert_eq!(Ticket::require(id).await?.subject, "B filed");
+                assert_eq!(Ticket::get(id).require().await?.subject, "B filed");
             }
             Test::Ok(())
         })
@@ -243,22 +243,13 @@ async fn serve(west_id: Id<Ticket>, retained: bool) -> Test<(Ticket, Option<Tick
     let keys = [
         visible.id, west_id, filed_id, private.id, last.id, visible.id,
     ];
-    let batch = Ticket::find_many(keys).under(&permit).await?;
+    let batch = Ticket::get(keys).mapped().under(&permit).await?;
     let rows: Vec<_> = batch
+        .entries()
         .iter()
-        .map(|row| row.as_ref().map(|t| t.subject.as_str()))
+        .map(|row| row.value.as_ref().map(|t| t.subject.as_str()))
         .collect();
-    assert_eq!(
-        rows,
-        [
-            Some("D visible"),
-            None,
-            None,
-            None,
-            Some("E last"),
-            Some("D visible")
-        ]
-    );
+    assert_eq!(rows, [Some("D visible"), None, None, None, Some("E last")]);
 
     // The hidden assignment still counts. No partial edit may escape a
     // transaction that needs a final-state relationship check.
@@ -281,8 +272,8 @@ async fn serve(west_id: Id<Ticket>, retained: bool) -> Test<(Ticket, Option<Tick
             Err(Error::Rejected(codes)) if codes == ["over_limit"]),
         "a transaction ignored the private assignment"
     );
-    assert_eq!(Agent::require(agent.id).await?.capacity, 2);
-    assert_eq!(Ticket::require(edit.id).await?.subject, "D visible");
+    assert_eq!(Agent::get(agent.id).require().await?.capacity, 2);
+    assert_eq!(Ticket::get(edit.id).require().await?.subject, "D visible");
     agent.capacity = 1;
     transaction(async {
         agent.save().await?;
@@ -290,7 +281,7 @@ async fn serve(west_id: Id<Ticket>, retained: bool) -> Test<(Ticket, Option<Tick
         Ok(())
     })
     .await?;
-    assert_eq!(Agent::require(agent.id).await?.capacity, 1);
+    assert_eq!(Agent::get(agent.id).require().await?.capacity, 1);
     // Leave space for restoring the archived ticket after the rule change.
     agent.capacity = 2;
     agent.save().await?;
@@ -349,8 +340,8 @@ async fn transaction_contract(db: &Database) -> Test {
             ),
             "transaction used a superseded writer contract"
         );
-        assert_eq!(Agent::require(member.id).await?.capacity, 1);
-        assert_eq!(Ticket::require(request.id).await?.subject, "Open");
+        assert_eq!(Agent::get(member.id).require().await?.capacity, 1);
+        assert_eq!(Ticket::get(request.id).require().await?.subject, "Open");
         Test::Ok(())
     })
     .with(account.clone())
@@ -364,8 +355,8 @@ async fn transaction_contract(db: &Database) -> Test {
             Ok(())
         })
         .await?;
-        assert_eq!(Agent::require(member.id).await?.capacity, 2);
-        assert_eq!(Ticket::require(request.id).await?.subject, "Pending");
+        assert_eq!(Agent::get(member.id).require().await?.capacity, 2);
+        assert_eq!(Ticket::get(request.id).require().await?.subject, "Pending");
         Test::Ok(())
     })
     .with(account)
@@ -434,6 +425,12 @@ async fn parent_only_writer(db: &Database) -> Test {
         editor.scope(agent.save()).await?,
         Err(Refused { reason: Error::Rejected(codes), .. }) if codes == ["over_limit"]
     ));
-    assert_eq!(editor.scope(Agent::require(agent.id)).await??.capacity, 1);
+    assert_eq!(
+        editor
+            .scope(Agent::get(agent.id).require())
+            .await??
+            .capacity,
+        1
+    );
     Ok(())
 }

@@ -169,7 +169,7 @@ async fn run() -> Test {
                 .await?
                 .ok_or("permission changed")?;
             assert_eq!(&*work.image.bytes.open().await?, original);
-            let label = Caption::require(work.id).await?;
+            let label = Caption::get(work.id).require().await?;
             assert_eq!(label.vision, vision.model());
             assert_eq!(label.embedding, text.model());
             assert_eq!(label.text, saved_text);

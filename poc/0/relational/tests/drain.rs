@@ -65,7 +65,7 @@ async fn drain(source: Database, destination: Database) -> Test {
 
     // The edit has reached the database but remains uncommitted.
     let release = ready.recv_timeout(WAIT)?;
-    assert_eq!(old.scope(Todo::require(id)).await??.title, "Original");
+    assert_eq!(old.scope(Todo::get(id).require()).await??.title, "Original");
     let statement = match source.dialect() {
         Dialect::SqliteHeadless => "BEGIN IMMEDIATE",
         Dialect::Postgres => "UPDATE __kor_writers SET required=",
@@ -83,7 +83,7 @@ async fn drain(source: Database, destination: Database) -> Test {
     let (writer, mut edited) = edit.join().unwrap();
     transfer?;
 
-    let moved = host(&destination)?.scope(Todo::require(id)).await??;
+    let moved = host(&destination)?.scope(Todo::get(id).require()).await??;
     assert_eq!(moved.title, "Last edit");
     assert!(moved.done);
     edited.title = "Too late".into();
@@ -91,7 +91,7 @@ async fn drain(source: Database, destination: Database) -> Test {
         writer.scope(edited.save()).await?.err().unwrap().reason,
         SaveError::Incompatible
     ));
-    let mut reread = old.scope(Todo::require(id)).await??;
+    let mut reread = old.scope(Todo::get(id).require()).await??;
     reread.done = false;
     assert!(matches!(
         old.scope(reread.save()).await?.err().unwrap().reason,

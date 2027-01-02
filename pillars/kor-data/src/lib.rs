@@ -14,7 +14,7 @@ pub use explain::{Action, Explanation};
 #[cfg(feature = "watch")]
 mod outcomes;
 #[cfg(feature = "store")]
-pub use batch::{InputRows, Interrupted, ReadMany, WriteMany, WriteQuery, records, stream};
+pub use batch::{InputRows, Interrupted, WriteMany, WriteQuery, records, stream};
 #[cfg(feature = "watch")]
 pub use outcomes::{WriteOutcome, WriteStatus, WriteUnit, Writes};
 pub mod provider;
@@ -26,8 +26,6 @@ mod retention;
 mod route;
 #[cfg(feature = "store")]
 mod rows;
-#[cfg(feature = "store")]
-pub use rows::ReadRows;
 mod transaction;
 pub use transaction::{Outcome, Transaction, rollback, transaction, transaction as atomic};
 #[cfg(feature = "watch")]
@@ -37,17 +35,16 @@ mod watch;
 pub use blob::{Blob, Destination};
 pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers, with};
 pub use databases::{
-    Adapters, Database, DatabaseLocation, Databases, Model, Resource, adapters, manage, module,
-    resource,
+    Database, DatabaseLocation, Databases, Model, Resource, manage, module, resource,
 };
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError, Reference};
 pub use operation::{Choice, Save, store};
-pub use query::Records;
+pub use query::{QueryChoice, Records};
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
 #[cfg(feature = "guard")]
 pub use record::Conflict;
-pub use record::{Error, FindMany, Record, Refused, WithinSelection};
+pub use record::{Error, Get, GetMany, MappedLookup, Record, Refused, WithinSelection};
 use record::{Row, fetch};
 pub use resource::{NamePart, Position, ResourcePart, prefix, suffix};
 pub use retention::{Retention, RetentionAction, retains};
@@ -76,16 +73,19 @@ pub trait Manage {
     fn manage<T: Entity>(self) -> Self;
 
     /// Read this model through the selected source, under its own rules.
-    fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self;
+    fn read_from<T: Entity>(self, source: impl provider::Read + provider::Mapped<T>) -> Self;
 
     /// Read and write through one binding. The host owns the rules for T.
-    fn store<T: Entity>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self;
+    fn store<T: Entity>(
+        self,
+        store: impl provider::Read + provider::Mapped<T> + provider::Write,
+    ) -> Self;
 
     /// Keep the same binding available to the host, for example to check its
     /// schema against the rules assembled during build.
     fn store_shared<T: Entity>(
         self,
-        store: Arc<impl provider::Read<T> + provider::Write<T>>,
+        store: Arc<impl provider::Read + provider::Mapped<T> + provider::Write>,
     ) -> Self;
 }
 
@@ -120,7 +120,7 @@ impl Manage for AppBuilder {
     }
 
     #[track_caller]
-    fn read_from<T: Entity>(self, source: impl provider::Read<T>) -> Self {
+    fn read_from<T: Entity>(self, source: impl provider::Read + provider::Mapped<T>) -> Self {
         self.manage::<T>()
             .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
                 database: None,
@@ -131,14 +131,17 @@ impl Manage for AppBuilder {
     }
 
     #[track_caller]
-    fn store<T: Entity>(self, store: impl provider::Read<T> + provider::Write<T>) -> Self {
+    fn store<T: Entity>(
+        self,
+        store: impl provider::Read + provider::Mapped<T> + provider::Write,
+    ) -> Self {
         self.store_shared(Arc::new(store))
     }
 
     #[track_caller]
     fn store_shared<T: Entity>(
         self,
-        store: Arc<impl provider::Read<T> + provider::Write<T>>,
+        store: Arc<impl provider::Read + provider::Mapped<T> + provider::Write>,
     ) -> Self {
         self.manage::<T>()
             .context(route::Sources::Fixed(Arc::new(record::Source::<T> {
@@ -169,13 +172,14 @@ impl Manage for AppBuilder {
 
 /// Return the actual combined rules, including the empty policy of an
 /// explicitly managed model. An absent registration never disables validation.
-pub fn rules<T: HasKey>() -> Result<Arc<Policy<T>>, AccessError> {
+pub fn rules<T: Entity>() -> Result<Arc<Policy<T>>, AccessError> {
     let scope = Scope::current().map_err(AccessError::Scope)?;
     if scope.is_closed() {
         return Err(AccessError::Scope(ScopeError::Closed));
     }
-    let registration =
-        Scope::get::<Registration<T>>().map_err(|_| AccessError::Unmanaged(type_name::<T>()))?;
+    let Ok(registration) = Scope::get::<Registration<T>>() else {
+        return databases::default_policy::<T>();
+    };
     let rules = Scope::get::<Rules<T>>().map_err(|_| AccessError::Unbuilt)?;
     if !Arc::ptr_eq(&registration.0, &rules.registration) {
         return Err(AccessError::ForeignRules(type_name::<T>()));
@@ -200,6 +204,9 @@ fn assembled<T: 'static, A: Send + Sync + 'static>(unbuilt: Error) -> Result<Arc
 pub enum AccessError {
     Scope(ScopeError),
     Unmanaged(&'static str),
+    NeedsManagement(&'static str),
+    InvalidRules(&'static str),
+    InvalidMapping(&'static str),
     Unbuilt,
     ForeignRules(&'static str),
 }
@@ -212,6 +219,14 @@ impl fmt::Display for AccessError {
                 f,
                 "Register {model} with .manage::<{model}>() before building the app."
             ),
+            Self::NeedsManagement(model) => write!(
+                f,
+                "Contributions for {model} need manage::<{model}>() before building the app."
+            ),
+            Self::InvalidMapping(model) => write!(f, "Invalid storage name for {model}."),
+            Self::InvalidRules(model) => {
+                write!(f, "Could not assemble the declared rules for {model}.")
+            }
             Self::Unbuilt => f.write_str("Build the application before asking for its data rules."),
             Self::ForeignRules(model) => {
                 write!(f, "The rules for {model} belong to another registration.")

@@ -6,10 +6,29 @@ An application or contributor [chooses any additional conditions](../../docs/arc
 
 **Prelude status.** The [contributor epic](../../docs/plans/contributors.md) records the SQLite and MongoDB checks for resource selection. Earlier provider experiments have separate limits.
 
+## Read a set
+
+`Todo::all()` starts a query without a filter or ordering. `Todo::query(|t| !t.done)` starts one with a filter. Await either to collect the answer. Use the same query to choose which fields to return and how to receive them.
+
+```rust,ignore
+use kor_data::{QueryChoice, Record, partition};
+
+let titles = Todo::all().order_by(|t| t.title).select(|t| t.title);
+let first = titles.clone().page(20).await?;
+if let Some(cursor) = first.next {
+    let second = titles.clone().page(20).after(cursor).await?;
+}
+let archived = titles.with(partition("archive")).await?;
+```
+
+Order a resumable page explicitly. LinqR completes ties with key fields, even when the projection omits them. A page looks ahead one item. `.page(20).number(3)` jumps to the third page and can also resume. `.with_total()` asks for a separate count under the same selection. Concurrent writes can change that population between reads unless the source pins a snapshot. A page cursor cannot continue a prior `skip` or `take` window.
+
+For a single traversal use `query.stream()` or `query.chunks(20)?`. Call `.next().await?` for the next item or batch. A cursor checks its scope before releasing buffered data, including after an interrupted pull. A changed binding ends the traversal. Start a fresh query in the new scope.
+
 ## Compose a read and a write
 
 ```rust,ignore
-use kor_data::{Record, WriteQuery, partition, store};
+use kor_data::{Record, QueryChoice, WriteQuery, partition, store};
 
 todo.save().with(store("cold_storage")).await?;
 
@@ -26,7 +45,7 @@ let created = Todo::query(|t| t.completed)
 
 The operations begin when polled. A choice belongs to the verb immediately before it. The read and write both inherit the enclosing scope. Use `partition("year")` to append, `partition("year").replace()` to replace and `unpartitioned()` to clear the path. Choosing a store twice for one verb fails. A single refused save returns the proposal.
 
-With the `store` feature, awaiting `Todo::all()` collects a vector. Composing a write lets the destination choose bounded groups when the source permits read-ahead. Success counts confirmed inputs, including repeated keys. The source remains intact. [ADR-021](../../docs/architecture/execution.md) leaves commit boundaries open. No cross-store transaction is implied.
+Awaiting `Todo::all()` collects a vector. Composing a write lets the destination choose bounded groups when the source permits read-ahead. Success counts confirmed inputs, including repeated keys. The source remains intact. [ADR-021](../../docs/architecture/execution.md) leaves commit boundaries open. No cross-store transaction is implied.
 
 On failure, `Interrupted.confirmed` counts earlier acknowledged inputs. `uncertain` counts further submitted inputs whose outcome needs reconciliation. A conflict can roll back a group. A lost commit reply can cover the entire group. Do not use counts to infer which keys to delete or automatically retry an uncertain write. Dropping the future stops further demand and cannot recall submitted I/O.
 
@@ -34,7 +53,7 @@ When further work depends on each confirmation, await each record's write before
 
 The [managed copy](../../poc/0/streaming/tests/streaming.rs) requires two configured stores whose adapters can establish separate physical locations. Use stable paths. An alias, an unknown location, two partitions in one file or an enclosing transaction cannot use this path. SQLite and MongoDB supply native cursors. Eligible SQLite destinations can execute one statement per group, [PostgreSQL destinations](../../poc/0/databases/tests/postgres_groups.rs) use transactional groups and MongoDB destinations retain individual writes. Use the existing atomic move where supported for a single transaction.
 
-For a collection use `kor_data::records(items).insert().with(cold).await?`. For an independent fallible stream use `kor_data::stream(input).save().with(cold).await?`. In both cases the caller owns source selection and separation. With `kor_data::ReadRows` and `futures_lite::StreamExt`, a LinqR query also supports `query.rows().try_next().await?`. [Complete a projection](../../poc/0/databases/tests/composed.rs) explicitly before writing. An [attached value](../../poc/0/assets/tests/copy.rs) needs its own publication via `Blob::copy_for`. See the [review and recovery cases](../../docs/study/scoped-operations/README.md).
+For a collection use `kor_data::records(items).insert().with(cold).await?`. For an independent fallible stream use `kor_data::stream(input).save().with(cold).await?`. In both cases the caller owns source selection and separation. For individual rows use `let mut rows = query.stream()` and `rows.next().await?`. [Complete a projection](../../poc/0/databases/tests/composed.rs) explicitly before writing. An [attached value](../../poc/0/assets/tests/copy.rs) needs its own publication via `Blob::copy_for`. See the [review and recovery cases](../../docs/study/scoped-operations/README.md).
 
 ## Recheck a retained answer
 
@@ -53,16 +72,16 @@ This checks the current binding, retention grant and applicable column permissio
 
 The [first save](../../poc/0/databases/tests/isolation.rs) creates `<binary>.sqlite` in the working directory when SQLite supplies the default and the host has no configured locations.
 
-**Prelude host example.** Put `kor-data` and the adapter in the application’s direct dependencies. Enable `entity` and `discovery` on `kor`. The host still identifies its managed models.
+**Prelude host example.** Put `kor-data` and the adapter in the application’s direct dependencies. Enable `entity` and `discovery` on `kor`. An ordinary entity can use the host’s default database immediately.
 
 ```rust,ignore
 use kor::prelude::*;
-use kor_data::{Record, manage};
+use kor_data::Record;
 
 #[entity]
 struct Todo { title: String }
 
-let app = kor::app!(using = [manage::<Todo>()])?.build()?;
+let app = kor::app!()?.build()?;
 
 let todo = new!(Todo { title: "Ship it".into() });
 let saved = app.scope(todo.save()).await??;
@@ -70,7 +89,18 @@ let saved = app.scope(todo.save()).await??;
 
 A provider describes how to use a location. Adding it alone opens no connection. A PostgreSQL location takes a connection string. [MongoDB](../../poc/0/document/tests/discovery.rs) takes a URI and `.database("owner")`. Use `.named(Store::named("home"))` to identify a location. Otherwise the name is the provider ID. Omit `.create_if_missing()` to require an existing managed schema. Concurrent first uses share provisioning. Subsequent writes still check the installed contract.
 
-For an [explicit host](../../poc/0/databases/README.md#install-the-adapters-explicitly), bundle the providers once with `let providers = kor_data::adapters(sqlite).and(postgres)`. Call `model.accept(&providers)` once per model while Rust still knows the provider types. Install `Module::from(providers)` once on `App::builder()`. It includes Data. Each `model.install(builder)` then uses the same assembly and location checks as Cargo discovery.
+The first operation uses the entity’s own rules and the current host’s configuration. A contributor that adds rules, container choices, retention or durable work for a particular model declares that model once. For example, a dispatch module can own a private entity and ask for work when it becomes ready.
+
+```rust,ignore
+pub fn module() -> kor::Module {
+    kor::Module::from(kor_data::manage::<Dispatch>())
+        .with(kor_data::on_enter("print", Dispatch::rule(|d| d.ready)))
+}
+```
+
+The [standalone consumer](../../scripts/check_conventions.py) supplies SQLite in the application. The dispatch crate has no dependency on that adapter. If a contribution has no model declaration, the [first attempted save](../../poc/0/databases/tests/reactions.rs) reports `NeedsManagement` before provisioning. An [explicit host](../../poc/0/databases/README.md#install-the-adapters-explicitly) can compose the same modules itself.
+
+Enable `watch`, `blob` or `storage` on the adapter dependency to request the corresponding family features. A feature makes the API available. Each family still determines which operations it can perform. For example, SQLite can observe changes, while the MongoDB binding currently lacks a watch source and blob storage.
 
 [Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. A named request wins. Otherwise Data reads `data.database.store`, then considers the model preference and the host default. With no applicable choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Data elects a default at startup. Adding a location at runtime preserves that choice until the owner selects a different default.
 
@@ -124,7 +154,7 @@ let saved = save.await?;
 
 let open = Todo::query(|t| !t.done);
 let read = open.explain()?;
-let rows = open.all().await?;
+let rows = open.await?;
 ```
 
 [Inspection](../../poc/0/databases/tests/particles.rs) borrows the operation. A save checks its proposal. A managed query checks capture and resolves the same source and retention as execution. A lookup with no keys has no destination to explain. For a copy, inspect the read before chaining the write. The batch write explains the destination without pulling its input.
@@ -184,7 +214,7 @@ app.run(|| {
 # }
 ```
 
-The manual `Entity` implementation above is for a pre-existing keyed LinqR type. For a new model, [`#[entity]`](../../core/kor/README.md#write-one-predicate) supplies the field list and binds any model declarations. A generic host registers `T: Entity`. A generic operation can ask for `rules::<T>()` with just `T: HasKey`. The [outside host](../../poc/0/records/README.md) consumes a separate [`#[entity]` model](../../poc/0/domain/src/lib.rs) and [completion rule](../../poc/0/completion/README.md). It can validate a proposal or use `rules::<Todo>()?.failing()` to select existing violations. A warning leaves a valid submission usable.
+The manual `Entity` implementation above is for a pre-existing keyed LinqR type. For a new model, [`#[entity]`](../../core/kor/README.md#write-one-predicate) supplies the field list and binds any model declarations. A generic host or operation uses `T: Entity` to request `rules::<T>()`. The [outside host](../../poc/0/records/README.md) consumes a separate [`#[entity]` model](../../poc/0/domain/src/lib.rs) and [completion rule](../../poc/0/completion/README.md). It can validate a proposal or use `rules::<Todo>()?.failing()` to select existing violations. A warning leaves a valid submission usable.
 
 ## What participates
 
@@ -202,16 +232,19 @@ use linqr::Queryable;
 
 #[derive(Queryable)]
 struct Order { id: i64, units: i64 }
+# impl kor_data::Entity for Order {
+#     const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+# }
 
 async fn restock(id: i64) -> Result<(), kor_data::Error> {
-    let mut order = Order::require(id).await?;
+    let mut order = Order::get(id).require().await?;
     order.units += 2;
     order.save().await?;
     Ok(())
 }
 ```
 
-Use `Order::find(id).await?` when a missing order is expected. It returns `None` if no visible order has that key. `Order::require(id).await?` reports `Error::NotFound` in the same situation. Both propagate read failures. A configured store that cannot open can report `Error::Unavailable`. A name with no configured binding gives `Error::UnknownStore`.
+Use `Order::get(id).await?` when a missing order is expected. It returns `None` if no visible order has that key. `Order::get(id).require().await?` reports `Error::NotFound` in the same situation. Both propagate read failures. A configured store that cannot open can report `Error::Unavailable`. A name with no configured binding gives `Error::UnknownStore`.
 
 The same methods work on a new order and one returned by a query. For example, the warehouse accepts a new order only once, then saves a correction.
 
@@ -233,6 +266,9 @@ use linqr::{LinqSource, Queryable};
 
 #[derive(Queryable)]
 struct Order { id: i64, units: i64 }
+# impl kor_data::Entity for Order {
+#     const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+# }
 
 let _ = Order::query(|o| o.units > 0).distinct().all();
 ```
@@ -254,12 +290,12 @@ Store authors receive a [`Partition`](src/container.rs). `get` exposes the resol
 ```rust,ignore
 use kor_data::{partition, with};
 
-let current = Note::require(7).await?;
+let current = Note::get(7).require().await?;
 with(partition("archive"), async {
     current.save().await?;
     Ok(())
 }).await?;
-let copy = with(partition("archive"), Note::require(7)).await?;
+let copy = with(partition("archive"), Note::get(7).require()).await?;
 ```
 
 [Saving in another partition](../../docs/architecture/scope-and-destinations.md#put-this-ticket-in-the-archive) writes the same key there. If a live note with that key exists there, the save replaces it. Use `current.insert().await?` in the block to refuse a collision. The source row stays in place.
@@ -328,9 +364,12 @@ use linqr::Queryable;
 
 #[derive(Queryable)]
 struct Order { id: i64, units: i64 }
+# impl kor_data::Entity for Order {
+#     const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+# }
 
 async fn cancel(id: i64) -> Result<(), Box<dyn std::error::Error>> {
-    Order::require(id).await?.delete().await?;
+    Order::get(id).require().await?.delete().await?;
     Ok(())
 }
 ```
@@ -404,6 +443,9 @@ Call `save` where you need the change to persist. Data checks the selected store
 # use linqr::Queryable;
 # #[derive(Queryable)]
 # struct Order { id: i64, units: i64 }
+# impl kor_data::Entity for Order {
+#     const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+# }
 use kor_data::{Error, Record};
 
 async fn restock(order: &mut Order) -> Result<(), Error> {
@@ -433,7 +475,7 @@ struct Document {
 }
 
 async fn rename(id: DocumentId, title: String) -> Result<(), kor_data::Error> {
-    let mut document = Document::require(id).await?;
+    let mut document = Document::get(id).require().await?;
     document.title = title;
     document.save().await?;
     Ok(())
@@ -505,9 +547,15 @@ Providers that support named placements implement `Write::destination` and honor
 
 ## Look up several keys together
 
-`Order::find_many([7, 2, 7, 4]).await?` gives one `Option<Order>` per position. Missing and hidden rows both yield `None`. Each copy of order 7 is independent in memory. Saving either writes to the same key when the scope is unchanged.
+`Order::get([7, 2, 7, 4]).await?` returns the orders it finds, once each in first-request order. An empty request needs no host. Use `.require()` when every requested key must be present. A missing order gives `Error::NotFound`. A store that cannot be reached is a different error.
 
-A caller can use `Order::find_many(keys).under(&permit).await?` to check the whole question, including use of each key column as a filter. An empty plain lookup needs no host. An empty bound lookup still checks its scope, membership and applicable grants without opening the store. An implementation can split a large request only if all parts share one snapshot. Use `Order::find_many(keys).within(query).await?` to preserve a whole-record selection. Keys narrow the result after its ordering, offset and limit. Missing winners leave empty slots and repeated keys retain their positions. Data checks the binding before releasing results. The [bound-selection tests](../../poc/0/relational/tests/selection.rs) cover grants, windows and transaction enlistment. The [composite key checks](../../poc/0/relational/tests/batch.rs) include borrowed strings, duplicates and a hidden translation.
+```rust,ignore
+let answers = Order::get([7, 2, 7, 4]).mapped().await?;
+let seven = answers.get(7);
+let missing = answers.query(|e| e.value.is_none()).select(|e| e.key).all()?;
+```
+
+Use `.mapped().under(&permit)` to check the whole question, including use of each key column as a filter. Use `.mapped().within(query)` to keep an existing selection. Keys narrow the result **after** ordering, offset and limit. Each distinct key has one entry. Missing and hidden records both give `None`. Even an empty bound lookup checks scope, membership and grants. Large SQL lookups share one snapshot across key batches. The [bound-selection tests](../../poc/0/relational/tests/selection.rs) cover grants, windows and transaction enlistment. The [composite key checks](../../poc/0/relational/tests/batch.rs) include borrowed strings, duplicates and a hidden translation.
 
 ## Restrict a read
 
@@ -519,6 +567,9 @@ use linqr::{LinqSource, Queryable, Under};
 
 #[derive(Queryable)]
 struct Order { id: i64, units: i64 }
+# impl kor_data::Entity for Order {
+#     const DECLARED_FIELDS: &'static [&'static str] = &["id", "units"];
+# }
 
 async fn first_large_order() -> Result<Option<Order>, kor_data::Error> {
     let large = Order::rule(|order| order.units >= 10);
@@ -652,10 +703,10 @@ Enable `kor-data/store` for [managed mapping](src/provider/managed.rs). It check
 
 ## Supply a store
 
-Implement [`Read<T>`](src/provider.rs) to answer the question with the requested fields. Implement `Write<T>` separately. Data validates the proposal against the assembled rules. `Intent::Create` requires an unused key and `Intent::Replace` asks for an upsert. `Intent::Archive` and `Intent::Restore` express a contributed retention choice. `Intent::Delete` requests permanent removal. See the [relational family](../../families/kor-data-relational/README.md) for an example of [removal and key reuse](../../families/kor-data-relational/README.md#delete-and-reuse-a-key).
+[`DatabaseProvider::bind`](src/databases.rs) receives a checked model descriptor and partition layout. The family chooses its binding from that information. Implement [`Read`](src/provider.rs) to answer the selection with its visibility rule and requested fields. Implement `Write` separately. A directly supplied typed handle uses `Mapped<T>` to identify its model. A reader that knows the model can use `selection.typed::<T>()?` to obtain the original LinqR plan and mandatory visibility rule. Apply that rule before the caller’s stages. Data validates the proposal against the assembled rules. `Intent::Create` requires an unused key and `Intent::Replace` asks for an upsert. `Intent::Archive` and `Intent::Restore` express a contributed retention choice. `Intent::Delete` requests permanent removal. See the [relational family](../../families/kor-data-relational/README.md) for an example of [removal and key reuse](../../families/kor-data-relational/README.md#delete-and-reuse-a-key).
 
 Keep the choice of business conditions with the application or contributor that requires them. The adapter executes the native operations and transactions, reports unsupported requests and distinguishes an uncertain outcome from a confirmed failure. A provider adding a stronger write guarantee needs a way for callers to select it.
 
-For owned content, `provider::managed::owned_content::<T>()` checks declared paths against mapped leaves. Use `Proposal::record()` to capture pending bytes before consuming scalar parameters. Attach a reader in `Read::bind` for each complete row, before Data duplicates a lookup result. A scalar projection skips this step. Use `Blob::bind_from` with a private origin type when a subsequent write must verify the source of a handle.
+For owned content, `provider::managed::owned_content::<T>()` checks declared paths against mapped leaves. Use `Proposal::record()` to capture pending bytes before consuming scalar parameters. Attach a reader in `Read::attach` for each complete row, before Data duplicates a lookup result. A scalar projection skips this step. Use `Blob::bind_from` with a private origin type when a subsequent write must verify the source of a handle.
 
-For [Cargo discovery](../../core/kor/README.md#choose-what-participates), keep `kor-data` and the selected adapter as direct dependencies. A plain alias such as `data` opts out. An [explicit host](../../poc/0/databases/README.md#install-the-adapters-explicitly) can bundle the adapters itself. A provider that implements durable work uses [`Database::with_reaction`](src/databases.rs) to attach each declaration to the binding and [`Catalog::pending`](src/provider.rs) for inspection.
+For [Cargo discovery](../../core/kor/README.md#choose-what-participates), keep `kor-data` and the selected adapter as direct dependencies. A plain alias such as `data` opts out. An [explicit host](../../poc/0/databases/README.md#install-the-adapters-explicitly) can bundle the adapters itself. A provider that implements durable work uses [`DatabaseProvider::with_reaction`](src/databases.rs) to attach each declaration to the binding and [`Catalog::pending`](src/provider.rs) for inspection.

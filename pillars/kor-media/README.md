@@ -143,7 +143,7 @@ use kor_data::Record;
 
 let cover = Picture::from_png("North", bytes)?;
 let work = cover.save().await?;
-let found = Artwork::require(work.id).await?;
+let found = Artwork::get(work.id).require().await?;
 let original = found.image.open().await?;
 let labels = Artwork::query(|a| a.image.width > a.image.height)
     .select(|a| a.image.title).all().await?;
@@ -182,6 +182,6 @@ exhibition.scope(async {
 
 The first save follows the application's default. In the exhibition scope only the middle save goes to the archive. The cover offers a preference, so the caller's exhibition wins. The sketch requests the archive explicitly. [Marketing](../../poc/0/marketing/src/lib.rs) passes its optional gallery straight to `save_preferring`. With `None` the result is the same as `save()`. These are independent creates. Each work gets its own artwork ID and a fresh object ID for its bytes, even when two saves share the same in-memory PNG. The two `?` operators handle entering the scope and saving the work.
 
-The host binds the offered names for `Artwork.image.bytes` and can set a default with `.context(exhibition)`. An unknown name fails before reading the source image. Gallery choices leave the handbill and other models alone. Continue to look up any work with `Artwork::require(id)`. Opening it uses its recorded placement.
+The host binds the offered names for `Artwork.image.bytes` and can set a default with `.context(exhibition)`. An unknown name fails before reading the source image. Gallery choices leave the handbill and other models alone. Continue to look up any work with `Artwork::get(id).require()`. Opening it uses its recorded placement.
 
 If the gallery is unavailable or the source cannot open, the refused proposal keeps the requested name and the source object ID. Correct the choice or restore access, then repeat the picture save. If the copy was prepared and the record write failed, the proposal already carries the new object ID and its selected destination. Reconcile an unknown commit by the proposed artwork ID before retrying.

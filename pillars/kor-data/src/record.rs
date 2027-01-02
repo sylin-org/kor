@@ -4,7 +4,7 @@ mod comparison;
 pub use comparison::Conflict;
 mod lookup;
 pub use lookup::KeySelection;
-pub use lookup::{FindMany, WithinSelection};
+pub use lookup::{Get, GetMany, MappedLookup, WithinSelection};
 
 use std::fmt;
 use std::sync::Arc;
@@ -17,15 +17,15 @@ use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Question};
 
 use crate::operation::{Choices, Save};
 use crate::provider::{Intent, Observation, Partition, Proposal, Read, Rows, Write};
-use crate::{AccessError, Records, Retention, Store, retention, route::Sources, rules};
+use crate::{AccessError, Records, Retention, Store, retention, rules};
 
 pub(crate) struct Source<T: HasKey> {
     // A configured database can bind more than one partition. Its
     // identity changes when a host replaces it under the same name.
     pub database: Option<crate::databases::Destination<T>>,
     pub create: Option<crate::databases::Provision>,
-    pub read: Arc<dyn Read<T>>,
-    pub write: Option<Arc<dyn Write<T>>>,
+    pub read: Arc<dyn Read>,
+    pub write: Option<Arc<dyn Write>>,
 }
 
 impl<T: HasKey> Source<T> {
@@ -71,8 +71,8 @@ impl<T: Record> Selected<T> {
     }
 }
 
-pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
-    let sources = Scope::get::<Sources<T>>().map_err(|_| Error::NoSource)?;
+pub(super) fn current<T: crate::Entity>() -> Result<Selected<T>, Error> {
+    let sources = crate::databases::sources::<T>()?;
     let partition = crate::container::current::<T>()?;
     let selected = sources.select(partition)?;
     if crate::provider::in_transaction() && !selected.source.read.supports_transactions() {
@@ -82,11 +82,10 @@ pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
 }
 
 /// Operations available on a managed model.
-pub trait Record: HasKey + Send + Sync {
-    /// Await all records or feed the lazy selection directly into a write.
-    #[cfg(feature = "store")]
-    fn all() -> crate::ReadMany<Self> {
-        crate::ReadMany::new(Self::records().take(None))
+pub trait Record: crate::Entity + Send + Sync {
+    /// Start an unfiltered query in the current application's data model.
+    fn all() -> Query<Records<Self>> {
+        Query::from_input(Self::records(), linqr::Plan::new())
     }
     fn records() -> Records<Self> {
         Records::new()
@@ -102,19 +101,12 @@ pub trait Record: HasKey + Send + Sync {
     ) -> kor::watch::Watch<Self, Self::Key> {
         crate::WatchQuery::watch(Self::query(f))
     }
-    fn find(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Option<Self>, Error>> {
-        Self::records().find(key)
-    }
-
-    /// Look up keys together, preserving input order, duplicates and gaps.
-    fn find_many(keys: impl IntoIterator<Item = impl KeyArg<Self::Key>>) -> FindMany<Self> {
-        FindMany::new(keys)
-    }
-
-    /// Return `Error::NotFound` when no visible record has this key.
-    fn require(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Self, Error>> {
-        let lookup = Self::find(key);
-        async move { lookup.await?.ok_or(Error::NotFound) }
+    /// One key returns an optional record. Several keys return the visible
+    /// records once each, in order of first request.
+    fn get<C, A: linqr::lookup::KeyRequest<Self::Key, C>>(
+        keys: A,
+    ) -> A::Output<Get<Self>, GetMany<Self>> {
+        keys.dispatch(|key| Get(Self::records().find(key)), GetMany::new)
     }
 
     /// Require each child to name a live parent through this key.
@@ -200,15 +192,19 @@ pub trait Record: HasKey + Send + Sync {
     }
 }
 
-impl<T: HasKey + Send + Sync> Record for T {}
+impl<T: crate::Entity + Send + Sync> Record for T {}
 
 pub(crate) struct Row<T: HasKey> {
     pub(crate) data: Observation,
+    #[cfg(feature = "blob")]
     pub(crate) partition: Partition,
+    #[cfg(feature = "blob")]
     pub(crate) source: Arc<Source<T>>,
+    #[cfg(not(feature = "blob"))]
+    pub(crate) model: std::marker::PhantomData<fn() -> T>,
 }
 
-fn decode<U: FromRow>(values: Vec<Scalar>) -> Result<U, Error> {
+pub(crate) fn decode<U: FromRow>(values: Vec<Scalar>) -> Result<U, Error> {
     if values.len() != U::WIDTH {
         return Err(Error::Decode);
     }
@@ -223,7 +219,8 @@ fn decode<U: FromRow>(values: Vec<Scalar>) -> Result<U, Error> {
 impl<T: HasKey> Row<T> {
     pub(crate) fn entity(self) -> Result<T, Error> {
         let value = decode(self.data.values)?;
-        self.source.read.bind(&self.partition, &value)?;
+        #[cfg(feature = "blob")]
+        self.source.read.attach(&self.partition, &value)?;
         Ok(value)
     }
 
@@ -238,6 +235,48 @@ pub(crate) fn selection<T: Record>(
     Ok((selected::<T>()?, retention::selection::<T>(request.rows)?))
 }
 
+impl<T: Record> Selected<T> {
+    // A requested total and its reader share a single resolved source.
+    // The provider decides whether the two reads share a snapshot.
+    pub(crate) async fn total(
+        &self,
+        request: &Records<T>,
+        rows: Option<Rows>,
+        count: &linqr::ir::LogicalPlan<T>,
+    ) -> Result<u64, Error> {
+        let values = self
+            .read(request, rows, count, None, Fetch::All, false)
+            .await?;
+        self.check(rows)?;
+        let [row]: [Observation; 1] = values.try_into().map_err(|_| Error::Decode)?;
+        decode(row.values)
+    }
+
+    pub(crate) fn read(
+        &self,
+        request: &Records<T>,
+        rows: Option<Rows>,
+        plan: &linqr::ir::LogicalPlan<T>,
+        batch: Option<&KeySelection<T>>,
+        fetch: Fetch,
+        whole: bool,
+    ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
+        let scope = crate::provider::ReadScope {
+            partition: &self.partition,
+            rows,
+        };
+        crate::provider::select(
+            scope,
+            request.visible.as_ref(),
+            plan,
+            batch,
+            fetch,
+            whole,
+            |q| self.source.read.read(q),
+        )
+    }
+}
+
 pub(crate) fn fetch<T: Record, K, R: 'static>(
     request: &Records<T>,
     question: &Question<T, K>,
@@ -246,30 +285,32 @@ pub(crate) fn fetch<T: Record, K, R: 'static>(
     whole: bool,
     decode: fn(Row<T>) -> Result<R, Error>,
 ) -> BoxFuture<'static, Result<Vec<R>, Error>> {
-    // LinqR's Dispatch enters here on first poll, in the caller's scope.
-    let (origin, rows) = match selection(request) {
-        Ok(pair) => pair,
-        Err(e) => return Box::pin(async move { Err(e) }),
-    };
-    let visible = request.visible.as_ref();
-    let scope = crate::provider::ReadScope {
-        partition: &origin.partition,
-        visible,
-        rows,
-    };
-    let pending = if let Some(batch) = batch {
-        if batch.keys.is_empty() {
-            return Box::pin(async { Ok(Vec::new()) });
-        }
-        origin.source.read.read_many(&scope, batch)
+    // Bind on first poll. Enter the same choice while the provider is polled.
+    let scope = if request.choices.is_empty() {
+        None
     } else {
-        origin
-            .source
-            .read
-            .read(&scope, question.plan(), fetch, whole)
+        match request.choices.clone().scope() {
+            Ok(scope) => Some(scope),
+            Err(e) => return Box::pin(async move { Err(e) }),
+        }
+    };
+    let start = || -> Result<_, Error> {
+        let (origin, rows) = selection(request)?;
+        if batch.is_some_and(|b| b.keys.is_empty()) {
+            return Ok(None);
+        }
+        let pending = origin.read(request, rows, question.plan(), batch, fetch, whole);
+        Ok(Some((origin, rows, pending)))
+    };
+    let read = match &scope {
+        Some(scope) => scope.enter(start),
+        None => start(),
     };
     let lookup = batch.is_some();
-    Box::pin(async move {
+    let result = async move {
+        let Some((origin, rows, pending)) = read? else {
+            return Ok(Vec::new());
+        };
         origin.source.prepare().await?;
         let result = pending.await;
         if lookup {
@@ -280,12 +321,20 @@ pub(crate) fn fetch<T: Record, K, R: 'static>(
             .map(|data| {
                 decode(Row {
                     data,
+                    #[cfg(feature = "blob")]
                     partition: origin.partition.clone(),
+                    #[cfg(feature = "blob")]
                     source: origin.source.clone(),
+                    #[cfg(not(feature = "blob"))]
+                    model: std::marker::PhantomData,
                 })
             })
             .collect()
-    })
+    };
+    match scope {
+        Some(scope) => Box::pin(async move { scope.carry(result).await.map_err(Error::Scope)? }),
+        None => Box::pin(result),
+    }
 }
 
 #[derive(Debug)]
@@ -335,11 +384,13 @@ pub enum Error {
     Rejected(Vec<String>),
     InvalidValue,
     Decode,
+    Page(linqr::SeekError),
     Provider(Box<dyn std::error::Error + Send + Sync>),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Page(e) => e.fmt(f),
             Self::Access(e) => e.fmt(f),
             Self::NameCollision => f.write_str("Two model or partition mappings address the same resource. Choose distinct physical names."),
             Self::ResourceConflict(first, second) => write!(f, "Conflicting Data resource declarations at {first} and {second}. Offer one source and one contributor per name position."),
@@ -402,6 +453,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Page(e) => Some(e),
             Self::Access(e) => Some(e),
             Self::Scope(e) => Some(e),
             Self::AtStore(_, reason) => Some(reason.as_ref()),
@@ -482,7 +534,7 @@ pub(super) fn prepare<'a, T: Record>(
     intent: Intent,
     policy: &'a linqr::policy::Policy<T>,
     pinned: Option<&Selected<T>>,
-) -> Result<(Arc<Source<T>>, Proposal<'a, T>), Error> {
+) -> Result<(Arc<Source<T>>, Proposal<'a>), Error> {
     use linqr::policy::Rejected;
     let Selected {
         source, partition, ..

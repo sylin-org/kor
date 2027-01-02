@@ -101,14 +101,14 @@ async fn contract(db: Database) -> Test {
         .await?;
         let rejected = br.delete().await.unwrap_err();
         assert_eq!(rejected.proposal.code, "BR");
-        assert_eq!(Country::require("BR").await?.name, "Fourth");
+        assert_eq!(Country::get("BR").require().await?.name, "Fourth");
         assert_eq!(revision(&db, TABLE).await?, high);
         assert_eq!(requirement_for(&db,TABLE).await?, original);
         db.run(|s| s.execute("DROP TABLE lifetime_block", &[]))
             .await?;
         // Reconcile independently rather than retrying a lost acknowledgment.
-        Country::require("BR").await?.delete().await?;
-        assert!(Country::find("BR").await?.is_none());
+        Country::get("BR").require().await?.delete().await?;
+        assert!(Country::get("BR").await?.is_none());
         assert_ne!(
             requirement_for(&db,TABLE).await?,
             original,
@@ -168,7 +168,7 @@ async fn contract(db: Database) -> Test {
         })
         .await?;
         let requirement_before = requirement_for(&db,TABLE).await?;
-        let exhausted = Country::require("BR").await?.delete().await.unwrap_err();
+        let exhausted = Country::get("BR").require().await?.delete().await.unwrap_err();
         assert!(matches!(exhausted.reason, Error::InvalidValue));
         assert_eq!(exhausted.proposal.name, "At the limit");
         assert_eq!(revision(&db, TABLE).await?, i64::MAX - 1);
@@ -220,20 +220,20 @@ async fn addresses(db: &Database) -> Test {
         "a plain delete advanced a work sequence"
     );
     assert!(
-        app.scope(Country::find("BR"))
+        app.scope(Country::get("BR"))
             .with(Region("west"))
             .await??
             .is_none()
     );
     assert_eq!(
-        app.scope(Country::require("BR"))
+        app.scope(Country::get("BR").require())
             .with(Region("east"))
             .await??
             .name,
         "Home"
     );
     assert_eq!(
-        app.scope(Country::require("BR"))
+        app.scope(Country::get("BR").require())
             .with(Region("east"))
             .with(OTHER)
             .await??
@@ -274,17 +274,17 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
         if role == "observe" {
             let retired = fs::read_to_string(previous)?.parse::<i64>()?;
             assert!(revision(&db, TABLE).await? > retired);
-            assert_eq!(Country::require("BR").await?.name, "Reopened");
+            assert_eq!(Country::get("BR").require().await?.name, "Reopened");
             support::winner(dir)?;
-            assert!(Country::find("DE").await?.is_none());
+            assert!(Country::get("DE").await?.is_none());
             return Ok(());
         }
         if role == "north" {
-            assert!(Country::find("BR").await?.is_none());
+            assert!(Country::get("BR").await?.is_none());
             country("BR", "Reopened").upsert().await?;
         }
         // Two independent deletes can remove the same row only once.
-        let row = Country::require("DE").await?;
+        let row = Country::get("DE").require().await?;
         assert_eq!(row.name, "Race");
         support::ready(dir, role)?;
         let result = row.delete().await.map_err(|e| e.reason);

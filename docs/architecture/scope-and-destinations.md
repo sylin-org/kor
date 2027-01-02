@@ -31,7 +31,7 @@ The earlier [Branches experiment](../../poc/0/branches/src/lib.rs) requested sep
 A [record read](../../pillars/kor-data/src/record.rs) returns a plain entity. To keep a copy in an archive partition, execute a save there.
 
 ```rust
-let ticket = Ticket::require(id).await?;
+let ticket = Ticket::get(id).require().await?;
 with(partition("archive"), async {
     ticket.save().await?;
     Ok(())

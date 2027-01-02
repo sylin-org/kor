@@ -76,7 +76,7 @@ async fn contract(db: Database) -> Test {
 
         // An editor may have held a full observation before the audience
         // narrowed. Use the current permit for both sides of the answer.
-        let mut peer = Ticket::require(ticket.id).await?;
+        let mut peer = Ticket::get(ticket.id).require().await?;
         peer.description = "Private update".into();
         peer.save().await?;
         ticket.subject = "Account locked after reset".into();

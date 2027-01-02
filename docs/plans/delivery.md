@@ -4,6 +4,37 @@
 
 **Current sequence** · The [R0–R3 reviews](realignment.md) supersede the earlier milestones below. [Configuration](../architecture/configuration.md) lets control-plane contributors reuse existing settings. Compare the [specialist counterexamples](../study/rust-specialist/review.md) with the evidence in each review.
 
+## Phase A. Use the database the application already has
+
+[One query](../study/one-query.md) starts with an onboarding requirement. Adding a provider should let ordinary entities use it without naming each model at startup. A contributor can own its model and work while the host supplies the database.
+
+The [checklist](../../poc/0/checklist/src/lib.rs) now uses `kor::app!()`. A declaration on an entity travels with that type. Additional policy, retention, container and reaction declarations need a model owner at assembly. An [unclaimed reaction](../../poc/0/databases/tests/reactions.rs) makes first use fail before storage creation. The application cannot silently lose the work.
+
+- **Core** discovers each dependency once. A library can decline installation. An exported module can set up contributions involving private types. Core has no model or provider vocabulary.
+- **Data** uses the existing declaration catalog to distinguish ordinary use from unclaimed contributions. Each application keeps its own defaults. Operation choices, names, restrictions and writer rules travel through the same provider contracts for declared and conventional models.
+- **Families** consume a checked [descriptor and selection](../../pillars/kor-data/src/provider.rs). The relational family requests an optional SQL compiler entry for typed reaction predicates. LinqR takes a typed rule at that entry. A compiler accepting a lowered predicate would let the family own that last call directly. Ordinary Data and document builds leave the SQL feature off.
+- **Adapters** forward watch, blob and storage features. Native support remains specific to the family. The [outside consumer](../../scripts/check_conventions.py) starts with SQLite alone, adds a watch and a separate dispatch crate, then removes them. The dispatch model stays private and its crate never imports SQLite.
+
+The review caught two ordering mistakes. Reject incompatible reaction layouts before creating a partitioned outbox. Report a [missing store](../../poc/0/studio/tests/hosts/choice.rs) when preparing artwork without a catalog, and return the proposal so the author can render it again.
+
+The root test runs passed with all features and with defaults disabled. The full prototype passed against SQLite, PostgreSQL, MongoDB and pgvector. The two launch configurations, standalone consumer, bootstrap and subtraction checks also passed. The prototype run skipped the optional local measurements, Ollama and a partial documentation example.
+
+## Phase B. Keep the question when delivery changes
+
+[One query](../study/one-query.md#phase-b-after-the-linqr-release) uses published LinqR 0.4.3. [Data](../../pillars/kor-data/README.md#read-a-set) binds the source, contributes visibility and checks delivery. LinqR supplies the query, cursor, page layout and lookup. The document family accepts native counts. MongoDB decodes the BSON count and supplies zero when there is no count document.
+
+**Review.** The developer can change `Todo::query(predicate)` to `Todo::all()` without rewriting the rest of the operation. The same choice before a write still addresses the source. The choice after a write addresses the destination. Ordinary batches return found records once in request order. A caller opts into required records or a queryable map of missing and present keys. Search uses that map to preserve winner alignment. Removing a watch leaves the same retrieval path.
+
+[Independent startup](../../scripts/check_conventions.py), [cross-provider pages](../../poc/0/streaming/tests/streaming.rs), [interrupted delivery](../../poc/0/databases/tests/flow.rs) and [restricted reads](../../poc/0/relational/tests/permit.rs) exercise these boundaries. A page needs an explicit order. A total requests a second read. A stream holds one reader and checks scope on delivery.
+
+### Phase B evidence
+
+The working tree after `c5c90e8` uses the registry release in all five affected lockfiles. The standalone developer check calls the same title projection after either branch of a checklist switch. It runs with SQLite, adds a private contributor and a watch, then removes them. A caller can use either starting point without learning a collection wrapper. A rejected page needs an explicit order and a query without a prior window. Plain queries still allow ties. MongoDB returned ties in a different order from SQLite in this trial. Only the resumable page relies on the automatic key tie-breaker.
+
+- `cargo test --locked --workspace` passed 371 tests with `--all-features` and 255 with `--no-default-features`. The launch, extension and region workspaces passed 32 more. Rust 1.89.0 checked Data with all features.
+- `python -B scripts/check_postgres.py --vector python -B scripts/check_mongodb.py cargo test --locked --manifest-path poc/0/Cargo.toml --workspace --all-features --no-fail-fast` passed 411 tests. Seven were ignored, covering local measurements, the optional Ollama model and a partial example. Focused reruns covered the final shared total reader, guarded pages and buffered delivery.
+- `scripts/check_conventions.py` and `scripts/check_prototype.py` passed. Two deliberate changes in the reduced test workspace confirmed the checks. Keeping poll-time validation while removing delivery validation let the wrong host receive a buffered row. Changing only projection routing sent a read to the wrong store. Both tests failed for the intended reason. The full mutation set was not rerun.
+
 ## Working goal
 
 **Observation** · [ADR-023](../architecture/observation.md) and the [implementation mandates](observation.md) cover independent interest in Data and Media, startup and session implications, and explicit atomicity.
@@ -80,7 +111,7 @@ All logical table, collection and index names, including pgvector names, belong 
 Try the [P7.1 comparison](prototype.md#p71-results). Keep a local value when the next step needs a mutable borrow or the caller may want to correct a proposal. The [ticket example](../../poc/0/relational/tests/tickets.rs) uses ordinary Rust inside a scope that supplies the store.
 
 ```rust
-let mut ticket = Ticket::require(id).await?;
+let mut ticket = Ticket::get(id).require().await?;
 ticket.assign(&sam);
 ticket.save().await?;
 ```

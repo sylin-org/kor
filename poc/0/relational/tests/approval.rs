@@ -89,6 +89,6 @@ async fn approval(db: Database) -> Test {
     let id = draft.id;
     let refused = app.scope(draft.save()).await?.err().unwrap();
     assert!(matches!(refused.reason, kor_data::Error::Incompatible));
-    assert!(app.scope(Todo::find(id)).await??.is_none());
+    assert!(app.scope(Todo::get(id)).await??.is_none());
     Ok(())
 }

@@ -97,7 +97,10 @@ fn sqlite_to_postgres_and_back() -> Test {
             initial[site].app.scope(seed(ids, site)).await??;
         }
         check(&initial, ids, false).await?;
-        let mut original = initial[EAST].app.scope(Customer::require(1)).await??;
+        let mut original = initial[EAST]
+            .app
+            .scope(Customer::get(1).require())
+            .await??;
         let pending = initial[EAST]
             .app
             .scope(customer(9, "late", Vec::new()).save());
@@ -130,13 +133,13 @@ fn sqlite_to_postgres_and_back() -> Test {
             old[EAST]
                 .app
                 .scope(async {
-                    let mut agent = Agent::require(ids.owner).await?;
+                    let mut agent = Agent::get(ids.owner).require().await?;
                     agent.capacity = 3;
                     assert!(matches!(
                         agent.save().await.err().unwrap().reason,
                         Error::Incompatible
                     ));
-                    let mut ticket = Ticket::require(ids.first).await?;
+                    let mut ticket = Ticket::get(ids.first).require().await?;
                     ticket.assigned = false;
                     assert!(matches!(
                         ticket.save().await.err().unwrap().reason,
@@ -158,7 +161,7 @@ fn sqlite_to_postgres_and_back() -> Test {
         assert_eq!(
             returned[EAST]
                 .app
-                .scope(Customer::require(1))
+                .scope(Customer::get(1).require())
                 .await??
                 .caption
                 .as_deref(),
@@ -167,7 +170,7 @@ fn sqlite_to_postgres_and_back() -> Test {
         assert!(
             initial[EAST]
                 .app
-                .scope(Customer::require(1))
+                .scope(Customer::get(1).require())
                 .await??
                 .caption
                 .is_none()
@@ -175,7 +178,7 @@ fn sqlite_to_postgres_and_back() -> Test {
         assert!(
             returned[WEST]
                 .app
-                .scope(Customer::require(1))
+                .scope(Customer::get(1).require())
                 .await??
                 .caption
                 .is_none()
@@ -185,7 +188,7 @@ fn sqlite_to_postgres_and_back() -> Test {
         returned[EAST]
             .app
             .scope(async {
-                let mut ticket = Ticket::require(ids.first).await?;
+                let mut ticket = Ticket::get(ids.first).require().await?;
                 ticket.assigned = false;
                 ticket.save().await?;
                 ticket.assigned = true;
@@ -260,24 +263,24 @@ async fn revise(ids: Keys) -> Test {
         .err()
         .unwrap();
     assert!(matches!(duplicate.reason, Error::Conflict));
-    let mut file = Customer::require(2).await?;
+    let mut file = Customer::get(2).require().await?;
     file.attachment = vec![255, 0, 128, 1];
     file.caption = Some(String::new());
     file.save().await?;
 
-    let mut second = Ticket::require(ids.second).await?;
+    let mut second = Ticket::get(ids.second).require().await?;
     second.assignee = Some(ids.owner);
     second.assigned = true;
     assert!(matches!(
         second.save().await.err().unwrap().reason,
         Error::Rejected(_)
     ));
-    let mut agent = Agent::require(ids.owner).await?;
+    let mut agent = Agent::get(ids.owner).require().await?;
     agent.capacity = 2;
     agent.save().await?;
     second.save().await?;
 
-    let mut first = Ticket::require(ids.first).await?;
+    let mut first = Ticket::get(ids.first).require().await?;
     first.assigned = false;
     first.save().await?;
     first.subject = "Alpha".into();

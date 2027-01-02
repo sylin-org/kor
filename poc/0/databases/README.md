@@ -6,14 +6,14 @@ The [application manifest](Cargo.toml) includes SQLite. Without a configured loc
 
 ```rust
 use kor::prelude::*;
-use kor_data::{Record, manage};
+use kor_data::Record;
 
 #[entity]
 struct Todo {
     title: String,
 }
 
-let app = kor::app!(using = [manage::<Todo>()])?.build()?;
+let app = kor::app!()?.build()?;
 
 let todo = new!(Todo { title: "Ship it".into() });
 let saved = app.scope(todo.save()).await??;
@@ -30,8 +30,8 @@ The host chooses its default once from the startup inventory. [Adding another fi
 ```rust
 use kor_data::{partition, with};
 
-let ordinary = Note::require(7).await?;
-let earlier = with(partition("archive"), Note::require(7)).await?;
+let ordinary = Note::get(7).require().await?;
+let earlier = with(partition("archive"), Note::get(7).require()).await?;
 ```
 
 `with` selects the partition for the read and restores the outer context afterwards. The [transaction example](tests/transaction.rs) saves the same ID in a second partition. A save there can replace an existing value. Use `insert` to reject a collision.
@@ -42,21 +42,18 @@ The [layout probe](../../../docs/study/scoped-operations/layout.md) counts physi
 
 ## Install the adapters explicitly
 
-An embedder can [choose the same two adapters](tests/providers.rs) without Cargo discovery. Give each model the bundle before converting it to a module. The bundle includes Data, so install it once.
+An embedder can [choose the same two adapters](tests/providers.rs) without Cargo discovery. Install each once. Only Bulletin needs a preference.
 
 ```rust,ignore
 use kor::{App, Module};
-use kor_data::{Database, Store, adapters, manage};
+use kor_data::{Database, Store, manage};
 
-let providers = adapters(kor_data_sqlite::module()).and(kor_data_postgres::module());
-let mut reminders = manage::<Reminder>();
-let mut bulletins = manage::<Bulletin>().prefer(Store::named("postgres"));
-reminders.accept(&providers);
-bulletins.accept(&providers);
-
-let builder = App::builder().with(Module::from(providers));
-let builder = reminders.install(builder);
-let app = bulletins.install(builder)
+let providers = kor_data::module()
+    .with(Module::from(kor_data_sqlite::module()))
+    .with(Module::from(kor_data_postgres::module()));
+let app = App::builder()
+    .with(providers)
+    .with(Module::from(manage::<Bulletin>().prefer(Store::named("postgres"))))
     .with(Database::new("sqlite", "local.sqlite").create_if_missing())
     .with(Database::new("postgres", config).create_if_missing())
     .build()?;

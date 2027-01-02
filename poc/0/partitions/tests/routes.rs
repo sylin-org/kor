@@ -179,30 +179,31 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
     assert_eq!(calls.load(SeqCst), 4);
 
     app.scope(async {
-        let pending = Ticket::find_many([id, ticket("Absent").id, id]);
+        let pending = Ticket::get([id, ticket("Absent").id, id]).mapped();
         assert_eq!(calls.load(SeqCst), 4);
-        let mut batch = pending.await?;
+        let batch = pending.await?;
         // A batched lookup resolves once before reading and verifies the
         // binding before delivery, regardless of key count or duplicates.
         assert_eq!(calls.load(SeqCst), 6);
-        assert!(batch[1].is_none());
-        for i in [0, 2] {
-            let row = batch[i].as_ref().unwrap();
-            assert_eq!(row.subject, "local West");
-        }
-        let mut edit = batch[2].take().unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch.missing_keys().count(), 1);
+        let mut edit = batch.into_values().next().unwrap();
+        assert_eq!(edit.subject, "local West");
         edit.subject = "Corrected East".into();
         app.scope(edit.save()).with(east.clone()).await??;
-        assert_eq!(Ticket::require(id).await?.subject, "local West");
+        assert_eq!(Ticket::get(id).require().await?.subject, "local West");
         assert_eq!(
-            app.scope(Ticket::require(id)).with(HOME).await??.subject,
+            app.scope(Ticket::get(id).require())
+                .with(HOME)
+                .await??
+                .subject,
             "home West"
         );
         if can_switch {
             edit.subject = "Corrected remote".into();
             let before = calls.load(SeqCst);
             let later = check("remote West", 3);
-            let lookup = Ticket::require(id);
+            let lookup = Ticket::get(id).require();
             let save = edit.save();
             assert_eq!(calls.load(SeqCst), before);
             switch.store(true, SeqCst);
@@ -212,12 +213,12 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
             assert_eq!(moved.subject, "remote West");
             assert_eq!(calls.load(SeqCst), before + 3);
             save.await?;
-            assert_eq!(Ticket::require(id).await?.subject, "Corrected remote");
+            assert_eq!(Ticket::get(id).require().await?.subject, "Corrected remote");
             app.scope(check("Corrected East", 1))
                 .with(east.clone())
                 .await??;
             switch.store(false, SeqCst);
-            assert_eq!(Ticket::require(id).await?.subject, "local West");
+            assert_eq!(Ticket::get(id).require().await?.subject, "local West");
         }
 
         edit.subject = "Corrected local".into();
@@ -242,7 +243,7 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
             }
             fixed
                 .scope(async {
-                    assert_eq!(Ticket::require(id).await?.subject, expected[0]);
+                    assert_eq!(Ticket::get(id).require().await?.subject, expected[0]);
                     let actual = Ticket::records()
                         .order_by(|t| t.subject)
                         .select(|t| t.subject)

@@ -73,7 +73,7 @@ async fn verify(db: Database, root: &Path, fault: Fault) -> Test {
         content,
     };
     app.scope(document.save()).await??;
-    let observed = app.scope(Document::require(id)).await??;
+    let observed = app.scope(Document::get(id).require()).await??;
     assert_eq!(&*observed.content.open().await?, ORIGINAL);
 
     // Bypass the library only to fault the exact version in this private directory.
@@ -117,12 +117,12 @@ async fn verify(db: Database, root: &Path, fault: Fault) -> Test {
                 result.as_ref().map(|_| ()).map_err(|e| &e.reason),
                 observed.content.open().await
             );
-            assert!(app.scope(Document::find(other)).await??.is_none());
+            assert!(app.scope(Document::get(other)).await??.is_none());
         }
         Fault::Replaced => fs::write(&path, ALTERED)?,
     }
 
-    let fresh = app.scope(Document::require(id)).await??;
+    let fresh = app.scope(Document::get(id).require()).await??;
     let old_read = observed.content.open().await;
     let new_read = fresh.content.open().await;
     let inline = db.named_table::<Document>("integrity_docs")?;
@@ -141,7 +141,7 @@ async fn verify(db: Database, root: &Path, fault: Fault) -> Test {
     assert_eq!(&*fresh.content.open().await?, ORIGINAL);
     assert_eq!(table.relocate_to(&inline).await?, 1);
     let app = App::builder().store(inline).build()?;
-    let restored = app.scope(Document::require(id)).await??;
+    let restored = app.scope(Document::get(id).require()).await??;
     assert_eq!(&*restored.content.open().await?, ORIGINAL);
     Ok(())
 }

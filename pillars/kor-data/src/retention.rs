@@ -37,7 +37,7 @@ impl<T: Record> Retention<T> {
 
 struct Bound<T>(Option<Check>, PhantomData<fn() -> T>);
 
-pub(super) fn install<T: 'static>(builder: AppBuilder) -> AppBuilder {
+pub(super) fn install<T: linqr::HasKey>(builder: AppBuilder) -> AppBuilder {
     builder
         .with(assemble(|parts: &[Contribution<'_, Retention<T>>]| {
             let check = match parts {
@@ -50,13 +50,16 @@ pub(super) fn install<T: 'static>(builder: AppBuilder) -> AppBuilder {
         .context_from::<Bound<T>>()
 }
 
-fn check<T: 'static>() -> Result<Option<Check>, Error> {
+fn check<T: linqr::HasKey>() -> Result<Option<Check>, Error> {
+    if crate::databases::conventional::<T>().is_some() {
+        return Ok(None);
+    }
     Ok(crate::assembled::<T, Bound<T>>(Error::Incompatible)?.0)
 }
 
 /// Whether this store must preserve removed records. Provisioning needs
 /// the declaration alone, never a caller's inspection grant.
-pub fn retains<T: 'static>() -> Result<bool, Error> {
+pub fn retains<T: linqr::HasKey>() -> Result<bool, Error> {
     Ok(check::<T>()?.is_some())
 }
 
@@ -66,7 +69,7 @@ fn require(check: Option<Check>, action: RetentionAction) -> Result<(), Error> {
 
 // Resolve the ordinary delete and its grant from one declaration. An
 // explicit archive or restore always requires that declaration.
-pub(super) fn write<T: 'static>(intent: Intent) -> Result<(Intent, bool), Error> {
+pub(super) fn write<T: linqr::HasKey>(intent: Intent) -> Result<(Intent, bool), Error> {
     let check = check::<T>()?;
     match intent {
         Intent::Delete if check.is_some() => require(check, RetentionAction::Retain)?,
@@ -77,7 +80,7 @@ pub(super) fn write<T: 'static>(intent: Intent) -> Result<(Intent, bool), Error>
     Ok((intent, check.is_some()))
 }
 
-pub(super) fn selection<T: 'static>(rows: Rows) -> Result<Option<Rows>, Error> {
+pub(super) fn selection<T: linqr::HasKey>(rows: Rows) -> Result<Option<Rows>, Error> {
     let check = check::<T>()?;
     if rows != Rows::Live {
         require(check, RetentionAction::Inspect)?;

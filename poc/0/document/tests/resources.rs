@@ -30,7 +30,7 @@ async fn prepare_and_save(db: &Databases, store: Store, title: &str) -> Test {
     assert!(location.verify::<Todo>().await.is_err());
     location.make_available::<Todo>().await?;
     location.verify::<Todo>().await?;
-    assert!(Todo::find(1).await?.is_none());
+    assert!(Todo::get(1).await?.is_none());
     todo(title).save().await?;
     Ok(())
 }
@@ -104,21 +104,21 @@ fn allocation_and_partition_select_the_same_collection_for_owners_and_writers() 
         // Re-enter each allocation after another caller has used the same key.
         for (allocation, title) in &cases {
             let saved = app
-                .scope(archive().scope(Todo::require(1)))
+                .scope(archive().scope(Todo::get(1).require()))
                 .with(allocation.clone())
                 .await???;
             assert_eq!(saved.title, *title);
         }
         assert_eq!(
             plain
-                .scope(archive().scope(Todo::require(1)))
+                .scope(archive().scope(Todo::get(1).require()))
                 .await???
                 .title,
             "Ordinary"
         );
 
         app.scope(archive().scope(async {
-            assert_eq!(Todo::require(1).await?.title, "Ordinary");
+            assert_eq!(Todo::get(1).require().await?.title, "Ordinary");
             Test::Ok(())
         }))
         .await???;

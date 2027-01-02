@@ -198,7 +198,7 @@ mod contribution {
     use super::*;
     use kor::prelude::*;
 
-    fn accepts<T: HasKey>(value: &T) -> bool {
+    fn accepts<T: Entity>(value: &T) -> bool {
         rules::<T>().unwrap().validate(value).is_ok()
     }
 

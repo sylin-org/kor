@@ -98,8 +98,8 @@ async fn exercise(db: &Databases, store: Store, name: &str, opens: &AtomicUsize)
     assert_eq!(resource::<Todo>()?.name.as_deref(), Some(name));
     location.make_available::<Todo>().await?;
     location.verify::<Todo>().await?;
-    assert_eq!(Todo::require(1).await?.value, 5);
-    assert_eq!(partition("cold").scope(Todo::require(1)).await??.value, 4);
+    assert_eq!(Todo::get(1).require().await?.value, 5);
+    assert_eq!(partition("cold").scope(Todo::get(1).require()).await??.value, 4);
     let total = RENDERS.load(Relaxed) - start;
     println!(
         "including administration and reads: renders={total} opens={}",

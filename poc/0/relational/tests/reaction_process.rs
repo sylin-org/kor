@@ -104,7 +104,7 @@ async fn seed_and_fail() -> Test {
             ticket.save().await.err().unwrap().reason,
             SaveError::Provider(reason) if reason.downcast_ref::<Error>() == Some(&INJECTED)
         ));
-        assert!(!Ticket::require(ticket.id).await?.assigned);
+        assert!(!Ticket::get(ticket.id).require().await?.assigned);
     }
     Ok(())
 }

@@ -64,8 +64,8 @@ async fn contract(db: Database) -> Test {
     let editor = App::builder()
         .store(old.named_table::<Agent>(PEOPLE)?)
         .build()?;
-    let mut sam = editor.scope(Agent::require(original.id)).await??;
-    let mut jo = editor.scope(Agent::require(spare.id)).await??;
+    let mut sam = editor.scope(Agent::get(original.id).require()).await??;
+    let mut jo = editor.scope(Agent::get(spare.id).require()).await??;
     sam.capacity = 0;
     jo.capacity = 2;
     let mut pending = Box::pin(editor.scope(transaction(async {
@@ -95,9 +95,12 @@ async fn contract(db: Database) -> Test {
     // registering Ticket. Both proposals must have stayed out of the store.
     let (agents, tickets) = pair.into_tables();
     let current = App::builder().store(agents).build()?;
-    let mut owner = current.scope(Agent::require(sam.id)).await??;
+    let mut owner = current.scope(Agent::get(sam.id).require()).await??;
     assert_eq!(owner.capacity, 1);
-    assert_eq!(current.scope(Agent::require(jo.id)).await??.capacity, 1);
+    assert_eq!(
+        current.scope(Agent::get(jo.id).require()).await??.capacity,
+        1
+    );
     owner.capacity = 0;
     assert!(matches!(
         current.scope(owner.save()).await?.err().unwrap().reason,
@@ -108,10 +111,10 @@ async fn contract(db: Database) -> Test {
     assert!(matches!(refused.reason, Error::Rejected(codes) if codes == ["missing_parent"]));
 
     let desk = App::builder().store(tickets).build()?;
-    let child = desk.scope(Ticket::require(id)).await??;
+    let child = desk.scope(Ticket::get(id).require()).await??;
     desk.scope(child.delete()).await??;
     current.scope(refused.proposal.delete()).await??;
-    assert!(current.scope(Agent::find(sam.id)).await??.is_none());
+    assert!(current.scope(Agent::get(sam.id)).await??.is_none());
     Ok(())
 }
 

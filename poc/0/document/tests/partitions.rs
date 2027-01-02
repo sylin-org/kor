@@ -71,12 +71,12 @@ fn a_declared_name_is_fixed_even_when_it_matches_the_convention() -> Test {
         // Reject a forbidden suffix without poisoning the ordinary binding.
         partition("archive")
             .scope(async {
-                incompatible(Article::find(1).await);
-                incompatible(Roster::find(1).await);
+                incompatible(Article::get(1).await);
+                incompatible(Roster::get(1).await);
             })
             .await?;
-        assert!(Article::find(1).await?.is_none());
-        assert!(Roster::find(1).await?.is_none());
+        assert!(Article::get(1).await?.is_none());
+        assert!(Roster::get(1).await?.is_none());
         Test::Ok(())
     }))??;
     Ok(())
@@ -105,7 +105,7 @@ fn a_partition_changes_only_the_collection_name() -> Test {
         original.title = "Snapshot".into();
         partition("copy").scope(original.save()).await??;
         assert_eq!(
-            kor_data::with(partition("copy"), Page::require(1))
+            kor_data::with(partition("copy"), Page::get(1).require())
                 .await?
                 .title,
             "Snapshot"
@@ -116,7 +116,7 @@ fn a_partition_changes_only_the_collection_name() -> Test {
         })
         .await;
         assert!(matches!(unsupported, Err(Error::SplitTransaction)));
-        assert_eq!(Page::require(1).await?.title, "Current");
+        assert_eq!(Page::get(1).require().await?.title, "Current");
         partition("archive")
             .scope(async {
                 page("Old").save().await?;
@@ -125,14 +125,17 @@ fn a_partition_changes_only_the_collection_name() -> Test {
                 assert_eq!(refused.proposal.title, "Snapshot");
                 partition("2026").scope(page("Older").save()).await??;
                 assert_eq!(
-                    partition("2026").scope(Page::require(1)).await??.title,
+                    partition("2026")
+                        .scope(Page::get(1).require())
+                        .await??
+                        .title,
                     "Older"
                 );
-                assert_eq!(Page::require(1).await?.title, "Old");
+                assert_eq!(Page::get(1).require().await?.title, "Old");
                 Test::Ok(())
             })
             .await??;
-        assert_eq!(Page::require(1).await?.title, "Current");
+        assert_eq!(Page::get(1).require().await?.title, "Current");
         Test::Ok(())
     }))??;
     block_on(blue.scope(async {
@@ -141,10 +144,10 @@ fn a_partition_changes_only_the_collection_name() -> Test {
             .scope(async {
                 page("Old blue").save().await?;
                 assert_eq!(
-                    unpartitioned().scope(Page::require(1)).await??.title,
+                    unpartitioned().scope(Page::get(1).require()).await??.title,
                     "Blue"
                 );
-                assert_eq!(Page::require(1).await?.title, "Old blue");
+                assert_eq!(Page::get(1).require().await?.title, "Old blue");
                 Test::Ok(())
             })
             .await??;
@@ -153,7 +156,7 @@ fn a_partition_changes_only_the_collection_name() -> Test {
     let fixed = mongodb(&uri, "partitions").named_collection::<Page>("pages")?;
     let fixed = App::builder().store(fixed).build()?;
     assert!(matches!(
-        block_on(fixed.scope(partition("archive").scope(Page::find(1))))??,
+        block_on(fixed.scope(partition("archive").scope(Page::get(1))))??,
         Err(Error::Incompatible)
     ));
 
@@ -217,10 +220,10 @@ fn a_new_host_cannot_reinterpret_a_scoped_collection() -> Test {
                 .create_if_missing(),
         )
         .build()?;
-    incompatible(block_on(fresh.scope(Page::find(1)))?);
+    incompatible(block_on(fresh.scope(Page::get(1)))?);
     assert_eq!(
         block_on(
-            old.scope(Page::require(1))
+            old.scope(Page::get(1).require())
                 .with(p1_records::Account("helper"))
         )??
         .title,
@@ -304,7 +307,7 @@ fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> T
                 Test::Ok(())
             })
             .await??;
-        assert!(matches!(Page::find(1).await, Err(Error::Scope(_))));
+        assert!(matches!(Page::get(1).await, Err(Error::Scope(_))));
         Test::Ok(())
     }))??;
     // The account writer sees exactly what the owner provisioned.
@@ -312,7 +315,7 @@ fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> T
         app.scope(async {
             page("Present").save().await?;
             partition("archive").scope(page("Earlier").save()).await??;
-            assert_eq!(Page::require(1).await?.title, "Present");
+            assert_eq!(Page::get(1).require().await?.title, "Present");
             Test::Ok(())
         })
         .with(Account("A")),
@@ -394,7 +397,7 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
     for owner in ["A", "B", "C"] {
         for branch in ["East", "West"] {
             let work = app.scope(async {
-                let current = Page::require(1).await?;
+                let current = Page::get(1).require().await?;
                 assert_eq!(current.title, format!("{owner} {branch}"));
                 assert_eq!(Page::records().all().await?.len(), 1);
                 Test::Ok(())
@@ -414,7 +417,7 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
                 .key("branch", "East")
                 .verify::<Page>().await?;
         }
-        assert!(matches!(Page::find(1).await, Err(Error::Scope(_))));
+        assert!(matches!(Page::get(1).await, Err(Error::Scope(_))));
         Test::Ok(())
     }))??;
     let mut counts = Vec::new();
@@ -469,7 +472,7 @@ fn a_unique_claim_covers_both_branches_and_cannot_be_split_by_a_name() -> Test {
                 assert!(
                     matches!(login(2).save().await, Err(e) if matches!(e.reason, Error::Conflict))
                 );
-                incompatible(partition("archive").scope(Login::find(1)).await?);
+                incompatible(partition("archive").scope(Login::get(1)).await?);
                 Test::Ok(())
             })
             .with(Account(owner))
@@ -483,7 +486,7 @@ fn a_unique_claim_covers_both_branches_and_cannot_be_split_by_a_name() -> Test {
         .build()?;
     incompatible(block_on(
         split
-            .scope(Login::find(1))
+            .scope(Login::get(1))
             .with(Account("A"))
             .with(Branch("East")),
     )?);

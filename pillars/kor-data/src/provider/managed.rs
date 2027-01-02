@@ -74,27 +74,18 @@ pub fn lower<T: HasKey, M: Clone>(
     fetch: Fetch,
     whole: bool,
 ) -> Result<Lowered<M>, Error> {
-    let content = super::content_fields::<T>();
-    if !content.is_empty() {
-        let mut exposed = false;
-        let mut check = |field, _| exposed |= content.contains(&field);
-        question.visit_columns(!whole, &mut check);
-        if let Some(rule) = visible {
-            rule.visit_columns(false, check);
-        }
-        if exposed {
-            return Err(Error::Unsupported);
-        }
-    }
-    let mut relation = StorageRelation::from_table::<T>(input, None);
-    let expected = visible.map_or(0, |rule| rule.stages().len());
-    if let Some(visible) = visible {
-        relation.push_mandatory_scope(visible);
-    }
-    let output;
-    let trailing = if whole {
-        // Only a complete, unmerged model can bind content readers.
-        if !question.projections().is_empty()
+    // LinqR appends cursor expressions to a complete page. Only the
+    // unmodified entity prefix can receive lazy content readers.
+    let page = whole && !question.cursor_keys().is_empty();
+    if whole {
+        let complete = if page {
+            question.projections().len() == T::LEAVES + question.cursor_keys().len()
+                && question.projection_origins().take(T::LEAVES).enumerate().all(|(i, origin)|
+                    matches!(origin, linqr::ir::ColumnOrigin::Direct{field,..} if field == FieldId(i as u16)))
+        } else {
+            question.projections().is_empty()
+        };
+        if !complete
             || question.stages().iter().any(|stage| {
                 matches!(
                     stage,
@@ -106,6 +97,29 @@ pub fn lower<T: HasKey, M: Clone>(
         {
             return Err(Error::Unsupported);
         }
+    }
+    let content = super::content_fields::<T>();
+    if !content.is_empty() {
+        let mut exposed = false;
+        question.visit_columns(!whole, |field, usage| {
+            if !page || usage != linqr::ir::ColumnUsage::Project {
+                exposed |= content.contains(&field);
+            }
+        });
+        if let Some(rule) = visible {
+            rule.visit_columns(false, |field, _| exposed |= content.contains(&field));
+        }
+        if exposed {
+            return Err(Error::Unsupported);
+        }
+    }
+    let mut relation = StorageRelation::from_table::<T>(input, None);
+    let expected = visible.map_or(0, |rule| rule.stages().len());
+    if let Some(visible) = visible {
+        relation.push_mandatory_scope(visible);
+    }
+    let output;
+    let trailing = if whole && !page {
         relation.push_plan(question);
         let fields: Vec<_> = (0..T::LEAVES).map(|i| FieldId(i as u16)).collect();
         output = T::plan()

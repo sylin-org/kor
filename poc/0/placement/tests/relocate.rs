@@ -172,7 +172,7 @@ async fn run(db: Database, root: &Path, phase: &str) -> Test {
             assert_eq!(inline.reclaim_from(&files).await?, 0);
             assert_eq!(inline.relocate_to(&external).await?, 2);
             let app = host(documents(&db)?.external(|d| d.content, files.clone())?)?;
-            let observed = app.scope(Document::require(READY)).await??;
+            let observed = app.scope(Document::get(READY).require()).await??;
             assert_eq!(external.relocate_to(&inline).await?, 2);
             cleanup(&inline, &files).await?;
             match observed.content.open().await {
@@ -221,7 +221,7 @@ async fn check(db: &Database, table: Table<Document>, version_log: &Path, edited
     let app = host(table)?;
     let mut versions = Vec::new();
     for (id, bytes) in CONTENT {
-        let row = app.scope(Document::require(id)).await??;
+        let row = app.scope(Document::get(id).require()).await??;
         let title = if id == READY {
             "Ready"
         } else if edited {
@@ -257,7 +257,7 @@ async fn competing_edit(db: Database, files: Library) -> Test {
     let prepared = files.access(owner).await?;
     let app = host(documents(&db)?)?;
     for (id, bytes) in CONTENT {
-        let mut row = app.scope(Document::require(id)).await??;
+        let mut row = app.scope(Document::get(id).require()).await??;
         let version = Version(row.content.version().as_u128());
         assert_eq!(prepared.read(version).await?, bytes);
         if id == DRAFT {

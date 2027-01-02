@@ -6,7 +6,9 @@ use kor::{
     linqr::{ScopeExt, policy::Policy},
     prelude::*,
 };
-use kor_data::{Database, Error, Record, Store, WriteQuery, manage, provider::GroupLimit};
+use kor_data::{
+    Database, Error, QueryChoice, Record, Store, WriteQuery, manage, provider::GroupLimit,
+};
 use kor_data_relational::Value;
 use kor_data_sqlite::sqlite;
 use std::{convert::Infallible, num::NonZeroUsize, path::Path};

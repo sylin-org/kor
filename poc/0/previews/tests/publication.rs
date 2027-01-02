@@ -97,7 +97,7 @@ async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
         Ok(())
     };
     crash("create", ROLLED_BACK)?;
-    assert!(Attachment::find(ID).await?.is_none());
+    assert!(Attachment::get(ID).await?.is_none());
     assert!(queue.pending().await?.is_empty());
     assert_blobs(db, 0).await?;
 
@@ -111,14 +111,14 @@ async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
     let preview = prepare(ID).await?.unwrap();
     let refused = other.scope(preview.publish()).await?;
     assert!(matches!(refused, Err(SaveError::RouteChanged)));
-    assert!(!other.scope(Attachment::require(ID)).await??.ready);
+    assert!(!other.scope(Attachment::get(ID).require()).await??.ready);
     // In a caller transaction the image, permission and request roll back together.
     let cancelled: Outcome<()> = transaction(async {
-        let mut edit = Attachment::require(ID).await?;
+        let mut edit = Attachment::get(ID).require().await?;
         edit.allowed = false;
         edit.replace(screenshot(BLUE));
         edit.save().await?;
-        let staged = Attachment::require(ID).await?;
+        let staged = Attachment::get(ID).require().await?;
         assert!(!staged.allowed);
         assert_eq!(staged.content.version(), edit.content.version());
         rollback("cancel replacement")
@@ -127,7 +127,7 @@ async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
     assert_eq!(cancelled, Outcome::RolledBack("cancel replacement".into()));
     pending(queue, 1).await?;
     assert_eq!(
-        Attachment::require(ID).await?.content.version(),
+        Attachment::get(ID).require().await?.content.version(),
         original.content.version()
     );
     assert_blobs(db, 2).await?;
@@ -139,14 +139,14 @@ async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
     ] {
         crash(phase, code)?;
         pending(queue, 1).await?;
-        let old = Attachment::require(ID).await?;
+        let old = Attachment::get(ID).require().await?;
         assert_eq!(&*old.content.open().await?, screenshot(RED));
         assert!(!old.ready && old.preview.open().await?.is_empty());
         assert_blobs(db, 2).await?;
     }
 
     let stale = prepare(ID).await?.unwrap();
-    let mut edit = Attachment::require(ID).await?;
+    let mut edit = Attachment::get(ID).require().await?;
     edit.replace(screenshot(BLUE));
     edit.save().await?;
     assert!(matches!(stale.publish().await, Err(SaveError::Conflict)));
@@ -178,7 +178,7 @@ async fn assert_blobs(db: &Database, count: i64) -> Test {
 async fn check_result(queue: &Outbox<Attachment>) -> Test {
     assert!(queue.pending().await?.is_empty());
     assert!(prepare(ID).await?.is_none());
-    let mut file = Attachment::require(ID).await?;
+    let mut file = Attachment::get(ID).require().await?;
     assert!(file.ready);
     assert_eq!(&*file.content.open().await?, screenshot(BLUE));
     let preview = png::decode(&file.preview.open().await?)?;
@@ -189,7 +189,7 @@ async fn check_result(queue: &Outbox<Attachment>) -> Test {
     file.replace(screenshot(RED));
     file.save().await?;
     pending(queue, 6).await?;
-    let mut current = Attachment::require(ID).await?;
+    let mut current = Attachment::get(ID).require().await?;
     assert!(!current.ready && current.preview.open().await?.is_empty());
 
     // Publishing a prepared image must preserve a note added while it rendered.
@@ -199,7 +199,7 @@ async fn check_result(queue: &Outbox<Attachment>) -> Test {
     pending(queue, 7).await?;
     prepared.publish().await?;
     assert!(queue.pending().await?.is_empty());
-    let mut file = Attachment::require(ID).await?;
+    let mut file = Attachment::get(ID).require().await?;
     assert_eq!(file.note, "New note");
     assert!(file.ready);
 
@@ -226,7 +226,7 @@ async fn interrupt(phase: &str) -> Test {
         }
         "publish" => prepare(ID).await?.unwrap().publish().await?,
         "replace" => {
-            let mut file = Attachment::require(ID).await?;
+            let mut file = Attachment::get(ID).require().await?;
             file.replace(screenshot(BLUE));
             file.save().await?;
         }

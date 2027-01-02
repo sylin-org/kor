@@ -1,10 +1,7 @@
 //! Resolve the declared object shape once, before an adapter opens a collection.
 
 use crate::Error;
-use kor_data::{
-    Entity,
-    provider::{managed, unique_fields},
-};
+use kor_data::{provider::Descriptor, provider::unique_fields};
 use linqr::{
     entity::{ColumnDef, Schema},
     ir::{Scalar, ValueKind},
@@ -52,13 +49,11 @@ impl Layout {
         Ok(())
     }
 
-    pub(crate) fn new<T: Entity>(name: String) -> Result<Self, Error> {
+    pub(crate) fn new(descriptor: Descriptor, name: String) -> Result<Self, Error> {
         Self::check_name(&name)?;
-        let schema = T::schema();
-        if schema.key != T::KEY_FIELDS || schema.key.is_empty() {
-            return Err(Error::Schema);
-        }
-        if !managed::owned_content::<T>()
+        let schema = descriptor.schema;
+
+        if !(descriptor.content)()
             .map_err(|_| Error::Incomplete)?
             .is_empty()
         {
@@ -68,7 +63,7 @@ impl Layout {
         for (i, column) in schema.columns.iter().enumerate() {
             insert(&mut fields, column, i, 0)?;
         }
-        let keys: Vec<_> = T::KEY_FIELDS.iter().map(|id| usize::from(id.0)).collect();
+        let keys: Vec<_> = schema.key.iter().map(|id| usize::from(id.0)).collect();
         let fingerprint = linqr_store::schema_fingerprint(schema, "kor/document/2", path)
             .map_err(|_| Error::Schema)?;
         let mut layout = Self {
@@ -80,11 +75,11 @@ impl Layout {
             unique: Vec::new(),
             fingerprint,
         };
-        layout.indexes::<T>()?;
+        layout.indexes()?;
         Ok(layout)
     }
 
-    pub(crate) fn scoped<T: linqr::HasKey>(
+    pub(crate) fn scoped(
         &self,
         name: String,
         keys: &[(&'static str, String)],
@@ -99,11 +94,11 @@ impl Layout {
             // Binary values preserve the exact scope identity, including NUL.
             layout.scope.push(format!("__kor_scope_{key}"));
         }
-        layout.indexes::<T>()?;
+        layout.indexes()?;
         Ok(layout)
     }
 
-    fn indexes<T: linqr::HasKey>(&mut self) -> Result<(), Error> {
+    fn indexes(&mut self) -> Result<(), Error> {
         let mut primary = self.scope.clone();
         for &i in &self.keys {
             let key = self.schema.columns.get(i).ok_or(Error::Schema)?;
@@ -113,7 +108,7 @@ impl Layout {
             primary.push(path(key));
         }
         let mut unique = vec![primary];
-        for column in unique_fields::<T>() {
+        for column in unique_fields(self.schema) {
             if column.nullable {
                 return Err(Error::Unsupported);
             }

@@ -5,7 +5,7 @@ use crate::{
     record::{self, Source},
     route::Sources,
 };
-use kor::Scope;
+
 use linqr::{Fetch, inspect::ExplainSource, ir::LogicalPlan, question::PreparationError};
 
 /// The requested operation. A scoped read has an additional source predicate.
@@ -53,7 +53,7 @@ pub(crate) fn describe<T: Record>(
     supplier: Option<usize>,
     action: Action,
 ) -> Result<Explanation, Error> {
-    let reactions = match &*Scope::get::<Sources<T>>().map_err(Error::Scope)? {
+    let reactions = match &*crate::databases::sources::<T>()? {
         Sources::Configured(model) => {
             Some(model.reactions.iter().map(|r| r.name.clone()).collect())
         }
@@ -76,16 +76,18 @@ impl<T: Record> ExplainSource for Records<T> {
 
     fn explain_plan(self, plan: LogicalPlan<T>, fetch: Fetch, _: String) -> Self::Explanation {
         plan.prepare().map_err(|_| Error::InvalidValue)?;
-        let (selected, rows) = record::selection(&self)?;
-        describe(
-            &selected.source,
-            &selected.partition,
-            selected.supplier,
-            Action::Read {
-                fetch,
-                rows,
-                scoped: self.visible.is_some(),
-            },
-        )
+        self.choices.enter(|| {
+            let (selected, rows) = record::selection(&self)?;
+            describe(
+                &selected.source,
+                &selected.partition,
+                selected.supplier,
+                Action::Read {
+                    fetch,
+                    rows,
+                    scoped: self.visible.is_some(),
+                },
+            )
+        })
     }
 }

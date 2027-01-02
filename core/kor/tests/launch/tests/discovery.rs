@@ -33,11 +33,6 @@ struct Section<'a> {
 }
 
 impl Section<'_> {
-    #[cfg(feature = "custom")]
-    fn accept(&mut self, _: &studio_kor_console::Console) {
-        self.log.borrow_mut().push(("accept", self.name));
-    }
-
     fn install(self, app: AppBuilder) -> AppBuilder {
         self.log.borrow_mut().push(("install", self.name));
         app.with(kor::report::BootSection {
@@ -48,7 +43,7 @@ impl Section<'_> {
 }
 
 #[test]
-fn typed_contributors_are_offered_before_installation() -> Result<(), Box<dyn std::error::Error>> {
+fn setups_evaluate_once_and_install_in_order() -> Result<(), Box<dyn std::error::Error>> {
     let log = RefCell::new(Vec::new());
     let section = |name| {
         log.borrow_mut().push(("evaluate", name));
@@ -60,7 +55,6 @@ fn typed_contributors_are_offered_before_installation() -> Result<(), Box<dyn st
 
     let mut expected = vec![("evaluate", "Queue"), ("evaluate", "Dispatch")];
     if cfg!(feature = "custom") {
-        expected.extend([("accept", "Queue"), ("accept", "Dispatch")]);
         assert_eq!(host.banner()?, "1 modules, 1 console\nQueue\nDispatch\n");
     }
     expected.extend([("install", "Queue"), ("install", "Dispatch")]);
@@ -69,7 +63,7 @@ fn typed_contributors_are_offered_before_installation() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn an_excluded_contributor_needs_no_accept_method() {
+fn an_exclusion_preserves_setup_type_arguments() {
     struct Pair<A, B>(A, B);
     impl<A: Send + Sync + 'static, B: Send + Sync + 'static> Pair<A, B> {
         fn install(self, app: AppBuilder) -> AppBuilder {

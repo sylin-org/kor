@@ -3,12 +3,13 @@
 
 use crate::mapping::{Layout, REVISION, quote, slot};
 use crate::{Dialect, Error, Session, Table, Value, contract, outbox};
+use kor_data::provider::{Obligation, Requirements};
 use kor_data::{Reaction, Transition, provider::Intent};
-use linqr::{HasKey, policy::Policy};
+use linqr::HasKey;
 use linqr_store::sql::{ChunkList, SqlChunk};
 
-pub(crate) struct Compiled<T: HasKey> {
-    pub(crate) reaction: Reaction<T>,
+pub(crate) struct Compiled {
+    pub(crate) reaction: Obligation,
     predicate: ChunkList,
     args: Vec<Value>,
 }
@@ -16,8 +17,13 @@ pub(crate) struct Compiled<T: HasKey> {
 impl<T: HasKey> Table<T> {
     /// Require durable work for a change in membership or a current match.
     /// A name identifies exactly one reaction within the table.
-    pub fn with(mut self, reaction: Reaction<T>) -> Result<Self, Error> {
-        if !Reaction::<T>::valid_name(&reaction.name) {
+    pub fn with(self, reaction: Reaction<T>) -> Result<Self, Error> {
+        self.attach(Obligation::new(&reaction))
+    }
+}
+impl<T> Table<T> {
+    pub(crate) fn attach(mut self, reaction: Obligation) -> Result<Self, Error> {
+        if !Obligation::valid_name(&reaction.name) {
             return Err(Error::InvalidValue);
         }
         let at = self
@@ -25,9 +31,19 @@ impl<T: HasKey> Table<T> {
             .binary_search_by(|c| c.reaction.name.cmp(&reaction.name))
             .err()
             .ok_or(Error::Incompatible)?;
-        let (predicate, args) = contract::predicate(&reaction.when, self.db.dialect)?;
+        let (predicate, recipes, params) = reaction
+            .when
+            .relational(self.db.dialect)
+            .map_err(|_| Error::Unsupported)?;
+        let args = linqr_store::sql::bind_relational_params(&recipes, &params, self.db.dialect)
+            .map_err(|_| Error::Unsupported)?;
         if self.reactions.is_empty() {
-            if self.layout.retained() {
+            if self.layout.retained()
+                || self
+                    .bound
+                    .as_ref()
+                    .is_some_and(|p| p.has_name() || !p.keys.is_empty())
+            {
                 return Err(Error::Unsupported);
             }
             let column = crate::Column {
@@ -63,7 +79,7 @@ impl<T: HasKey> Table<T> {
             destination.table::<T>()?
         };
         for r in &self.reactions {
-            next = next.with(r.reaction.clone())?;
+            next = next.attach(r.reaction.clone())?;
         }
         Ok(next)
     }
@@ -74,9 +90,9 @@ impl<T: HasKey> Table<T> {
             .transpose()
     }
 
-    pub(crate) fn local_requirements(&self, policy: &Policy<T>) -> Result<Vec<u8>, Error> {
+    pub(crate) fn local_requirements(&self, policy: &dyn Requirements) -> Result<Vec<u8>, Error> {
         let dialect = self.db.dialect;
-        let mut bytes = contract::describe(policy, dialect)?;
+        let mut bytes = contract::describe(self.descriptor.schema, policy, dialect)?;
         #[cfg(feature = "blob")]
         for placement in &self.placements {
             placement.describe(&mut bytes);
