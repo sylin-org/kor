@@ -33,7 +33,7 @@ The [contributor epic](plans/contributors.md) records the first implementation a
 
 [Engineering and checks](../CONTRIBUTING.md) · [Security reporting](../SECURITY.md) · [AI disclosure](../AI-DECLARATION.md)
 
-[One query, with or without a predicate](study/one-query.md) shows the same operations after `Todo::all()` and `Todo::query(…)`. It records Phase A’s [standalone startup check](../scripts/check_conventions.py) and Phase B delivery on LinqR 0.4.3. The [independent review](study/one-query-review.md) records Pass 1 and Pass 2 findings on `R0.1` through `R3` and query unification.
+[One query, with or without a predicate](study/one-query.md) shows the same operations after `Todo::all()` and `Todo::query(…)`. It records Phase A’s [standalone startup check](../scripts/check_conventions.py) and Phase B delivery on LinqR 0.4.3. The [independent review](study/one-query-review.md) records Pass 1 and Pass 2 findings on `R0.1` through `R3` and query unification. The [implementation review brief](study/one-query-implementation-review-prompt.md) asks a fresh reader to try the application before examining the code.
 
 ## Research and history
 
