@@ -3,37 +3,21 @@ mod comparison;
 #[cfg(feature = "guard")]
 pub use comparison::Conflict;
 mod lookup;
-pub use lookup::FindMany;
+pub use lookup::KeySelection;
+pub use lookup::{FindMany, WithinSelection};
 
 use std::fmt;
 use std::sync::Arc;
 
 use kor::Scope;
-use linqr::exec::{After, KeyArg};
+use linqr::exec::KeyArg;
 use linqr::ir::Scalar;
 use linqr::query::{IntoFilter, Query};
-use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Projected, Question};
+use linqr::{BoxFuture, Fetch, FromRow, HasKey, LinqSource, Question};
 
 use crate::operation::{Choices, Save};
-use crate::provider::{Intent, Observation, Partition, Proposal, Read, Write};
+use crate::provider::{Intent, Observation, Partition, Proposal, Read, Rows, Write};
 use crate::{AccessError, Records, Retention, Store, retention, route::Sources, rules};
-
-/// Compatibility coordinate for a store opened with `with_legacy_tenants()`.
-/// Fresh stores use only the required scope keys in their [`Partition`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Tenant(pub i64);
-
-impl Tenant {
-    /// Resolve this tenant alone, using zero when the caller supplies none.
-    /// It cannot stand in for an account required by a scope contributor.
-    pub fn current() -> Result<Self, kor::ScopeError> {
-        match Scope::get::<Self>() {
-            Ok(tenant) => Ok(*tenant),
-            Err(kor::ScopeError::Missing { .. }) => Ok(Self::default()),
-            Err(error) => Err(error),
-        }
-    }
-}
 
 pub(crate) struct Source<T: HasKey> {
     // A configured database can bind more than one partition. Its
@@ -54,25 +38,47 @@ impl<T: HasKey> Source<T> {
 }
 
 pub(super) struct Selected<T: HasKey> {
+    pub supplier: Option<usize>,
     pub source: Arc<Source<T>>,
     pub partition: Partition,
 }
 
-#[cfg(any(feature = "watch", feature = "guard", feature = "store"))]
 impl<T: HasKey> Selected<T> {
     pub fn same_binding(&self, other: &Self) -> bool {
         self.partition == other.partition && Arc::ptr_eq(&self.source, &other.source)
     }
 }
 
+// Collected reads can enlist in a transaction. Only the streaming cursor
+// needs the additional prohibition in rows::selected.
+pub(crate) fn selected<T: Record>() -> Result<Selected<T>, Error> {
+    rules::<T>().map_err(Error::Access)?;
+    let selected = current::<T>()?;
+    if Scope::get::<Arc<Selected<T>>>().is_ok_and(|p| !selected.same_binding(&p)) {
+        return Err(Error::RouteChanged);
+    }
+    Ok(selected)
+}
+
+impl<T: Record> Selected<T> {
+    pub(crate) fn check(&self, membership: Option<Rows>) -> Result<(), Error> {
+        if !self.same_binding(&selected::<T>()?)
+            || retention::selection::<T>(membership.unwrap_or(Rows::Live))? != membership
+        {
+            return Err(Error::RouteChanged);
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn current<T: HasKey>() -> Result<Selected<T>, Error> {
     let sources = Scope::get::<Sources<T>>().map_err(|_| Error::NoSource)?;
-    let mut partition = crate::container::current::<T>()?;
-    let source = sources.select(&mut partition)?;
-    if crate::provider::in_transaction() && !source.read.supports_transactions() {
+    let partition = crate::container::current::<T>()?;
+    let selected = sources.select(partition)?;
+    if crate::provider::in_transaction() && !selected.source.read.supports_transactions() {
         return Err(Error::SplitTransaction);
     }
-    Ok(Selected { source, partition })
+    Ok(selected)
 }
 
 /// Operations available on a managed model.
@@ -105,9 +111,10 @@ pub trait Record: HasKey + Send + Sync {
         FindMany::new(keys)
     }
 
+    /// Return `Error::NotFound` when no visible record has this key.
     fn require(key: impl KeyArg<Self::Key>) -> impl Future<Output = Result<Self, Error>> {
         let lookup = Self::find(key);
-        async move { lookup.await?.ok_or(Error::Unavailable) }
+        async move { lookup.await?.ok_or(Error::NotFound) }
     }
 
     /// Require each child to name a live parent through this key.
@@ -140,7 +147,7 @@ pub trait Record: HasKey + Send + Sync {
     fn insert(&self) -> Save<Self> {
         Save::new(self.duplicate(), Intent::Create)
     }
-    fn upsert(&self) -> impl Future<Output = Result<Self, Refused<Self>>> + Send + use<Self> {
+    fn upsert(&self) -> Save<Self> {
         self.save()
     }
     /// Remove the stored value, applying any contributed retention choice.
@@ -225,50 +232,56 @@ impl<T: HasKey> Row<T> {
     }
 }
 
-pub(crate) fn fetch<T: Record, K: After<Projected>, R: 'static>(
+pub(crate) fn selection<T: Record>(
     request: &Records<T>,
-    question: Question<T, K>,
+) -> Result<(Selected<T>, Option<Rows>), Error> {
+    Ok((selected::<T>()?, retention::selection::<T>(request.rows)?))
+}
+
+pub(crate) fn fetch<T: Record, K, R: 'static>(
+    request: &Records<T>,
+    question: &Question<T, K>,
+    batch: Option<&KeySelection<T>>,
     fetch: Fetch,
     whole: bool,
     decode: fn(Row<T>) -> Result<R, Error>,
 ) -> BoxFuture<'static, Result<Vec<R>, Error>> {
     // LinqR's Dispatch enters here on first poll, in the caller's scope.
-    let Selected { source, partition } = match rules::<T>()
-        .map_err(Error::Access)
-        .and_then(|_| current::<T>())
-    {
-        #[cfg(any(feature = "watch", feature = "guard"))]
-        Ok(s) if Scope::get::<Arc<Selected<T>>>().is_ok_and(|pinned| !s.same_binding(&pinned)) => {
-            return Box::pin(async { Err(Error::RouteChanged) });
-        }
-        Ok(s) => s,
-        Err(e) => return Box::pin(async move { Err(e) }),
-    };
-    let rows = match retention::selection::<T>(request.rows) {
-        Ok(rows) => rows,
+    let (origin, rows) = match selection(request) {
+        Ok(pair) => pair,
         Err(e) => return Box::pin(async move { Err(e) }),
     };
     let visible = request.visible.as_ref();
     let scope = crate::provider::ReadScope {
-        partition: &partition,
+        partition: &origin.partition,
         visible,
         rows,
     };
-    let pending = if request.keys.is_empty() {
-        source.read.read(&scope, &question, fetch, whole)
+    let pending = if let Some(batch) = batch {
+        if batch.keys.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        origin.source.read.read_many(&scope, batch)
     } else {
-        source.read.read_many(&scope, &question, &request.keys)
+        origin
+            .source
+            .read
+            .read(&scope, question.plan(), fetch, whole)
     };
+    let lookup = batch.is_some();
     Box::pin(async move {
-        source.prepare().await?;
-        pending
-            .await?
+        origin.source.prepare().await?;
+        let result = pending.await;
+        if lookup {
+            origin.check(rows)?;
+        }
+        result?
             .into_iter()
             .map(|data| {
                 decode(Row {
                     data,
-                    partition: partition.clone(),
-                    source: source.clone(),
+                    partition: origin.partition.clone(),
+                    source: origin.source.clone(),
                 })
             })
             .collect()
@@ -292,7 +305,6 @@ pub enum Error {
         &'static std::panic::Location<'static>,
         &'static std::panic::Location<'static>,
     ),
-    StoreDenied,
     SplitTransaction,
     TransactionAborted,
     NestedTransaction,
@@ -307,9 +319,15 @@ pub enum Error {
     MissingDestination(&'static str),
     #[cfg(feature = "blob")]
     AmbiguousDestination,
+    NotFound,
     Unavailable,
     Conflict,
     Incompatible,
+    DuplicateReaction(
+        String,
+        &'static std::panic::Location<'static>,
+        &'static std::panic::Location<'static>,
+    ),
     DuplicateRetention(&'static str),
     RetentionRequired,
     UnsavedChanges,
@@ -324,7 +342,7 @@ impl fmt::Display for Error {
         match self {
             Self::Access(e) => e.fmt(f),
             Self::NameCollision => f.write_str("Two model or partition mappings address the same resource. Choose distinct physical names."),
-            Self::ResourceConflict(first, second) => write!(f, "Conflicting Data resource declarations at {first} and {second}. Offer one source and distinct priorities at each name position."),
+            Self::ResourceConflict(first, second) => write!(f, "Conflicting Data resource declarations at {first} and {second}. Offer one source and one contributor per name position."),
             Self::Scope(e) => e.fmt(f),
             Self::NoSource => f.write_str("Choose a source for this model before reading it."),
             Self::UnknownProvider(provider) => write!(f,"No direct database adapter supplies {provider:?}."),
@@ -333,7 +351,6 @@ impl fmt::Display for Error {
             Self::AtStore(store, reason) => write!(f, "Checking store {:?} failed. {reason}", store.name()),
             Self::IncompleteCoverage => f.write_str("This operation cannot cover every location. Select an explicit placement or supply the missing mapping."),
             Self::AmbiguousStore => f.write_str("Use distinct nonempty store names and choose one default or placement for this model."),
-            Self::StoreDenied => f.write_str("The application does not allow this store for the current scope."),
             Self::TransactionAborted => f.write_str("The transaction is no longer usable. Start again with a fresh observation."),
             Self::NestedTransaction => f.write_str("A transaction is already active. Use the current transaction for this work."),
             Self::RollbackRequested(reason) => write!(f, "Rollback requested. {reason}"),
@@ -352,17 +369,19 @@ impl fmt::Display for Error {
             Self::AmbiguousDestination => f.write_str(
                 "Several destinations are available. Choose one for this save or set a default for this model."
             ),
-            Self::Unavailable => f.write_str("No record is available for this key."),
+            Self::NotFound => f.write_str("No record was found for this key."),
+            Self::Unavailable => f.write_str("The store or data source is unavailable."),
             Self::Conflict => {
                 f.write_str("The write conflicted. Read the current record before retrying.")
             }
             Self::Incompatible => {
                 f.write_str("The model and store disagree. Check the mapping and installed rules.")
             }
+            Self::DuplicateReaction(name, first, second) => write!(f, "Reaction {name:?} was declared at both {first} and {second}. Choose distinct names for this model."),
             Self::DuplicateRetention(model) => write!(f, "Choose a single retention declaration for {model}."),
             Self::RetentionRequired => f.write_str("Enable retention for this model to change or inspect membership."),
             Self::UnsavedChanges => f.write_str(
-                "Save or undo local edits before removing or restoring the record.",
+                "The stored fields differ from this value. Reload or save your edits before archiving or restoring it.",
             ),
             Self::UnknownCommit => {
                 f.write_str("The commit result is unknown. Reconcile before retrying.")
@@ -441,26 +460,33 @@ impl<T> From<Box<Refused<T>>> for Error {
 }
 
 fn identity<T: Record>(value: &T) -> Result<Vec<Scalar>, Error> {
-    let fields = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
     T::KEY_FIELDS
         .iter()
-        .map(|id| {
-            fields
-                .get(usize::from(id.0))
-                .cloned()
+        .map(|&id| {
+            let key = value
+                .try_field_scalar(id)
+                .map_err(|_| Error::InvalidValue)?;
+            T::schema()
+                .col(id)
+                .domain
+                .contains(&key)
+                .then_some(key)
                 .ok_or(Error::InvalidValue)
         })
         .collect()
 }
 
 pub(super) fn prepare<'a, T: Record>(
+    selected: Selected<T>,
     value: &'a T,
     intent: Intent,
     policy: &'a linqr::policy::Policy<T>,
     pinned: Option<&Selected<T>>,
 ) -> Result<(Arc<Source<T>>, Proposal<'a, T>), Error> {
     use linqr::policy::Rejected;
-    let Selected { source, partition } = current::<T>()?;
+    let Selected {
+        source, partition, ..
+    } = selected;
     if let Some(target) = pinned
         && (!Arc::ptr_eq(&target.source, &source) || target.partition != partition)
     {
@@ -470,13 +496,18 @@ pub(super) fn prepare<'a, T: Record>(
     if source.write.is_none() {
         return Err(Error::ReadOnly);
     }
-    let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
-    policy.validate(value).map_err(|reject| match reject {
-        Rejected::Violations { violations, .. } => {
-            Error::Rejected(violations.into_iter().map(|v| v.code).collect())
-        }
-        Rejected::Evaluation { .. } => Error::InvalidValue,
-    })?;
+    let values = if intent == Intent::Delete {
+        identity(value)?
+    } else {
+        let values = value.try_leaf_scalars().map_err(|_| Error::InvalidValue)?;
+        policy.validate(value).map_err(|reject| match reject {
+            Rejected::Violations { violations, .. } => {
+                Error::Rejected(violations.into_iter().map(|v| v.code).collect())
+            }
+            Rejected::Evaluation { .. } => Error::InvalidValue,
+        })?;
+        values
+    };
     Ok((
         source,
         Proposal {
@@ -501,7 +532,7 @@ pub(crate) async fn write_checked<T: Record>(
     #[cfg(feature = "watch")] report: &mut crate::outcomes::Report,
 ) -> Result<(), Error> {
     let policy = rules::<T>().map_err(Error::Access)?;
-    let (source, proposal) = prepare(value, intent, &policy, pinned)?;
+    let (source, proposal) = prepare(current::<T>()?, value, intent, &policy, pinned)?;
     let write = source
         .write
         .as_deref()
@@ -559,13 +590,9 @@ async fn transfer<T: Record>(
     #[cfg(feature = "watch")] report: &mut crate::outcomes::Report,
 ) -> Result<(), Error> {
     let policy = rules::<T>().map_err(Error::Access)?;
-    let original = T::records()
-        .find(lookup::Encoded(&identity(value)?))
-        .await?
-        .ok_or(Error::Conflict)?;
-    let (source, remove) = prepare(&original, Intent::Delete, &policy, None)?;
+    let (source, remove) = prepare(current::<T>()?, value, Intent::Delete, &policy, None)?;
     let (target, create) = crate::with(destination, async {
-        prepare(value, Intent::Create, &policy, None)
+        prepare(current::<T>()?, value, Intent::Create, &policy, None)
     })
     .await?;
     if remove.partition == create.partition && Arc::ptr_eq(&source, &target) {

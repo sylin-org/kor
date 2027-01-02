@@ -1,6 +1,6 @@
 # KOR-ADR-020 · Compose operations before execution
 
-**Accepted direction for exploration, testing and implementation.** This extends [KOR-ADR-019](contribution.md) under the [ten founding laws](../../VISION.md#ten-founding-laws). The [implementation mandates](../plans/operations.md) set out the experiments. The [first implementation](../study/scoped-operations/README.md) supports the Data calls and prepared previews below. The longer image pipeline remains a sketch.
+**Accepted direction for exploration, testing and implementation.** This extends [KOR-ADR-019](contribution.md) under the [founding laws](../../VISION.md#founding-laws). The [implementation mandates](../plans/operations.md) set out the experiments. The [first implementation](../study/scoped-operations/README.md) supports the Data calls and prepared previews below. The longer image pipeline remains a sketch.
 
 ## Start with the operator's request
 
@@ -34,9 +34,9 @@ Preparing `staged` starts no read. Awaiting it directly would request the ordina
 
 Read and write inherit the same enclosing facts, including the caller's authority. Each then applies only its own choices. The private read partition above must never leak into the write. An enclosing partition still applies to both unless explicitly changed or cleared. A plain entity carries its fields and key. It never silently redirects a later save to the place where it was read.
 
-A **named source** such as `cold_storage` can have its own adapter, connection, per-model mapping and indexes. A **partition** refines a location within a source. The same text can name either. A business property such as branch remains a query filter. Each endpoint must independently honor required placement and access rules. Naming a store grants no authority to use it.
+A **named source** such as `cold_storage` can have its own adapter, connection, per-model mapping and indexes. A **partition** refines a location within a source. The same text can name either. A business property such as branch remains a query filter. Each endpoint applies its own declared access rules. Naming a store grants no authority to use it.
 
-Keep the participant's contribution small. [Tenancy](tenancy.md) offers a required source and optional prefix. The family interprets the model name. The adapter validates and executes the effective mapping. An independent search contributor can request a vector index without knowing where to store it.
+Keep the participant's contribution small. [Tenancy](tenancy.md) supplies a database setting and an optional prefix. The family interprets the model name. The adapter validates and executes the effective mapping. An independent search contributor can request a vector index without knowing where to store it.
 
 ## Resolve through overlays
 
@@ -47,9 +47,9 @@ At boot, the host can retain conventions and checked declarations per model and 
 | Source | default | enterprise | inherited |
 | Adapter | MongoDB | SQLite | inherited |
 | Logical name | `data.schedule.todo` | inherited | inherited |
-| Prefix | none | `companya` | inherited |
+| Prefix | none | `a1` | inherited |
 | Path | empty | inherited | `cold_storage` |
-| Physical name after use | `data.schedule.todo` | `companya_todo` | `companya_todo_cold_storage` |
+| Physical name after use | `data.schedule.todo` | `a1_todo` | `a1_todo_cold_storage` |
 
 The logical labels `storage.adapter.identifier` and `storage.name.physical` describe questions an author can ask. They require no global registry of strings. Model three distinct states for a decision in a layer.
 
@@ -59,7 +59,7 @@ The logical labels `storage.adapter.identifier` and `storage.name.physical` desc
 | Pending | Stop inheritance. Resolve here on demand. Failure cannot expose the parent's answer. |
 | Resolved | Reuse the answer while valid. An intentional `None`, such as a dedicated store's absent prefix, is a complete answer. |
 
-A missing required allocation is an error. A session cannot fall back to the boot store when its selected store disappears. Priority 0 for a default and 100 for a session illustrate precedence. The recipient owns the actual combination rule. Data orders particles by position. Media intersects constraints. A priority cannot overrule a mandatory restriction.
+When assignment is a condition of admission, the contributor refuses an unresolved sign-in. Without an active contribution the deployment choices still apply. A session cannot fall back to the boot store when its selected store disappears. Priority 0 for a default and 100 for a session illustrate precedence. The recipient owns the actual combination rule. Data orders particles by position. Media intersects constraints. A priority cannot overrule a mandatory restriction.
 
 **Retain a decision with the owner of its validity.** Reuse finalized inputs. Keep a changing request editable until materialization. A language change should cost no extra name rendering. An adapter change must select the correct name even if the prefix stays the same. The author of a derived decision knows its dependencies. Tenancy must never maintain a list of downstream caches to invalidate. A cached identifier cannot keep a retired store available.
 
@@ -67,7 +67,7 @@ A missing required allocation is an error. A session cannot fall back to the boo
 
 Removing a contribution changes which assets the environment can address. Leave existing data, configuration overrides, objects and indexes where they belong. No migration is owed merely because a contributor was removed. Restoring the authorized configuration can make its assets available again.
 
-Losing a governing contributor must never grant access to another configuration's assets, even when fallback resolves to the same spelling. Distinguish the declarations that participated, the effective resource identity and the current grant. An unrelated codec should have no bearing on table ownership. Sharing requires the owner's intent. Export, import, restoration and migration are explicit uses of independently authorized endpoints.
+[Configuration is composable](configuration.md). Removing a contributor restores the applicable host settings. A host that selects the same physical database and uses the same mapping can read its rows. Provisioning and credentials belong to the operator. The framework has no separate ownership test based on which contributors were present when an asset was created.
 
 ## Make removal an explicit promise
 

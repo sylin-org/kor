@@ -4,7 +4,7 @@
 
 use futures_executor::block_on;
 use kor::{App, RetryIds};
-use kor_data::{Blob, Error as DataError, Manage, Record, Tenant};
+use kor_data::{Blob, Error as DataError, Manage, Record};
 use kor_data_relational::{Column, Database, Dialect, Error, Session, Table, Value};
 use kor_storage::Version;
 use p2_placement::{Document, DocumentId};
@@ -14,8 +14,6 @@ use std::time::Duration;
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const TABLE: &str = "reclaim_docs";
-const EAST: Tenant = Tenant(7);
-const WEST: Tenant = Tenant(8);
 const WAIT: Duration = Duration::from_secs(20);
 
 #[cfg(feature = "sqlite")]
@@ -23,7 +21,7 @@ const WAIT: Duration = Duration::from_secs(20);
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
     block_on(exercise(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
+        p1_relational::sqlite(dir.path()),
         &dir.path().join("files"),
     ))?;
     dir.close()?;
@@ -34,7 +32,7 @@ fn sqlite() -> Test {
 #[test]
 fn postgres() -> Test {
     let dir = p1_relational::scratch()?;
-    let db = block_on(p1_relational::isolated_postgres("reclaim"))?.with_legacy_tenants();
+    let db = block_on(p1_relational::isolated_postgres("reclaim"))?;
     block_on(exercise(db, dir.path()))?;
     dir.close()?;
     Ok(())
@@ -81,22 +79,17 @@ async fn retired(blob: &Blob) {
 }
 
 // P1 has no managed delete. Remove only the owner to exercise actual collection.
-async fn remove(db: &Database, tenant: Tenant, id: DocumentId) -> Test {
+async fn remove(db: &Database, id: DocumentId) -> Test {
     let key = id.0.as_u128();
     let (sql, id) = match db.dialect() {
-        Dialect::Postgres => (
-            "DELETE FROM reclaim_docs WHERE __kor_tenant=$1 AND id=$2",
-            Value::Uuid(key),
-        ),
+        Dialect::Postgres => ("DELETE FROM reclaim_docs WHERE id=$1", Value::Uuid(key)),
         Dialect::SqliteHeadless => (
-            "DELETE FROM reclaim_docs WHERE __kor_tenant=?1 AND id=?2",
+            "DELETE FROM reclaim_docs WHERE id=?1",
             Value::Bytes(key.to_be_bytes().to_vec()),
         ),
         _ => unreachable!(),
     };
-    let removed = db
-        .transaction(move |s| s.execute(sql, &[Value::I64(tenant.0), id]))
-        .await?;
+    let removed = db.transaction(move |s| s.execute(sql, &[id])).await?;
     assert_eq!(removed, 1);
     Ok(())
 }
@@ -105,26 +98,22 @@ async fn shared(db: &Database, files: &Path) -> Test {
     let app = host(db, files, TABLE).await?;
     let ids = RetryIds::default();
     let content = attempt(&app, &ids, b"first").await?;
-    let first = app.scope(document(content).save()).with(EAST).await??.id;
-    let observed = app.scope(Document::require(first)).with(EAST).await??;
+    let first = app.scope(document(content).save()).await??.id;
+    let observed = app.scope(Document::require(first)).await??;
     let second = app
         .scope(document(observed.content.clone()).save())
-        .with(EAST)
         .await??
         .id;
     drop(app);
 
     let cleaner = table(db, files, TABLE).await?;
-    remove(db, EAST, first).await?;
+    remove(db, first).await?;
     assert_eq!(cleaner.reclaim().await?, 0);
     let reopened = host(db, files, TABLE).await?;
-    let survivor = reopened
-        .scope(Document::require(second))
-        .with(EAST)
-        .await??;
+    let survivor = reopened.scope(Document::require(second)).await??;
     assert_eq!(survivor.content.version(), observed.content.version());
     assert_eq!(&*survivor.content.open().await?, b"first");
-    remove(db, EAST, second).await?;
+    remove(db, second).await?;
     assert_eq!(cleaner.reclaim().await?, 1);
     assert_eq!(table(db, files, TABLE).await?.reclaim().await?, 0);
     retired(&observed.content).await;
@@ -133,7 +122,6 @@ async fn shared(db: &Database, files: &Path) -> Test {
     assert_eq!(replay.version(), observed.content.version());
     let refused = reopened
         .scope(document(replay).save())
-        .with(EAST)
         .await?
         .err()
         .unwrap();
@@ -156,46 +144,38 @@ async fn isolation(db: &Database, files: &Path) -> Test {
     let version = Version(shared.version().as_u128());
     let public = kor_storage_file::open(files).await?;
     public.publish(version, &b"public"[..]).await?;
-    let archived = archive.scope(document(other).save()).with(EAST).await??.id;
+    let archived = archive.scope(document(other).save()).await??.id;
     let id = DocumentId::fresh();
-    for tenant in [EAST, WEST] {
+    let neighbor = host(db, files, "neighbor_docs").await?;
+    for owner in [&app, &neighbor] {
         let row = Document {
             id,
             title: "Shared".into(),
             content: shared.clone(),
         };
-        app.scope(row.save()).with(tenant).await??;
+        owner.scope(row.save()).await??;
     }
-    let east = app.scope(Document::require(id)).with(EAST).await??;
+    let east = app.scope(Document::require(id)).await??;
     drop(archive);
     let cleaner = table(db, files, TABLE).await?;
-    remove(db, EAST, id).await?;
-    assert_eq!(cleaner.reclaim().await?, 0);
-    // The bytes are still live in WEST. EAST can no longer attach them.
+    remove(db, id).await?;
+    assert_eq!(cleaner.reclaim().await?, 1);
+    // The same version remains live in the neighboring table's own library.
     retired(&east.content).await;
     let stale = document(east.content.clone());
     let rejected = stale.id;
-    let refused = app.scope(stale.save()).with(EAST).await?.err().unwrap();
+    let refused = app.scope(stale.save()).await?.err().unwrap();
     assert!(matches!(refused.reason, DataError::Incompatible));
-    assert!(
-        app.scope(Document::find(rejected))
-            .with(EAST)
-            .await??
-            .is_none()
-    );
+    assert!(app.scope(Document::find(rejected)).await??.is_none());
     drop(app);
-    let west = host(db, files, TABLE)
+    let west = host(db, files, "neighbor_docs")
         .await?
         .scope(Document::require(id))
-        .with(WEST)
         .await??;
     assert_eq!(&*west.content.open().await?, b"shared");
-    remove(db, WEST, id).await?;
-    assert_eq!(cleaner.reclaim().await?, 1);
     let other = host(db, files, "archive_docs")
         .await?
         .scope(Document::require(archived))
-        .with(EAST)
         .await??;
     assert_eq!(&*other.content.open().await?, b"remote");
     assert_eq!(public.read(version).await?, b"public");

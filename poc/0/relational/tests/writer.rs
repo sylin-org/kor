@@ -4,7 +4,6 @@
 use futures_executor::block_on;
 use kor::{App, AppBuilder};
 use kor_data::{AccessError, Error, Manage, Record, Refused};
-use kor_data_relational::Error as SqlError;
 use p1_domain::{Country, Todo};
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -59,12 +58,17 @@ fn a_save_checks_the_running_hosts_binding() -> Test {
     let offline = block_on(writer.scope(refusal.proposal.save()))?
         .err()
         .unwrap();
+    assert!(matches!(offline.reason, Error::Unavailable));
     assert!(matches!(
-        offline.reason,
-        Error::Provider(ref cause) if cause.downcast_ref() == Some(&SqlError::Unavailable)
+        block_on(writer.scope(Todo::require(id)))?,
+        Err(Error::Unavailable)
     ));
     assert!(dir.path().read_dir()?.next().is_none());
     block_on(tasks()?.ensure())?;
+    assert!(matches!(
+        block_on(writer.scope(Todo::require(id)))?,
+        Err(Error::NotFound)
+    ));
     let saved = block_on(writer.scope(offline.proposal.save()))??;
     assert_eq!(saved.id, id);
     let reader = App::builder().read_from(tasks()?).build()?;

@@ -35,7 +35,7 @@ In a disposable outside crate on Rust 1.100.1, `save_to` produced E0599 and sugg
 A [description](../../../pillars/kor-data/src/batch.rs) can outlive its construction host. The first poll establishes the enclosing environment. The write captures a destination and returns to the common parent to apply the read's choices. The source pin protects subsequent pulls. Each write reenters the destination and checks the binding again. Changing a default cannot redirect the rest of a copy. No entity stores a route.
 
 * **Inherited.** The current scope supplies facts not replaced locally. The configured instance already owns immutable provider settings. An absent path inherits its parent. An explicit reset clears it.
-* **Pending.** A new effective shape needs a binding. Only callers of that key wait for its first bind. A failed attempt leaves the slot empty for retry. A missing required fact, a denied store or an invalid prefix fails locally.
+* **Pending.** A new effective shape needs a binding. Only callers of that key wait for its first bind. A failed attempt leaves the slot empty for retry. A missing required fact, an unknown store or an invalid prefix fails locally.
 * **Ready.** The instance retains the binding by model and encoded coordinates. The family checks the shape on use. Row values, live grants and explanations still come from this operation. A dedicated store can have a complete answer with no prefix.
 
 This realizes the overlay through effective inputs. There is no automatic login cache. [Five saves](layout.md) made five prefix reads and two name renders on each engine, down from eleven renders. Preparation, verification and subsequent reads added zero renders. The warm inspection allocation count held steady. First inspection cost three more allocations. All 1,000 tested partition names survived session closure and were released on retirement. Unbounded partition cardinality and empty slots after failed binding remain costs. Do not turn arbitrary user input into an unbounded inventory.
@@ -60,7 +60,7 @@ A [foreign attachment](../../../poc/0/assets/tests/copy.rs) stops the managed co
 
 ## Ownership, removal and a second pillar
 
-[Restart evidence](isolation.md) covers dedicated SQLite files. Removing the governing assignment denied access to data and a configuration override despite identical physical names. Restoring it recovered the original assets. This needs durable evidence at the asset. A prefix, a process-local collision map or an unrelated contributor set alone provides no such guarantee.
+[Restart evidence](isolation.md) covers the original application file, a shared location and a private one. Removing the contributor restores ordinary selection. An explicit address remains usable.
 
 [Incremental removal](removal.md) lives in an independent job with stable files, protected destination copies and nonrepeating generations. The owner names the observed source and attempts removal only after a confirmed insert. Tests cover a new generation, lost replies, retention, cancellation, a conflicting destination and a process restart. A generic chained delete would hide which observation to remove and what happens on ambiguity. Keep the existing atomic move for compatible operations. A restart after a destination commit can require reconciliation.
 

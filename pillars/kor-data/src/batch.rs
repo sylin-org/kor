@@ -45,6 +45,9 @@ impl<T: Record> ReadMany<T> {
         self.choices = self.choices.with(choice);
         self
     }
+    pub fn explain(&self) -> Result<crate::Explanation, Error> {
+        self.choices.clone().scope()?.enter(|| self.query.explain())
+    }
     pub fn save(self) -> WriteMany<T> {
         WriteMany::new(Input::Read(Box::new(self)), Intent::Replace)
     }
@@ -125,6 +128,14 @@ impl std::error::Error for Interrupted {
     }
 }
 
+fn destination<T: Record>() -> Result<record::Selected<T>, Error> {
+    let target = selected::<T>()?;
+    if target.source.write.is_none() {
+        return Err(Error::ReadOnly);
+    }
+    Ok(target)
+}
+
 impl<T: Record> WriteMany<T> {
     fn new(input: Input<T>, intent: Intent) -> Self {
         Self {
@@ -137,13 +148,26 @@ impl<T: Record> WriteMany<T> {
         self.choices = self.choices.with(choice);
         self
     }
+    /// Inspect the target without polling the input. For a copy, inspect
+    /// the source separately before chaining the write.
+    pub fn explain(&self) -> Result<crate::Explanation, Error> {
+        self.choices.clone().scope()?.enter(|| {
+            let target = destination::<T>()?;
+            crate::explain::describe(
+                &target.source,
+                &target.partition,
+                target.supplier,
+                crate::Action::Write {
+                    intent: self.intent,
+                    retained: crate::retains::<T>()?,
+                },
+            )
+        })
+    }
     async fn write(self, progress: &mut Progress) -> Result<(), Error> {
         let outer = Scope::current().map_err(Error::Scope)?;
         let target = self.choices.scoped(async move {
-            let target = selected::<T>()?;
-            if target.source.write.is_none() {
-                return Err(Error::ReadOnly);
-            }
+            let target = destination::<T>()?;
             let destination = Scope::current().map_err(Error::Scope)?;
             let mut sink = Sink {
                 destination,
@@ -281,7 +305,13 @@ impl<T: Record> Sink<'_, T> {
                 let policy = crate::rules::<T>().map_err(Error::Access)?;
                 let mut proposals = Vec::with_capacity(values.len());
                 for value in values {
-                    let (_, proposal) = record::prepare(value, intent, &policy, Some(target))?;
+                    let (_, proposal) = record::prepare(
+                        record::current::<T>()?,
+                        value,
+                        intent,
+                        &policy,
+                        Some(target),
+                    )?;
                     proposals.push(proposal);
                 }
                 let writer = target.source.write.as_ref().ok_or(Error::ReadOnly)?;

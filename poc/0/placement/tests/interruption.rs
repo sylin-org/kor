@@ -207,32 +207,23 @@ impl Interrupted {
 
 impl Session for Interrupted {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error> {
-        // Provisioning and reference inventory use their own transactions.
-        // Arm COMMIT faults only after the actual document write returned a stamp.
+        self.real.query(sql, params)
+    }
+
+    fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
         let owner = match self.fault {
             Fault::Inline => r#"INSERT INTO "rollback_docs" "#,
             _ => r#"INSERT INTO "interrupt_docs" "#,
         };
-        if !sql.starts_with(owner) || !sql.ends_with(r#" RETURNING "__kor_revision""#) {
-            return self.real.query(sql, params);
-        }
-        if matches!(self.fault, Fault::Prepared) {
+        if sql.starts_with(owner) && matches!(self.fault, Fault::Prepared) {
             self.report();
             process::exit(41);
         }
-        let rows = self.real.query(sql, params)?;
-        let revision = if matches!(self.fault, Fault::Inline) {
-            2
-        } else {
-            1
-        };
-        assert_eq!(rows, [vec![Value::I64(revision)]]);
-        self.owner_written = true;
-        Ok(rows)
-    }
-
-    fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
         let changed = self.real.execute(sql, params)?;
+        if sql.starts_with(owner) {
+            assert_eq!(changed, 1);
+            self.owner_written = true;
+        }
         if sql.starts_with("BEGIN ") {
             self.began = Some(Instant::now());
         }

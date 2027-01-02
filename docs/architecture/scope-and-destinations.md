@@ -1,6 +1,6 @@
 # What belongs in scope?
 
-[Founding laws](../../VISION.md#ten-founding-laws) · [Contributor decisions](open-decisions.md) · [Blind review](../study/2026-12-31-blind-api/mismatches.md#application-and-host)
+[Founding laws](../../VISION.md#founding-laws) · [Contributor decisions](open-decisions.md) · [Blind review](../study/2026-12-31-blind-api/mismatches.md#application-and-host)
 
 **Adopted direction.** Scope carries the environment for the executing operation. Each capability resolves its own defaults and applicable contributions there. The examples describe work in progress. Check the implementation and its tests before relying on a provider.
 

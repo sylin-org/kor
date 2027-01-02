@@ -324,17 +324,17 @@ struct Observed(Box<dyn Session>, mpsc::Sender<Event>);
 
 impl Session for Observed {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
-        let rows = self.0.query(sql, params);
-        if sql.starts_with("INSERT INTO ") {
-            self.1
-                .send(Event::Wrote(rows.as_ref().map_or(0, Vec::len)))
-                .unwrap();
-        }
-        rows
+        self.0.query(sql, params)
     }
 
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
-        let count = self.0.execute(sql, params)?;
+        let result = self.0.execute(sql, params);
+        if sql.starts_with("INSERT INTO ") {
+            self.1
+                .send(Event::Wrote(result.as_ref().map_or(0, |n| *n as usize)))
+                .unwrap();
+        }
+        let count = result?;
         match sql {
             "COMMIT" => self.1.send(Event::Commit).unwrap(),
             "ROLLBACK" => self.1.send(Event::Rollback).unwrap(),

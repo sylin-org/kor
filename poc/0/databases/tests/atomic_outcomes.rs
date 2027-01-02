@@ -256,8 +256,7 @@ fn a_lost_reply_leaves_one_transaction_in_doubt() -> Test {
                 panic!("missing rollback failure: {error:?}");
             };
             assert!(matches!(*cause, Error::Conflict));
-            assert!(matches!(*rollback, Error::Provider(source)
-                if source.downcast_ref::<SqlError>() == Some(&SqlError::Unavailable)));
+            assert!(matches!(*rollback, Error::Unavailable));
             block_on(reserved(&file, &[]))?;
         }
         dir.close()?;

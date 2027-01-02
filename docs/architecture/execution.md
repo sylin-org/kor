@@ -1,6 +1,6 @@
 # KOR-ADR-021 · Choose execution from the requested guarantees
 
-**Accepted direction.** Extends [ADR-019](contribution.md) and [ADR-020](operations.md) under [laws two, three, six and ten](../../VISION.md#ten-founding-laws). The [mandates](../plans/execution.md) separate this decision from the evidence for individual strategies.
+**Accepted direction.** Extends [ADR-019](contribution.md) and [ADR-020](operations.md) under [laws two, three, six and ten](../../VISION.md#founding-laws). The [mandates](../plans/execution.md) separate this decision from the evidence for individual strategies.
 
 ## The operator chose one operation
 

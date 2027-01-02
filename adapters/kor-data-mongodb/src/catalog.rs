@@ -40,31 +40,19 @@ fn object(fields: &[Field]) -> Result<Document, Error> {
 }
 
 fn validator(layout: &Layout) -> Result<Document, Error> {
-    let mut required = Vec::new();
-    let mut properties = Document::new();
-    for (name, kind) in &layout.scope {
-        let bson = match kind {
-            ValueKind::I64 => "long",
-            ValueKind::Bytes => "binData",
-            _ => return Err(Error::Unsupported),
-        };
-        required.push(name.as_str());
-        properties.insert(name, doc! { "bsonType": bson });
+    let mut schema = object(&layout.fields)?;
+    let properties = schema
+        .get_document_mut("properties")
+        .map_err(|_| Error::Schema)?;
+    properties.insert("_id", doc! {"bsonType":"objectId"});
+    for name in &layout.scope {
+        properties.insert(name, doc! {"bsonType":"binData"});
     }
-    let mut scope =
-        doc! {"bsonType":"object", "additionalProperties":false, "properties":properties};
-    if !required.is_empty() {
-        scope.insert("required", required);
-    }
-    Ok(doc! {"$jsonSchema":{
-        "bsonType":"object","additionalProperties":false,
-        "required":["left","right"],
-        "properties":{
-            "_id":{"bsonType":"objectId"},
-            "left":scope,
-            "right":object(&layout.fields)?
-        }
-    }})
+    let required = schema
+        .get_array_mut("required")
+        .map_err(|_| Error::Schema)?;
+    required.extend(layout.scope.iter().cloned().map(Bson::String));
+    Ok(doc! {"$jsonSchema": schema})
 }
 
 pub(super) fn contract(layout: &Layout, required: &Requirement) -> Result<Document, Error> {

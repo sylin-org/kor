@@ -16,7 +16,7 @@ const WAIT: Duration = Duration::from_secs(20);
 #[test]
 fn cleanup_sees_the_final_commit_after_a_writer_loses_its_file_guard() -> Test {
     let dir = p1_relational::scratch()?;
-    let db = block_on(p1_relational::isolated_postgres("drain_blobs"))?.with_legacy_tenants();
+    let db = block_on(p1_relational::isolated_postgres("drain_blobs"))?;
     let library = block_on(kor_storage_file::open(dir.path()))?;
     let documents = || {
         db.named_table::<Document>("drain_docs")?
@@ -52,8 +52,8 @@ fn cleanup_sees_the_final_commit_after_a_writer_loses_its_file_guard() -> Test {
             )?;
             let [Value::I64(pid)] = rows[0].as_slice() else { panic!("missing writer PID") };
             let inserted = s.execute(
-                "INSERT INTO drain_docs (__kor_tenant, __kor_revision, id, title, content)
-                 VALUES (0, 1, $1, 'Second', $2)",
+                "INSERT INTO drain_docs (id, title, content)
+                 VALUES ($1, 'Second', $2)",
                 &[Value::Uuid(second.0.as_u128()), Value::Uuid(original.as_u128())],
             )?;
             assert_eq!(inserted, 1);

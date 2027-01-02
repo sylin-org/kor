@@ -3,7 +3,7 @@
 use futures_executor::block_on;
 use kor::watch::Change::{Entered, Exited, Modified};
 use kor::{Access, App, WatchError, prelude::*};
-use kor_data::{Manage, Record, Tenant, WatchQuery};
+use kor_data::{Manage, Record, WatchQuery};
 use kor_data_relational::{Column, Database, Error, Session, Table, Value};
 use kor_media::{Image, png};
 use linqr::Under;
@@ -21,9 +21,7 @@ const INTERVAL: Duration = Duration::from_millis(30);
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(queue(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(queue(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -31,7 +29,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(queue(p1_relational::postgres().with_legacy_tenants()))
+    block_on(queue(p1_relational::postgres()))
 }
 
 fn table(db: &Database) -> Result<Table<Attachment>, Error> {
@@ -55,7 +53,7 @@ fn eventually(mut observed: impl FnMut() -> bool) {
 // Even a refresh already in flight belongs to the old queue. Switching to
 // an empty queue must not turn every old member into a departure.
 async fn change_store(db: &Database) -> Test {
-    use kor_data::{Placement, Store, Stores};
+    use kor_data::{DATABASE, Store, Stores};
     const INBOX: Store = Store::named("inbox");
     const EMPTY: Store = Store::named("empty");
     let before = Traffic::default();
@@ -75,13 +73,17 @@ async fn change_store(db: &Database) -> Test {
     a.ensure().await?;
     b.ensure().await?;
     let changed = Arc::new(AtomicBool::new(false));
-    let switch = changed.clone();
-    let app =
-        App::builder()
-            .stores(Stores::new().at(INBOX, a).at(EMPTY, b).place(move |_| {
-                Placement::Require(if switch.load(SeqCst) { EMPTY } else { INBOX })
-            }))
-            .build()?;
+    let app = App::builder()
+        .stores(Stores::new().at(INBOX, a).at(EMPTY, b))
+        .context(changed.clone())
+        .with(
+            DATABASE
+                .from(|switch: &Arc<AtomicBool>| {
+                    Some(if switch.load(SeqCst) { EMPTY } else { INBOX })
+                })
+                .live(),
+        )
+        .build()?;
     app.scope(async {
         screen(88).save().await?;
         let (left,departures)=mpsc::channel();
@@ -112,7 +114,10 @@ async fn queue(db: Database) -> Test {
     let jobs = records.outbox()?;
     let writer = App::builder().store(records).build()?;
     writer.scope(screen(99).save()).await??;
-    writer.scope(screen(3).save()).with(Tenant(5)).await??;
+    let separate = db.named_table::<Attachment>("other_inbox")?;
+    separate.ensure().await?;
+    let other = App::builder().store(separate).build()?;
+    other.scope(screen(3).save()).await??;
 
     let counter = Traffic::default();
     let inspected = counter.wrap(&db).observe_every(INTERVAL)?;

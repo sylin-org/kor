@@ -80,7 +80,7 @@ pub(super) async fn compare(db: &Database, files: Option<&Path>, samples: &[i16]
 
     assert!(matches!(
         app.scope(Inspection::require(99).samples()).await?,
-        Err(Failure::Source(Error::Unavailable))
+        Err(Failure::Source(Error::NotFound))
     ));
     reads.expect(4);
     Ok(())

@@ -1,133 +1,102 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use linqr::capture::LeafTerm;
-use linqr::exec::{After, AllOp, Answer, FirstOp};
-use linqr::ir::{LogicalPlan, Scalar, WholeRowMode};
-use linqr::query::{ComposeMode, SelectShape};
-use linqr::{EvalError, Fetch, LinqSource, Projected, Queryable, Question, Rule};
-use linqr_store::{
-    PhysicalTemplate, StorageRelation, lower_relation_to_physical, lower_to_physical,
+use linqr::join::{JoinBackend, JoinSource, JoinStart, JoinTree, JoinedSource};
+use linqr::{Fetch, Join, LinqSource, On, Queryable, SyncAdapter, ir::LogicalPlan};
+use linqr_store::sql::{
+    RelationalDialect as Dialect, RelationalValue as Value, compile_relational,
 };
-use p1_domain::{Todo, TodoId};
+use linqr_store::{StorageRelation, lower_join_to_physical};
+use std::borrow::Borrow;
 
-// Put private columns first and reorder the public fields to catch positional assumptions.
 #[derive(Queryable)]
-struct Stored {
-    #[linqr(key)]
-    tenant: i64,
-    revision: i64,
-    title: String,
-    #[linqr(key)]
-    id: TodoId,
-    done: bool,
+struct Item {
+    id: i64,
 }
 
-fn scope(tenant: i64) -> Rule<Stored> {
-    Stored::rule(|s| s.tenant == tenant)
+/// A catalog number is global. A shelf contains at most one copy of each number.
+#[derive(Clone, Copy)]
+pub enum Stock {
+    Catalog,
+    Shelf(Option<i64>),
 }
 
-struct Visible<P>(P);
+struct Inventory(StorageRelation<Stock>);
 
-impl<P: SelectShape<Out = (TodoId, String, bool)>> SelectShape for Visible<P> {
-    type Out = Todo;
-    const ARITY: usize = P::ARITY;
+impl LinqSource for Inventory {
+    type Entity = Item;
+    type Family = SyncAdapter;
+}
 
-    fn terms(&self) -> Vec<LeafTerm> {
-        self.0.terms()
+impl JoinSource for Inventory {
+    type Backend = Self;
+    fn join_leaf(self, plan: LogicalPlan<Item>) -> Self {
+        Self(self.0.with_plan(&plan))
     }
 }
 
-// Query::ask composes a saved question through the projection. This source
-// returns the resulting logical plan to the compiler without executing it.
-struct Lower;
+impl JoinStart for Inventory {}
 
-impl LinqSource for Lower {
-    type Entity = Stored;
-    type Family = Lower;
-}
-
-impl<K> Answer<Lower, Question<Stored, K>, Lower> for () {
-    type Output = LogicalPlan<Stored>;
-
-    fn answer(self, _: Lower, question: Question<Stored, K>) -> Self::Output {
-        question.into_parts().0
+impl Borrow<StorageRelation<Stock>> for Inventory {
+    fn borrow(&self) -> &StorageRelation<Stock> {
+        &self.0
     }
 }
 
-fn mapped<K: After<Projected>>(question: &Question<Todo, K>) -> LogicalPlan<Stored> {
-    Lower
-        .select(|s| Visible((s.id, s.title, s.done)))
-        .ask(question)
+impl JoinBackend for Inventory {
+    type Family = SyncAdapter;
+    type Source<T: Queryable> = JoinedSource<Self, T>;
+    fn into_source<T: Queryable>(tree: JoinTree<Self>) -> Self::Source<T> {
+        JoinedSource::new(tree)
+    }
 }
 
-/// Check the original mode before mapping changes the decoder to projected.
-#[diagnostic::on_unimplemented(
-    message = "a tracked Todo needs a complete row",
-    note = "use all, first or find on the entity, or select a plain value before distinct"
-)]
-pub trait Complete: After<Projected> {
-    const FETCH: Fetch;
-}
-
-impl<M: WholeRowMode + ComposeMode<Projected>> Complete for AllOp<Todo, M> {
-    const FETCH: Fetch = Fetch::All;
-}
-
-impl<M: WholeRowMode + ComposeMode<Projected>> Complete for FirstOp<Todo, M> {
-    const FETCH: Fetch = Fetch::First;
-}
-
-/// Carry the user's filters, order and window into a single stamped read.
-pub fn tracked<K: Complete>(
-    tenant: i64,
-    question: &Question<Todo, K>,
-) -> Result<(PhysicalTemplate, Vec<Scalar>), EvalError> {
-    // with_plan imports stages only. The final projection supplies the stamp.
-    let relation = StorageRelation::from_table::<Stored>((), Some(&scope(tenant)))
-        .with_plan(&mapped(question));
-    let output = Stored::plan().select(|s| (s.id, s.title, s.done, s.revision));
-    let (template, values, _) = lower_relation_to_physical(&relation, &output, K::FETCH)?;
-    Ok((template, values))
-}
-
-/// Preserve the user's text projection under the same mandatory scope.
-pub fn text(
-    tenant: i64,
-    question: &Question<Todo, AllOp<String, Projected>>,
-) -> Result<(PhysicalTemplate, Vec<Scalar>), EvalError> {
-    lower_to_physical(Some(&scope(tenant)), &mapped(question), Fetch::All)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use linqr::ir::ExprNode;
-    use linqr::{FromRow, Uuid};
-    use linqr_store::{ProjectionShape, TerminalDemand};
-
-    #[test]
-    fn the_selected_columns_decode_as_one_todo_and_its_revision() {
-        let row = Stored {
-            tenant: 42,
-            revision: 17,
-            title: "Ship".into(),
-            id: TodoId(Uuid::from_u128(91)),
-            done: false,
-        };
-        let (plan, _) = tracked(row.tenant, &Todo::plan().find(row.id)).unwrap();
-        let TerminalDemand::First(ProjectionShape::Exprs(fields)) = &plan.demand else {
-            panic!("find must fetch one stamped row")
-        };
-        let mut values = fields.iter().map(|&id| match plan.node(id) {
-            ExprNode::Field(field) => row.field_scalar(*field),
-            _ => panic!("each output must be a stored column"),
+/// Compare membership by catalog number. Two shelves must refer to the same
+/// inventory. A comparison of independent local copies would need another key.
+pub fn matching(
+    dialect: Dialect,
+    left: Stock,
+    right: Stock,
+) -> Result<(String, Vec<Value>), &'static str> {
+    let input = |binding| Inventory(StorageRelation::from_table::<Item>(binding, None));
+    let (joined, post) = input(left)
+        .join(input(right).on(|a, b| a.id == b.id))
+        .select(|a, _| a.id)
+        .into_parts();
+    let (plan, params, slots) =
+        lower_join_to_physical(joined.tree(), &post, Fetch::All).map_err(|_| "join")?;
+    if !params.is_empty() || slots.len() != 2 {
+        return Err("unexpected join shape");
+    }
+    let mut args = Vec::new();
+    let mut shelf = None;
+    let mut sources = Vec::new();
+    for binding in slots {
+        sources.push(match binding {
+            Stock::Catalog => "SELECT id FROM catalog".to_owned(),
+            Stock::Shelf(None) => return Err("missing shelf"),
+            Stock::Shelf(Some(id)) => {
+                if shelf.replace(id).is_some_and(|other| other != id) {
+                    return Err("different local identities");
+                }
+                args.push(Value::I64(id));
+                let symbol = if dialect == Dialect::Postgres {
+                    "$"
+                } else {
+                    "?"
+                };
+                format!("SELECT id FROM stock WHERE shelf = {symbol}{}", args.len())
+            }
         });
-        let (todo, revision) = <(Todo, i64)>::try_from_row(&mut values).unwrap();
-        assert_eq!(todo.id, row.id);
-        assert_eq!(todo.title, row.title);
-        assert_eq!(todo.done, row.done);
-        assert_eq!(revision, row.revision);
-        assert!(values.next().is_none());
     }
+    let compiled = compile_relational(&plan, dialect, false).map_err(|_| "compile")?;
+    let aliases = ["first_input".to_owned(), "second_input".to_owned()];
+    let body = compiled
+        .render_sql_with_tables(dialect.placeholder_style(), &aliases)
+        .map_err(|_| "render")?;
+    let sql = format!(
+        "WITH first_input AS ({}), second_input AS ({}) SELECT * FROM ({body}) AS hits ORDER BY 1",
+        sources[0], sources[1]
+    );
+    Ok((sql, args))
 }

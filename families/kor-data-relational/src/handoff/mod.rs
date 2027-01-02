@@ -6,7 +6,7 @@ mod fence;
 use std::sync::Arc;
 
 use crate::limit::Bound;
-use crate::mapping::{ARCHIVED, Layout};
+use crate::mapping::{ARCHIVED, Layout, REVISION};
 use crate::{Database, Error, Related, Table};
 use copy::CopyTable;
 use kor_data::{Entity, Record};
@@ -120,10 +120,6 @@ impl Handoff {
         let source = table.effective_layout()?;
         let target = next.effective_layout()?;
         if !Arc::ptr_eq(&table.db.open, &self.from.open)
-            || table.db.owner != self.from.owner
-            || self.from.owner != self.to.owner
-            || source.has_tenant() != self.from.legacy_tenants
-            || source.has_tenant() != target.has_tenant()
             || source.name != target.name
             || self
                 .bindings
@@ -134,23 +130,21 @@ impl Handoff {
         }
         let work = next.work_layout()?;
         let int = ValueType::of(ValueKind::I64, false);
-        let mut types = vec![int; source.offset()];
-        types.extend(T::schema().columns.iter().map(|c| c.value_type()));
+        let mut types: Vec<_> = T::schema().columns.iter().map(|c| c.value_type()).collect();
         // Scope values are exact binary identities. Archive membership is
         // independent of the revision, even on SQLite where both are integers.
         for column in &source.columns[types.len()..] {
-            let kind = if column.name == ARCHIVED {
-                ValueKind::Bool
-            } else {
-                ValueKind::Bytes
+            let kind = match column.name.as_str() {
+                ARCHIVED => ValueKind::Bool,
+                REVISION => ValueKind::I64,
+                _ => ValueKind::Bytes,
             };
             types.push(ValueType::of(kind, false));
         }
         self.copies
             .push(CopyTable::new(source.clone(), target.clone(), types)?);
         if let Some(original) = table.work_layout()? {
-            let mut types = vec![int; usize::from(original.has_tenant())];
-            types.extend([ValueType::of(ValueKind::Str, false), int]);
+            let mut types = vec![ValueType::of(ValueKind::Str, false), int];
             types.extend(
                 T::KEY_FIELDS
                     .iter()

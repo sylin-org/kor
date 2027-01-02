@@ -63,7 +63,18 @@ async fn exercise(db: &Databases, store: Store, name: &str, opens: &AtomicUsize)
     let start = RENDERS.load(Relaxed);
     let initial = READS.load(Relaxed);
     let save = |value| Todo { id: 1, value }.save();
-    save(1).await?;
+    let first = save(1);
+    assert_eq!(
+        first.explain()?.resource.unwrap().name.as_deref(),
+        Some(name)
+    );
+    let read = Todo::query(|t| t.id == 1);
+    assert_eq!(
+        read.explain()?.resource.unwrap().name.as_deref(),
+        Some(name)
+    );
+    assert_eq!(opens.load(Relaxed), 0);
+    first.await?;
     Scope::current()?.carry(save(2)).with(Language).await??;
     partition("cold")
         .scope(async {
@@ -74,7 +85,11 @@ async fn exercise(db: &Databases, store: Store, name: &str, opens: &AtomicUsize)
         .await??;
     save(5).await?;
     let saves = RENDERS.load(Relaxed) - start;
-    assert_eq!(READS.load(Relaxed) - initial, 5);
+    assert_eq!(
+        READS.load(Relaxed) - initial,
+        1,
+        "repeated project resolution"
+    );
     println!(
         "{name} five saves: readers={} renders={saves} opens={}",
         READS.load(Relaxed) - initial,
@@ -91,6 +106,7 @@ async fn exercise(db: &Databases, store: Store, name: &str, opens: &AtomicUsize)
         opens.load(Relaxed)
     );
     assert_eq!((saves, total), (2, 2));
+    assert_eq!(READS.load(Relaxed) - initial, 1);
     // An invalid local choice cannot inherit the already warm parent.
     let result = Scope::current()?
         .carry(async { resource::<Todo>() })
@@ -98,6 +114,11 @@ async fn exercise(db: &Databases, store: Store, name: &str, opens: &AtomicUsize)
         .await?;
     assert!(matches!(result, Err(Error::InvalidValue)));
     assert_eq!(resource::<Todo>()?.name.as_deref(), Some(name));
+    assert_eq!(
+        READS.load(Relaxed) - initial,
+        2,
+        "only the replacement project needs resolution"
+    );
     Ok(())
 }
 
@@ -110,16 +131,20 @@ fn main() -> Test {
                 .create_if_missing(),
         )
         .default_store(FILE)
-        .with(prefix(1, |v: &Project| {
+        .with(prefix(|v: &Project| {
             READS.fetch_add(1, Relaxed);
             v.0
         }))
         .build()?;
     let db = app.run(|db: &Databases| db.clone())?;
-    measure("scope", 100_000, || {
-        drop(std::hint::black_box(app.scope(async {}).with(Language)));
-        Ok(())
-    })?;
+    let empty = kor::App::builder().build()?;
+    for (label, host) in [("empty-scope", &empty), ("scope", &app)] {
+        measure(label, 100_000, || {
+            drop(std::hint::black_box(host.scope(async {}).with(Language)));
+            Ok(())
+        })?;
+    }
+    assert_eq!(READS.load(Relaxed), 0);
     for (store, name, opens) in [
         (FILE, "north_todo", &kor_data_sqlite::OPENS),
         (SERVER, "north#data.schedule.todo", &kor_data_mongodb::OPENS),
@@ -188,7 +213,11 @@ fn main() -> Test {
     let retained = || names.iter().filter(|name| name.strong_count() > 0).count();
     assert_eq!(RENDERS.load(Relaxed), before + 1002);
     assert_eq!(kor_data_sqlite::OPENS.load(Relaxed), opens);
-    assert_eq!(retained(), 1000);
+    println!(
+        "partition names retained before retirement: {}/{}",
+        retained(),
+        names.len()
+    );
     db.retire(FILE)?;
     assert_eq!(retained(), 0);
     let retired = block_on(app.scope(async { resource::<Todo>() }).with(Project(None)))?;

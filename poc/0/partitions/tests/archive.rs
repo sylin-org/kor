@@ -171,7 +171,6 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     assert!(matches!(refused.reason, Error::UnsavedChanges));
     assert_eq!(refused.proposal.subject, "Uncommitted");
     assert_eq!(Ticket::require(id).await?.subject, "B archived");
-    let stale_archive = Ticket::require(id).await?;
     let mut reverted = refused.proposal;
     reverted.subject = "B archived".into();
     let retained = reverted.archive().await?;
@@ -182,7 +181,7 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     );
     assert!(
         matches!(retained.save().await, Err(r) if matches!(r.reason, Error::Conflict)),
-        "upsert wrote a retained record"
+        "saving an archived key should conflict"
     );
     assert!(matches!(retained.insert().await, Err(r) if matches!(r.reason, Error::Conflict)));
 
@@ -269,8 +268,7 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
     })
     .with(Restore)
     .await??;
-    // Earlier copies can overwrite a restored row. Archiving still requires
-    // the caller's fields to match the current contents.
+    // A restored key accepts an ordinary save from an earlier copy.
     stale.subject = "Stale edit".into();
     assert_eq!(
         stale.compare(&staff, |t| t.subject).await?,
@@ -280,9 +278,6 @@ async fn exercise(app: &App, original: Ticket, sessions: &AtomicUsize) -> Test {
         }
     );
     stale.save().await?;
-    assert!(
-        matches!(stale_archive.archive().await, Err(r) if matches!(r.reason, Error::UnsavedChanges))
-    );
     assert_eq!(Ticket::require(id).await?.subject, "Stale edit");
     assert_eq!(live().count().await?, 2);
     Ok(())
@@ -326,23 +321,19 @@ async fn plain_and_retained(db: &Database) -> Test {
         let archived = Todo::require(b.id).await?.archive().await?;
         a.done = true;
         b.done = true;
-        assert!(matches!(
-            transaction(async {
-                a.save().await?;
-                b.save().await?;
-                Ok(())
-            })
-            .await,
-            Err(Error::Conflict)
-        ));
+        let outcome = transaction(async {
+            a.save().await?;
+            b.save().await?;
+            Ok(())
+        })
+        .await;
+        assert!(
+            matches!(outcome, Err(Error::Conflict)),
+            "saving an archived key should conflict, got {outcome:?}"
+        );
         assert!(!Todo::require(a.id).await?.done);
-        let Err(failure) = a.archive().await else {
-            panic!("archived a rolled-back edit")
-        };
-        assert!(matches!(failure.reason, Error::UnsavedChanges));
-        let a = failure.proposal;
-        let mut b = archived.restore().await?;
-        b.done = true;
+        assert!(a.done && b.done, "rollback lost the proposed edits");
+        archived.restore().await?;
         transaction(async {
             a.save().await?;
             b.save().await?;
@@ -355,10 +346,14 @@ async fn plain_and_retained(db: &Database) -> Test {
         b.title = "Revised".into();
         b.save().await?;
         assert_eq!(b.archive().await?.title, "Revised");
-        let third = todo("Keep this").save().await?;
+        let mut third = todo("Keep this").save().await?;
         let id = third.id;
+        third.title = "Unsaved".into();
         third.delete().await.expect("delete bypassed retention");
-        assert!(Todo::find(id).await?.is_none());
+        assert!(
+            Todo::find(id).await?.is_none(),
+            "archive leaked into a live lookup"
+        );
         let row = Todo::archived()
             .find(id)
             .await?

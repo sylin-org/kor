@@ -3,7 +3,7 @@
 
 use super::{Content, Placement, library_key, lookup};
 use crate::{Database, Error, Table, Value};
-use kor_data::{Destination, Error as Refusal, Tenant, blob};
+use kor_data::{Destination, Error as Refusal, blob};
 use kor_storage::Library;
 use linqr::{HasKey, ir::FieldId};
 
@@ -116,7 +116,7 @@ impl Placement {
         if self.named.is_empty() {
             return Ok(self);
         }
-        let sql = lookup(table, db.dialect(), db.legacy_tenants, "library");
+        let sql = lookup(table, db.dialect(), "library");
         let key = key.to_owned();
         let rows = db
             .session(crate::Access::ReadOnly, move |s| s.query(&sql, &key))
@@ -127,7 +127,7 @@ impl Placement {
 }
 
 impl Content {
-    pub(super) async fn choose(&mut self, db: &Database, tenant: Tenant) -> Result<(), Refusal> {
+    pub(super) async fn choose(&mut self, db: &Database) -> Result<(), Refusal> {
         for field in &mut self.fields {
             let place = &field.place;
             if !place.accepts_names() {
@@ -138,11 +138,7 @@ impl Content {
                 field.place = place.bound_to(&place.select(request)?.1);
             } else {
                 // The blob identity resolves its own bytes even after a default changes.
-                let key = place.key(
-                    db.dialect(),
-                    db.legacy_tenants.then_some(tenant),
-                    field.value.version(),
-                );
+                let key = place.key(db.dialect(), field.value.version());
                 let recorded = place.clone().recorded(db, &self.layout.name, &key).await?;
                 if let Some(name) = field.value.destination().or(self.explicit)
                     && place.select(Some(name))?.1.identity()

@@ -21,7 +21,7 @@ pub struct Module {
     #[cfg(feature = "watch")]
     pub(crate) reactions: Vec<crate::Listener>,
     pub(crate) metadata: Option<Box<crate::inventory::Metadata>>,
-    pub(crate) facts: Vec<crate::scope::Fact>,
+    pub(crate) facts: Option<std::sync::Arc<Vec<crate::scope::Fact>>>,
     children: Vec<Declaration>,
     pub(crate) config: crate::settings::Config,
     pub(super) requirements: Vec<crate::compose::Requirement>,

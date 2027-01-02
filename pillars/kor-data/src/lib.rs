@@ -7,8 +7,10 @@ mod batch;
 pub mod blob;
 mod container;
 mod databases;
+mod explain;
 mod limit;
 mod operation;
+pub use explain::{Action, Explanation};
 #[cfg(feature = "watch")]
 mod outcomes;
 #[cfg(feature = "store")]
@@ -35,7 +37,8 @@ mod watch;
 pub use blob::{Blob, Destination};
 pub use container::{Container, PartitionScope, partition, unpartitioned, uses_containers, with};
 pub use databases::{
-    Database, DatabaseLocation, Databases, Model, Resource, manage, module, resource, source,
+    Adapters, Database, DatabaseLocation, Databases, Model, Resource, adapters, manage, module,
+    resource,
 };
 pub use kor::Entity;
 pub use limit::{CountLimit, LimitError, Reference};
@@ -44,11 +47,11 @@ pub use query::Records;
 pub use reaction::{Pending, Reaction, Transition, on_enter, on_exit, while_matching};
 #[cfg(feature = "guard")]
 pub use record::Conflict;
-pub use record::{Error, FindMany, Record, Refused, Tenant};
+pub use record::{Error, FindMany, Record, Refused, WithinSelection};
 use record::{Row, fetch};
 pub use resource::{NamePart, Position, ResourcePart, prefix, suffix};
 pub use retention::{Retention, RetentionAction, retains};
-pub use route::{Placement, Store, Stores, uses_named_stores};
+pub use route::{DATABASE, Store, Stores, uses_named_stores};
 #[cfg(feature = "watch")]
 pub use watch::WatchQuery;
 
@@ -66,7 +69,7 @@ pub trait Manage {
     /// Supply a fallback for named stores across models.
     fn default_store(self, name: Store) -> Self;
 
-    /// Approve named sources and the application's placement for a model.
+    /// Offer named sources and an optional model preference.
     fn stores<T: Entity>(self, stores: Stores<T>) -> Self;
 
     /// Combine the model's rules with visible `Policy<T>` contributions once, before any work runs.

@@ -19,9 +19,6 @@ const CATALOG: &str = "paintings";
 fn gallery() -> Test {
     block_on(async {
         let db = p1_relational::postgres();
-        // The vector comparison reuses an artwork ID across legacy tenants.
-        #[cfg(feature = "vector")]
-        let db = db.with_legacy_tenants();
         extension(&db, false).await?;
         records(&db, 1).await?;
         extension(&db, false).await?;

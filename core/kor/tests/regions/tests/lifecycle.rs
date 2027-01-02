@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::task::{Context, Poll, Wake, Waker};
 
-use accounting::inbox::{self, Inbox, Journal, Tenant};
+use accounting::inbox::{self, Inbox, Journal, Reader};
 use accounting::{Clock, TLS, TlsVerify};
 use kor::{App, Capability, LinqSource, Phase, Plan, Readiness, Scope, Setting};
 use regional_host::RetryEnabled;
@@ -58,7 +58,7 @@ fn state(plan: &Plan, path: &str) -> Capability {
 
 async fn request(plan: &Plan, name: &str, clock: u64) -> io::Result<Inbox> {
     let check = || {
-        assert_eq!(Scope::get::<Tenant>().unwrap().0, name);
+        assert_eq!(Scope::get::<Reader>().unwrap().0, name);
         assert_eq!(Scope::get::<Clock>().unwrap().0, clock);
     };
     check();
@@ -82,7 +82,7 @@ fn check_journal(journal: &Journal, clock: u64, path: &[usize]) {
         ]
     );
     for entry in entries {
-        assert_eq!(entry.tenant, None, "{entry:?}");
+        assert_eq!(entry.reader, None, "{entry:?}");
         assert_eq!(entry.clock, clock);
         assert_eq!(entry.office, "accounting");
         assert_eq!(entry.path, path);
@@ -125,14 +125,14 @@ fn private_listener_stays_with_its_installation_when_the_first_caller_cancels()
     let mut first = Task::new(
         suite
             .scope(request(&suite, "A", 99))
-            .with(Tenant("A"))
+            .with(Reader("A"))
             .with(Clock(99)),
     );
-    let mut second = Task::new(suite.scope(request(&suite, "B", 42)).with(Tenant("B")));
+    let mut second = Task::new(suite.scope(request(&suite, "B", 42)).with(Reader("B")));
     let mut other = Task::new(
         standalone
             .scope(request(&standalone, "C", 7))
-            .with(Tenant("C")),
+            .with(Reader("C")),
     );
     assert!(first.tick().is_pending());
     assert!(other.tick().is_pending());
@@ -171,7 +171,7 @@ fn private_listener_stays_with_its_installation_when_the_first_caller_cancels()
     Task::new(
         suite
             .scope(async move { drop(surviving) })
-            .with(Tenant("B")),
+            .with(Reader("B")),
     )
     .finish()?;
     assert_eq!(state(&suite, AR).phase, Some(Phase::Closing));
@@ -210,7 +210,7 @@ fn a_sibling_can_watch_accounting_without_borrowing_the_callers_scope() -> Resul
     let report = |action: &'static str| {
         let send = send.clone();
         move |row: &Capability| {
-            assert!(Scope::get::<Tenant>().is_err());
+            assert!(Scope::get::<Reader>().is_err());
             assert_eq!(Scope::get::<Clock>().unwrap().0, 99);
             send.send((action, row.clone())).unwrap();
         }
@@ -240,7 +240,7 @@ fn a_sibling_can_watch_accounting_without_borrowing_the_callers_scope() -> Resul
     app.start()?;
     let connection = Task::new(
         app.scope(request(&app, "B", 7))
-            .with(Tenant("B"))
+            .with(Reader("B"))
             .with(Clock(7)),
     )
     .finish()??;
@@ -272,7 +272,7 @@ fn a_sibling_can_watch_accounting_without_borrowing_the_callers_scope() -> Resul
 
 #[cfg(feature = "watch")]
 #[test]
-fn a_tenant_can_watch_the_inbox_for_one_operation() -> Result<(), Box<dyn Error>> {
+fn a_reader_can_watch_the_inbox_for_one_operation() -> Result<(), Box<dyn Error>> {
     const AR: &str = "accounting/receivables";
     let mut app = inbox::select(
         App::builder()
@@ -287,7 +287,7 @@ fn a_tenant_can_watch_the_inbox_for_one_operation() -> Result<(), Box<dyn Error>
     let report = |action: &'static str| {
         let send = send.clone();
         move |row: &Capability| {
-            assert_eq!(Scope::get::<Tenant>().unwrap().0, "observer");
+            assert_eq!(Scope::get::<Reader>().unwrap().0, "observer");
             assert_eq!(Scope::get::<Clock>().unwrap().0, 99);
             send.send((action, row.clone())).unwrap();
         }
@@ -297,7 +297,7 @@ fn a_tenant_can_watch_the_inbox_for_one_operation() -> Result<(), Box<dyn Error>
         ready.when(report("offer")).otherwise(report("withdraw"));
         let connection = app
             .scope(request(&app, "reader", 7))
-            .with(Tenant("reader"))
+            .with(Reader("reader"))
             .with(Clock(7))
             .await??;
         let offered = state(&app, AR);
@@ -310,7 +310,7 @@ fn a_tenant_can_watch_the_inbox_for_one_operation() -> Result<(), Box<dyn Error>
     };
     Task::new(
         app.scope(operation)
-            .with(Tenant("observer"))
+            .with(Reader("observer"))
             .with(Clock(99)),
     )
     .finish()??;
@@ -360,7 +360,7 @@ fn the_host_can_time_a_private_feed_outage_on_its_own_clock() -> Result<(), Box<
     let stalled = inbox::outages(&app).for_at_least(grace);
     let operation = async {
         stalled.when(move |edge| {
-            assert_eq!(Scope::get::<Tenant>().unwrap().0, "support");
+            assert_eq!(Scope::get::<Reader>().unwrap().0, "support");
             send.send(edge.consumer_path.clone()).unwrap();
         });
         intake.pause_intake();
@@ -371,7 +371,7 @@ fn the_host_can_time_a_private_feed_outage_on_its_own_clock() -> Result<(), Box<
     };
     Task::new(
         app.scope(operation)
-            .with(Tenant("support"))
+            .with(Reader("support"))
             .with(time.clone()),
     )
     .finish()??;

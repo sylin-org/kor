@@ -2,11 +2,12 @@
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
-use kor::{App, prelude::*};
-use kor_data::{Conflict, Error, Manage, Record, Tenant};
+use kor::prelude::*;
+use kor_data::{Conflict, Error, Manage, Record};
 use kor_data_relational::Database;
 use linqr::entity::ColumnDef;
 use linqr::guard::{AccessDecision, ColumnUsage, Guard, GuardContributor, GuardedError, Permit};
+use p1_records::{Account, Translation, accounts, translation};
 use std::num::NonZeroUsize;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -15,9 +16,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(contract(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -25,26 +24,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
-}
-
-#[entity]
-struct Translation {
-    #[key]
-    article: i64,
-    title: String,
-    #[key]
-    language: String,
-    published: bool,
-}
-
-fn translation(article: i64, language: &str, title: &str, published: bool) -> Translation {
-    Translation {
-        article,
-        language: language.into(),
-        title: title.into(),
-        published,
-    }
+    block_on(contract(p1_relational::postgres()))
 }
 
 #[test]
@@ -102,10 +82,14 @@ async fn contract(db: Database) -> Test {
         ),
     ] {
         let table = source.named_table::<Translation>(name)?;
-        table.ensure().await?;
-        let app = App::builder().store(table).build()?;
-        app.scope(translation(3, "en", "Other tenant", true).save())
-            .with(Tenant(2))
+        let table = std::sync::Arc::new(table);
+        let app = accounts::<Translation>()
+            .store_shared(table.clone())
+            .build()?;
+        app.scope(table.ensure()).await??;
+        p1_records::delete_translation(&app).await?;
+        app.scope(translation(3, "en", "Other account", true).save())
+            .with(Account("west"))
             .await??;
         app.scope(async {
             translation(1, "en", "Hello", true).save().await?;
@@ -126,7 +110,7 @@ async fn contract(db: Database) -> Test {
             ];
             let mut rows: Vec<Option<Translation>> =
                 Translation::find_many(keys).under(&published).await?;
-            // Missing, unpublished and other-tenant rows each keep their slot.
+            // Missing, unpublished and other-account rows each keep their slot.
             let [
                 Some(first),
                 None,

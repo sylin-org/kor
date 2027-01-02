@@ -5,7 +5,7 @@ mod observe;
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant, transaction};
+use kor_data::{Error, Manage, Record, transaction};
 use kor_data_relational::{Database, Table};
 use linqr::FirstRow;
 use observe::Reads;
@@ -17,7 +17,6 @@ use std::{env, fs};
 type Test = Result<(), Box<dyn std::error::Error>>;
 const ORIGINAL: &[u8] = b"original\0\xff";
 const REPLACEMENT: &[u8] = b"replaced\xff\0";
-const TENANT: Tenant = Tenant(19);
 
 #[test]
 fn restart() -> Test {
@@ -27,13 +26,13 @@ fn restart() -> Test {
         #[cfg(feature = "sqlite")]
         block_on(run(
             &phase,
-            p1_relational::sqlite(&root).with_legacy_tenants(),
+            p1_relational::sqlite(&root),
             &root.join("sqlite"),
         ))?;
         #[cfg(feature = "postgres")]
         block_on(run(
             &phase,
-            p1_relational::postgres().with_legacy_tenants(),
+            p1_relational::postgres(),
             &root.join("postgres"),
         ))?;
         fs::write(root.join(phase), [])?;
@@ -76,17 +75,12 @@ async fn run(phase: &str, db: Database, _directory: &Path) -> Test {
                 .named_table::<Document>("file_docs")?
                 .external(|d| d.content, files.clone())?;
             let app = App::builder().store(external).build()?;
-            let row = app
-                .scope(Document::records().first())
-                .with(TENANT)
-                .await??
-                .unwrap();
+            let row = app.scope(Document::records().first()).await??.unwrap();
             let refused = app
                 .scope(transaction(async {
                     row.save().await?;
                     Ok(())
                 }))
-                .with(TENANT)
                 .await?;
             assert!(matches!(refused, Err(Error::SplitTransaction)));
             let other = kor_storage_file::open(_directory.join("other")).await?;
@@ -205,7 +199,6 @@ async fn exercise(phase: &str, table: Table<Document>, reads: &Reads) -> Test {
         }
         Test::Ok(())
     })
-    .with(TENANT)
     .await?
 }
 
@@ -223,7 +216,6 @@ async fn wrong_binding(table: Table<Document>) -> Test {
         assert!(row.save().await.is_err());
         Test::Ok(())
     })
-    .with(TENANT)
     .await?
 }
 
@@ -234,17 +226,12 @@ async fn scoped_copy(db: &Database) -> Test {
     let reads = Reads::default();
     let original = reads.database(db).named_table::<Document>("inline_docs")?;
     let source = App::builder().store(original).build()?;
-    let row = source
-        .scope(Document::records().first())
-        .with(TENANT)
-        .await??
-        .unwrap();
+    let row = source.scope(Document::records().first()).await??.unwrap();
     let saved = source
         .scope(transaction(async {
             row.save().await?;
             Ok(())
         }))
-        .with(TENANT)
         .await??;
     assert_eq!(saved, kor_data::Outcome::Committed(()));
     reads.expect(0);

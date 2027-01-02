@@ -67,11 +67,7 @@ impl CopyTable {
             fields(layout),
             quote(&layout.name)
         );
-        let revision = layout
-            .columns
-            .iter()
-            .position(|c| c.name == REVISION)
-            .ok_or(Error::Schema)?;
+        let revision = layout.columns.iter().position(|c| c.name == REVISION);
         let mut rows = Vec::new();
         for row in session.query(&sql, &[])? {
             if row.len() != self.types.len() {
@@ -82,7 +78,7 @@ impl CopyTable {
                 .zip(&self.types)
                 .map(|(v, ty)| scalar(v, *ty, dialect).map_err(|_| Error::InvalidValue))
                 .collect::<Result<Vec<_>, _>>()?;
-            if !matches!(values[revision], Scalar::I64(n) if n > 0) {
+            if revision.is_some_and(|i| !matches!(values[i], Scalar::I64(n) if n > 0)) {
                 return Err(Error::InvalidValue);
             }
             rows.push(values);
@@ -98,7 +94,7 @@ impl CopyTable {
     ) -> Result<(), Error> {
         self.to.verify(session)?;
         let table = quote(&self.to.name);
-        let probe = format!("SELECT {} FROM {table} LIMIT 1", quote(REVISION));
+        let probe = format!("SELECT CAST(1 AS BIGINT) FROM {table} LIMIT 1");
         if !session.query(&probe, &[])?.is_empty() {
             return Err(Error::Mismatch);
         }

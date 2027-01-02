@@ -6,7 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-p1-domain.workspace = true
 linqr.workspace = true
 linqr-store = { version = "=0.4.2", default-features = false, features = ["sql"] }
 

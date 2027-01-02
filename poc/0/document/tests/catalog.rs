@@ -11,7 +11,8 @@ use mongodb::{
     sync::Client,
 };
 use p1_domain::Todo;
-use p1_records::{Customer, task};
+use p1_records::{Customer, accounts, task};
+use std::sync::Arc;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -83,26 +84,30 @@ fn removing_a_required_index_or_validator_closes_the_binding() -> Test {
     let client = Client::with_uri_str(std::env::var("KOR_TEST_MONGODB")?)?;
     let db = from_client(client.clone(), "drift");
     let native = client.database("drift");
-    let customers = db.named_collection::<Customer>("customers")?;
-    block_on(customers.ensure())?;
-    let app = App::builder().store(customers).build()?;
+    let customers = Arc::new(db.collection::<Customer>()?);
+    let app = accounts::<Customer>()
+        .store_shared(customers.clone())
+        .build()?;
+    block_on(app.scope(customers.ensure()))??;
+    block_on(app.scope(customers.verify()))??;
     let collection = native.collection::<Document>("customers");
     let email = collection
         .list_indexes()
         .run()?
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .find(|idx| idx.keys.contains_key("right.email"))
+        .find(|idx| idx.keys.contains_key("email"))
         .unwrap();
+    assert_eq!(email.keys, doc! {"__kor_scope_account": 1, "email": 1});
     collection
         .drop_index(email.options.unwrap().name.unwrap())
         .run()?;
     assert_eq!(
-        block_on(db.named_collection::<Customer>("customers")?.verify()),
+        block_on(app.scope(customers.verify()))?,
         Err(ProviderError::Schema)
     );
     assert_eq!(
-        block_on(db.named_collection::<Customer>("customers")?.ensure()),
+        block_on(app.scope(customers.ensure()))?,
         Err(ProviderError::Schema)
     );
     let proposal = kor::new!(Customer {

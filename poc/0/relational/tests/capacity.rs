@@ -3,9 +3,10 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Outcome, Record, Tenant, transaction};
+use kor_data::{Error, Manage, Outcome, Record, transaction};
 use kor_data_relational::Database;
 use linqr::{Under, guard::Permit};
+use p1_records::{Account, account, accounts};
 use p1_staffing::{Agent, AgentId, Ticket, staffing};
 use std::sync::Barrier;
 
@@ -15,9 +16,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(contract(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -25,16 +24,23 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres()))
 }
 
 async fn host(db: &Database) -> Result<App, Box<dyn std::error::Error>> {
     let roster = db
         .named_table::<Agent>("staff_agents")?
         .related(db.named_table::<Ticket>("staff_tickets")?, staffing()?)?;
-    roster.ensure().await?;
     let (agents, tickets) = roster.into_tables();
-    Ok(App::builder().store(agents).store(tickets).build()?)
+    let agents = std::sync::Arc::new(agents);
+    let tickets = std::sync::Arc::new(tickets);
+    let app = accounts::<Agent>()
+        .with(account::<Ticket>())
+        .store_shared(agents.clone())
+        .store_shared(tickets.clone())
+        .build()?;
+    app.scope(agents.ensure_related(&tickets)).await??;
+    Ok(app)
 }
 
 fn agent(name: &str) -> Agent {
@@ -55,24 +61,24 @@ fn ticket(subject: &str, owner: AgentId) -> Ticket {
 
 async fn contract(db: Database) -> Test {
     let app = host(&db).await?;
-    tenants(&app).await?;
+    isolated_accounts(&app).await?;
     app.scope(assignments()).await??;
     let other = host(&db).await?;
     race(&app, &other).await?;
     transaction_race(&app, &other).await
 }
 
-async fn tenants(app: &App) -> Test {
+async fn isolated_accounts(app: &App) -> Test {
     let owner = agent("Sam");
     let work = ticket("First", owner.id);
-    app.scope(owner.save()).with(Tenant(1)).await??;
-    app.scope(work.save()).with(Tenant(1)).await??;
+    app.scope(owner.save()).with(Account("east")).await??;
+    app.scope(work.save()).with(Account("east")).await??;
 
     app.scope(async {
         let mut resolved = work.duplicate();
         resolved.subject = "Second".into();
         resolved.assigned = false;
-        // Even a resolved ticket needs its referenced agent in this tenant.
+        // Even a resolved ticket needs its referenced agent in this account.
         let refused = resolved.save().await.err().unwrap();
         assert!(matches!(refused.reason, Error::Rejected(_)));
         assert!(Ticket::find(work.id).await?.is_none());
@@ -83,11 +89,11 @@ async fn tenants(app: &App) -> Test {
         assert_eq!(Ticket::require(work.id).await?.subject, "Second");
         Test::Ok(())
     })
-    .with(Tenant(2))
+    .with(Account("west"))
     .await??;
     assert_eq!(
         app.scope(Ticket::require(work.id))
-            .with(Tenant(1))
+            .with(Account("east"))
             .await??
             .subject,
         "First"

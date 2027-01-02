@@ -63,7 +63,7 @@ async fn drain(source: Database, destination: Database) -> Test {
         (writer, row)
     });
 
-    // The upsert returned revision two, but an independent reader still sees one.
+    // The edit has reached the database but remains uncommitted.
     let release = ready.recv_timeout(WAIT)?;
     assert_eq!(old.scope(Todo::require(id)).await??.title, "Original");
     let statement = match source.dialect() {
@@ -86,11 +86,6 @@ async fn drain(source: Database, destination: Database) -> Test {
     let moved = host(&destination)?.scope(Todo::require(id)).await??;
     assert_eq!(moved.title, "Last edit");
     assert!(moved.done);
-    let revisions = destination
-        .run(|s| s.query("SELECT __kor_revision FROM drain_todos", &[]))
-        .await?;
-    assert_eq!(revisions, [vec![Value::I64(2)]]);
-
     edited.title = "Too late".into();
     assert!(matches!(
         writer.scope(edited.save()).await?.err().unwrap().reason,
@@ -117,17 +112,7 @@ struct Observed {
 
 impl Session for Observed {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error> {
-        let rows = self.real.query(sql, params)?;
-        if let Checkpoint::Edit(updated) = &self.point
-            && sql.starts_with("INSERT INTO \"drain_todos\" ")
-            && sql.contains(" ON CONFLICT ")
-            && rows == [vec![Value::I64(2)]]
-        {
-            let (release, wait) = mpsc::channel();
-            updated.send(release).unwrap();
-            wait.recv_timeout(WAIT).unwrap();
-        }
-        Ok(rows)
+        self.real.query(sql, params)
     }
 
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, Error> {
@@ -138,7 +123,16 @@ impl Session for Observed {
         {
             release.send(()).unwrap();
         }
-        self.real.execute(sql, params)
+        let count = self.real.execute(sql, params)?;
+        if let Checkpoint::Edit(updated) = &self.point
+            && sql.starts_with(r#"INSERT INTO "drain_todos" "#)
+            && params.contains(&Value::Text("Last edit".into()))
+        {
+            let (release, wait) = mpsc::channel();
+            updated.send(release).unwrap();
+            wait.recv_timeout(WAIT).unwrap();
+        }
+        Ok(count)
     }
 
     fn columns(&mut self, table: &str) -> Result<Vec<Column>, Error> {

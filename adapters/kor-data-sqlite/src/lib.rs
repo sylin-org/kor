@@ -24,6 +24,10 @@ pub fn module() -> Adapter<Database> {
         }
         Ok(sqlite(path))
     })
+    .default_address(|| {
+        let binary = std::env::current_exe().ok()?;
+        Some(format!("{}.sqlite", binary.file_stem()?.to_str()?))
+    })
     .read_ahead()
     .locations(
         "sqlite",
@@ -51,7 +55,7 @@ pub fn module() -> Adapter<Database> {
 pub fn sqlite(path: impl Into<PathBuf>) -> Database {
     let path = path.into();
     // Resolve once, before any worker opens a connection. A later change
-    // of working directory must not send a tracked edit to another file.
+    // of working directory must not redirect a write to another file.
     let path = if path.as_os_str().is_empty() || path.as_os_str() == ":memory:" {
         Err(Error::Unsupported)
     } else {

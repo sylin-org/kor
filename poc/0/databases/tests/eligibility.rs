@@ -62,7 +62,7 @@ async fn seed(dir: &Path) -> Test {
         .run(|s| {
             s.execute(
                 "WITH RECURSIVE ids(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM ids WHERE i < 40)
-                 INSERT INTO folders (__kor_revision, id, parent) SELECT 7, i, i FROM ids",
+                 INSERT INTO folders (id, parent) SELECT i, i FROM ids",
                 &[],
             )
         })
@@ -72,17 +72,12 @@ async fn seed(dir: &Path) -> Test {
 
 async fn stored(dir: &Path, store: Store) -> Test<Vec<Vec<Value>>> {
     Ok(sqlite(dir.join(store.name()))
-        .run(|s| {
-            s.query(
-                "SELECT id, parent, __kor_revision FROM folders ORDER BY id",
-                &[],
-            )
-        })
+        .run(|s| s.query("SELECT id, parent FROM folders ORDER BY id", &[]))
         .await?)
 }
 
-fn row(id: i64, parent: i64, revision: i64) -> Vec<Value> {
-    vec![Value::I64(id), Value::I64(parent), Value::I64(revision)]
+fn row(id: i64, parent: i64) -> Vec<Value> {
+    vec![Value::I64(id), Value::I64(parent)]
 }
 
 #[test]
@@ -117,10 +112,10 @@ fn one_insert_respects_both_the_provider_and_the_solution_ceiling() -> Test {
             assert!(matches!(stopped.reason, Error::Conflict));
             assert_eq!(stopped.uncertain, 0);
             assert_eq!(stopped.confirmed, confirmed, "budgets {budgets:?}");
-            let mut expected: Vec<_> = (1..=confirmed as i64).map(|id| row(id, id, 1)).collect();
-            expected.push(row(34, 900, 1));
+            let mut expected: Vec<_> = (1..=confirmed as i64).map(|id| row(id, id)).collect();
+            expected.push(row(34, 900));
             assert_eq!(stored(dir.path(), COLD).await?, expected);
-            let originals: Vec<_> = (0..=40).map(|id| row(id, id, 7)).collect();
+            let originals: Vec<_> = (0..=40).map(|id| row(id, id)).collect();
             assert_eq!(stored(dir.path(), HOME).await?, originals);
             Test::Ok(())
         }))??;
@@ -129,7 +124,7 @@ fn one_insert_respects_both_the_provider_and_the_solution_ceiling() -> Test {
 }
 
 #[test]
-fn grouped_saves_use_the_destination_revision_and_respect_the_model_policy() -> Test {
+fn copying_a_selection_replaces_by_key_and_checks_the_destination_rules() -> Test {
     let dir = p1_relational::scratch()?;
     let app = host(dir.path(), &[10])?;
     block_on(app.scope(async {
@@ -154,7 +149,7 @@ fn grouped_saves_use_the_destination_revision_and_respect_the_model_policy() -> 
             .unwrap_err();
         assert!(matches!(denied.reason, Error::Rejected(codes) if codes == ["parent"]));
         assert_eq!((denied.confirmed, denied.uncertain), (0, 0));
-        assert_eq!(stored(dir.path(), COLD).await?, [row(1, 90, 1)]);
+        assert_eq!(stored(dir.path(), COLD).await?, [row(1, 90)]);
 
         let copy = || {
             Folder::query(|p| p.id > 0 && p.id < 4)
@@ -164,29 +159,9 @@ fn grouped_saves_use_the_destination_revision_and_respect_the_model_policy() -> 
                 .with(COLD)
         };
         assert_eq!(copy().await?, 3);
-        // Replacement increments the existing revision. Recreation and a
-        // new key use the seed advanced by deletion, never the source's 7.
         assert_eq!(
             stored(dir.path(), COLD).await?,
-            [row(1, 1, 2), row(2, 2, 3), row(3, 3, 3)]
-        );
-
-        // An exhausted revision suppresses one RETURNING row. Neither of
-        // the other two replacements may survive a refused group.
-        sqlite(dir.path().join(COLD.name()))
-            .run(|s| {
-                s.execute(
-                    "UPDATE folders SET __kor_revision=?1 WHERE id=2",
-                    &[Value::I64(i64::MAX)],
-                )
-            })
-            .await?;
-        let stopped = copy().await.unwrap_err();
-        assert!(matches!(stopped.reason, Error::InvalidValue));
-        assert_eq!((stopped.confirmed, stopped.uncertain), (0, 0));
-        assert_eq!(
-            stored(dir.path(), COLD).await?,
-            [row(1, 1, 2), row(2, 2, i64::MAX), row(3, 3, 3)]
+            [row(1, 1), row(2, 2), row(3, 3)]
         );
         Test::Ok(())
     }))?
@@ -205,17 +180,13 @@ fn a_later_input_cannot_supply_a_missing_parent() -> Test {
             .transaction(|s| {
                 s.execute("DROP TABLE folders", &[])?;
                 s.execute(
-                    "CREATE TABLE folders (__kor_revision INTEGER NOT NULL,
-                    id INTEGER NOT NULL PRIMARY KEY,
+                    "CREATE TABLE folders (id INTEGER NOT NULL PRIMARY KEY,
                     parent INTEGER NOT NULL REFERENCES folders(id)) STRICT",
                     &[],
                 )?;
                 // SQLite checks this constraint at statement end. One VALUES list
                 // accepts the same child-first input that two statements reject.
-                assert_eq!(
-                    s.execute("INSERT INTO folders VALUES (1,1,2),(1,2,2)", &[])?,
-                    2
-                );
+                assert_eq!(s.execute("INSERT INTO folders VALUES (1,2),(2,2)", &[])?, 2);
                 s.execute("DELETE FROM folders", &[])?;
                 Ok(())
             })
@@ -237,10 +208,7 @@ fn a_later_input_cannot_supply_a_missing_parent() -> Test {
             .with(COLD)
             .await?;
         assert_eq!(accepted, 2);
-        assert_eq!(
-            stored(dir.path(), COLD).await?,
-            [row(1, 2, 1), row(2, 2, 1)]
-        );
+        assert_eq!(stored(dir.path(), COLD).await?, [row(1, 2), row(2, 2)]);
         Test::Ok(())
     }))?
 }
@@ -257,8 +225,7 @@ fn a_schema_can_explicitly_defer_a_reference_until_commit() -> Test {
             .transaction(|s| {
                 s.execute("DROP TABLE folders", &[])?;
                 s.execute(
-                    "CREATE TABLE folders (__kor_revision INTEGER NOT NULL,
-                id INTEGER NOT NULL PRIMARY KEY,
+                    "CREATE TABLE folders (id INTEGER NOT NULL PRIMARY KEY,
                 parent INTEGER NOT NULL REFERENCES folders(id)
                     DEFERRABLE INITIALLY DEFERRED) STRICT",
                     &[],
@@ -276,17 +243,14 @@ fn a_schema_can_explicitly_defer_a_reference_until_commit() -> Test {
         // The declared check is per commit. With individual commits the
         // parent is still absent when the first transaction tries to finish.
         let refused = kor::Scope::current()?
-            .carry(copy().into_future())
+            .carry(copy())
             .with(GroupLimit(NonZeroUsize::MIN))
             .await?
             .unwrap_err();
         assert_eq!((refused.confirmed, refused.uncertain), (0, 0));
         assert!(stored(dir.path(), COLD).await?.is_empty());
         assert_eq!(copy().await?, 2);
-        assert_eq!(
-            stored(dir.path(), COLD).await?,
-            [row(1, 2, 1), row(2, 2, 1)]
-        );
+        assert_eq!(stored(dir.path(), COLD).await?, [row(1, 2), row(2, 2)]);
         Test::Ok(())
     }))?
 }

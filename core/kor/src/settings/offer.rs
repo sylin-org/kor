@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::panic::Location;
 use std::sync::Arc;
 
-use super::{Deployment, Setting, SettingError, SettingSource};
-use crate::{AppBuilder, Module};
+use super::{Deployment, Resolved, Setting, SettingError, SettingSource};
+use crate::{AppBuilder, Module, Scope, ScopeInput};
 
 type Value = Arc<dyn Any + Send + Sync>;
 type Site = &'static Location<'static>;
@@ -78,7 +78,61 @@ impl AppBuilder {
     }
 }
 
+/// A scoped contribution to an existing typed setting.
+#[must_use]
+pub struct SettingOverride {
+    pub(crate) target: TypeId,
+    pub(crate) key: &'static str,
+    pub(crate) read: ScopeInput<Option<Value>>,
+}
+
+impl SettingOverride {
+    /// Re-read a changing input whenever the setting is used.
+    pub fn live(mut self) -> Self {
+        self.read = self.read.live();
+        self
+    }
+}
+
+impl<T: Any + Send + Sync> Setting<T> {
+    /// Supply a scoped choice. An omitted value keeps the host's setting.
+    pub fn from<I: Any + Send + Sync, V: Into<T>>(
+        self,
+        select: impl Fn(&I) -> Option<V> + Send + Sync + 'static,
+    ) -> SettingOverride {
+        SettingOverride {
+            target: TypeId::of::<T>(),
+            key: self.key,
+            read: ScopeInput::new(move |input: &I| {
+                select(input).map(|v| Arc::new(v.into()) as Value)
+            }),
+        }
+    }
+
+    /// Resolve this public setting in the running host. Debug output omits the value.
+    pub fn current(&self) -> Result<Resolved<Arc<T>>, SettingError> {
+        let key = self.key;
+        let scope = Scope::current().map_err(|_| SettingError::Missing { key })?;
+        let mut choices = scope
+            .root_facts()
+            .iter()
+            .filter_map(|f| f.downcast_ref::<InstalledSetting>())
+            .filter(|choice| choice.key == key && choice.value.is::<T>());
+        let setting = choices.next().ok_or(SettingError::Missing { key })?;
+        if choices.next().is_some() {
+            return Err(SettingError::Conflict { key });
+        }
+        let (value, source) = setting.in_scope(&scope);
+        Ok(Resolved {
+            key,
+            source,
+            value: value.downcast().expect("checked setting type"),
+        })
+    }
+}
+
 pub(crate) struct InstalledSetting {
+    pub(crate) supplier: Option<(usize, ScopeInput<Option<Value>>)>,
     pub(crate) value: Value,
     pub(crate) key: &'static str,
     pub(crate) source: SettingSource,
@@ -96,6 +150,7 @@ impl SettingOffer {
         for scope in scopes {
             if let Some((value, site)) = scope.pins.get(&(self.id, key)) {
                 return Ok(InstalledSetting {
+                    supplier: None,
                     value: value.clone(),
                     key,
                     source: SettingSource::Application,
@@ -114,10 +169,23 @@ impl SettingOffer {
             (self.value.clone(), SettingSource::Convention)
         };
         Ok(InstalledSetting {
+            supplier: None,
             value,
             key,
             source,
             pinned_at: self.pinned_at,
         })
+    }
+}
+
+impl InstalledSetting {
+    pub(crate) fn in_scope(&self, scope: &Scope) -> (Value, SettingSource) {
+        if let Some((id, read)) = &self.supplier
+            && let Ok(choice) = read.in_scope(scope)
+            && let Some(value) = choice.as_ref()
+        {
+            return (value.clone(), SettingSource::Contributor { id: *id });
+        }
+        (self.value.clone(), self.source)
     }
 }

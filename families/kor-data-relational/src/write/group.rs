@@ -1,6 +1,6 @@
 //! Share one checked contract across ordinary inserts or replacements.
 
-use super::{Group, Intent, Operation, Partition, Prepared, Proposal, revision, statement};
+use super::{Group, Intent, Operation, Partition, Prepared, Proposal, statement};
 use crate::{Dialect, Error, Session, Table, Value};
 use linqr::HasKey;
 use std::{num::NonZeroUsize, sync::Arc};
@@ -78,7 +78,7 @@ fn prepare<T: HasKey>(
         if !std::ptr::eq(policy, other) {
             return Err(kor_data::Error::Incompatible);
         }
-        rest.push(table.parameters(&first.layout, partition, values)?);
+        rest.push(table.parameters(partition, values)?);
     }
     Ok((first, rest))
 }
@@ -100,24 +100,12 @@ fn insert(
     rest: Vec<Vec<Value>>,
     dialect: Dialect,
 ) -> Result<(), Error> {
-    // SQLite applies ON CONFLICT once per VALUES row. Repeated keys
-    // must still advance the revision on every replacement.
     let count = rest.len() + 1;
-    let stamp = first.layout.offset() - 1;
     first.params.reserve(first.params.len() * rest.len());
-    for mut params in rest {
-        params[stamp] = first.params[stamp].clone();
-        first.params.extend(params);
-    }
+    first.params.extend(rest.into_iter().flatten());
     let sql = statement(&first.layout, first.intent, dialect, count);
-    let rows = session.query(&sql, &first.params)?;
-    // A guarded replacement at the revision limit yields no row.
-    // RETURNING order is immaterial, but every stamp must be valid.
-    if rows.len() != count {
+    if session.execute(&sql, &first.params)? != count as u64 {
         return Err(Error::InvalidValue);
-    }
-    for row in &rows {
-        revision(row)?;
     }
     Ok(())
 }

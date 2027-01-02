@@ -2,7 +2,7 @@
 
 [Law nine](../../VISION.md#open-decisions-in-practice) · [Capability graph](capability-graph.md#from-availability-to-an-operation) · [Who decides?](ownership.md)
 
-This page describes the target for independent contributors. Prelude has [configured databases](../../pillars/kor-data/README.md#use-the-database-i-added) and [partitioning](../../pillars/kor-data/README.md#choose-a-partition) in progress. The current code needs verification. Scoped settings from other contributors, a tenant registry and History are design examples.
+Prelude exercises [configured databases](../../pillars/kor-data/README.md#use-the-database-i-added), [partitioning](../../pillars/kor-data/README.md#choose-a-partition), [settings](../../core/kor/README.md#let-a-contributor-supply-a-scoped-value) and a [contributor-owned registry](../../poc/0/registry/README.md). History and the reporting example below illustrate possible extensions.
 
 ## Start with a personal application
 
@@ -10,7 +10,7 @@ This page describes the target for independent contributors. Prelude has [config
 todo.save().await?;
 ```
 
-The goal is a useful first save with no configuration when the environment can supply every decision. In the current [MongoDB example](../../poc/0/document/tests/discovery.rs), discovery finds a direct adapter dependency. The host still declares a managed model, supplies a connection and database, and allows creation. Provider discovery alone does not make storage available.
+With SQLite the [first save](../../poc/0/databases/tests/isolation.rs) can use a conventional location. In the [MongoDB example](../../poc/0/document/tests/discovery.rs), discovery finds a direct adapter dependency. The host still declares a managed model, supplies a connection and database, and allows creation. Discovery alone opens no connection.
 
 An ordinary save creates or replaces a live value under its key in the executing scope. Add a second database and the owner can choose the default. Add [Tenancy](tenancy.md) in the solution and a verified session can choose a resource. An independent History contributor might copy the previous value to an archive partition. The baseline application should stay unchanged.
 
@@ -34,7 +34,7 @@ Make every applicable path use those decisions. Assemble stable declarations onc
 
 ## Supply an ordinary setting in scope
 
-**The target lets any contributor supply a setting for the work it handles.** Most supply none. Their authors have nothing to declare or implement for settings they leave alone. The capability that consumes a setting owns its meaning, type, validation and convention. The caller needs no configuration file.
+**KoR lets any contributor supply a setting for the work it handles.** Most supply none. Their authors have nothing to declare or implement for settings they leave alone. The capability that consumes a setting owns its meaning, type, validation and convention. The caller needs no configuration file.
 
 Consider a single-user application with no login or tenant registry. A query asks for a sales report. A CQRS contributor selects the reporting model for that query. A load balancer picks a healthy endpoint serving that model and supplies `data.database.connectionString` for the operation. Data opens the connection as usual. A command still uses its writer.
 
@@ -47,7 +47,7 @@ A contributor describes which settings it can supply. Applications have no decla
 * Read related settings from the same environment before acquiring a resource. Concurrent callers can use different values. Never rewrite the host's deployment snapshot or capture the first caller's settings in a shared constructor.
 * Report the source that actually supplied each value in the [ordinary log](#where-did-this-setting-come-from).
 
-The proposed design combines [typed settings](../../core/kor/README.md#resolve-a-setting) with [execution scope](../../core/kor/README.md#run-work-in-context). The [foundation review](../plans/foundation.md#open-decisions-across-the-foundation) calls for a runtime proof with independent contributors.
+The [scoped setting contract](../../core/kor/README.md#let-a-contributor-supply-a-scoped-value) binds a typed override to an existing offer in the assembly catalog. [Independent print settings](../../core/kor/tests/scope.rs) exercise the runtime choice. Data accepts a [scoped store](../../pillars/kor-data/README.md#contribute-a-destination-or-a-name) from a scoped allocation. The reporting and balancing examples above describe possible contributors.
 
 ### Where did this setting come from?
 
@@ -77,12 +77,12 @@ A host can [choose a default](../../pillars/kor-data/README.md#use-the-database-
 
 1. **Discover providers.** The [conventional launcher](../../core/kor/README.md#choose-what-participates) takes active direct dependencies as intent. An embedder can select the same contributors explicitly. A private transitive driver cannot displace a direct choice. Discovering an adapter describes what it can do without establishing connections.
 2. **Describe resources.** A provider can describe the settings, validation, capabilities, credential references and provisioning options it understands. An owner can use configuration, a CLI or an optional dashboard to list and add named resources of installed kinds while the host is running. Two MongoDB URLs create two resources of one kind. Installing a SQL Server adapter would add a different set of settings. No central form needs a case for every provider.
-3. **Resolve the operation where it runs.** A new save uses the current destination, including when the value was [read elsewhere](scope-and-destinations.md#where-the-ticket-came-from-and-where-it-goes). Changing a default can affect the next save. It leaves an existing allocation, an active transaction and the stored data in place. Honor required placement and an explicit compatible request. Data can then consider contextual preferences and model and host defaults. Explain a missing, forbidden or incompatible explicit selection.
-4. **Elect a conventional default.** If still open, Data must be able to choose even among several eligible providers. Use a documented, reproducible rule. A baseline to test is direct choices before inherited fallbacks, then declared provider priority and stable provider ID. Allow the owner to override the result. Within a provider, use its designated default or only eligible instance. If two independent databases remain indistinguishable in intent, ask the owner to name one. Sorting connection strings cannot supply that intent.
+3. **Resolve the operation where it runs.** A save uses its current destination, even if the value was [read elsewhere](scope-and-destinations.md#where-the-ticket-came-from-and-where-it-goes). Use an explicit address first. Otherwise consult the effective setting, model preference, host default and convention in that order. A selected name that cannot be used fails. Changing a default leaves stored data where it is.
+4. **Elect a conventional default.** If still open, Data must be able to choose even among several eligible providers. At startup Data considers declared provider priority and stable provider ID after explicit choices. Adding a location at runtime leaves an existing default unchanged. Allow the owner to override the result. Within a provider, use its designated default or only eligible instance. If two independent databases remain indistinguishable in intent, ask the owner to name one. Sorting connection strings cannot supply that intent.
 5. **Acquire on use.** Validate fixed choices as early as possible. Validate an added resource before offering it, and reject a bad change without disturbing current users. Bind a consistent view of the inventory and grants for an operation. Drain retired handles safely. Adding a driver, changing a default or restarting a host must never silently move existing data. Reassign durable data only through a verified handoff.
 6. **Let the adapter prepare storage.** An owner can [ask for availability](../../pillars/kor-data/README.md#make-storage-available) before the first request. Data resolves the same address a save would use. The family supplies its mapping and contract. The adapter knows which native operations can establish them under the location's grant. Verification on its own must leave missing storage missing. An unavailable resource, a conflicting schema and permission to create a new one are three different facts.
 
-**First-use target.** With a single SQLite dependency, a program named `notes.exe` should be able to save to `notes.sqlite` with no settings file, model registration call or creation flag. The adapter prepares missing storage by default. An owner can supply another location or require existing storage. Opening an incompatible or unavailable database is a different outcome from discovering an empty location. The [current host experiment](../../poc/0/databases/README.md) still supplies the model, filename and creation choice.
+**First use.** The [SQLite host](../../poc/0/databases/README.md) prepares `notes.sqlite` for `notes.exe` without a settings file, location or creation flag. It still declares its managed models. Explicit locations have their own creation choice. A connection failure never starts a second selection.
 
 An installation can stay fixed while its resources change. The resource owner can keep that inventory locally. A single-user app needs no mutable directory. Changing the executable to support a new kind of provider is a different operation from adding another instance of a known kind.
 
@@ -119,7 +119,7 @@ A [save in another partition](scope-and-destinations.md#put-this-ticket-in-the-a
 
 **Names belong to the framework.** Data and its families should expose their naming defaults to independent contributors and compose applicable inputs for every table, collection and index. Provisioning, reads, writes, verification, audits, migration and retirement must address the same objects. An adapter supplies native operations and validates the result against provider limits. Report incompatible fixed mappings or collisions before use. Never truncate two names to the same identifier.
 
-[Container mapping](../../pillars/kor-data/src/container.rs) currently combines some names and discriminators. The [pgvector adapter](../../adapters/kor-data-pgvector/src/lib.rs) still constructs its own table names. Its [family](../../families/kor-data-vector/src/lib.rs) still accepts a tenant coordinate and refuses additional mappings. Prove the same naming contribution reaches all these operations before treating this design as implemented.
+[Container mapping](../../pillars/kor-data/src/container.rs) combines names and discriminators. [Search](../../poc/0/search/src/index.rs) takes the resolved resource into the [vector family](../../families/kor-data-vector/src/lib.rs). The [pgvector adapter](../../adapters/kor-data-pgvector/src/lib.rs) receives a physical identifier. An independent fixed space refuses a mapping it cannot distinguish.
 
 ### A second contributor should inherit the first
 

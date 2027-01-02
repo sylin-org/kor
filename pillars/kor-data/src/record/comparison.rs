@@ -49,7 +49,7 @@ where
     };
 
     let read = T::records().under(permit).ask(&question);
-    let answer = scope.carry(read.into_future()).with(original.clone()).await;
+    let answer = scope.carry(read).with(original.clone()).await;
     // The live binding or a guard's context may change during I/O.
     if !current::<T>().is_ok_and(|now| now.same_binding(&original))
         || question.under(permit).is_err()
@@ -60,8 +60,7 @@ where
         Ok(Ok(Some(current))) => Ok(Conflict::Compared { proposed, current }),
         Ok(Err(GuardedError::Source(
             Error::RouteChanged
-            | Error::Unavailable
-            | Error::StoreDenied
+            | Error::NotFound
             | Error::Scope(_)
             | Error::NoSource
             | Error::UnknownStore(_)

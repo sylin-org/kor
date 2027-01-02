@@ -88,7 +88,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Cargo.toml -p p2-placement --all-features
 ```
 
-Run each test command with `cargo +1.89.0 test` as well. [Reused IDs](tests/versions.rs) exercise equal-length content collisions, duplicate inserts and a reference from another partition in the compatibility fixture.
+Run each test command with `cargo +1.89.0 test` as well. [Reused IDs](tests/versions.rs) exercise equal-length content collisions, duplicate inserts and a reference from another table, `copy_target`.
 
 ## Interrupt the save or move
 

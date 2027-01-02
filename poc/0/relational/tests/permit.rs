@@ -2,13 +2,14 @@
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
-use kor::{App, prelude::*};
-use kor_data::{Manage, Record, Tenant};
+use kor::prelude::*;
+use kor_data::{Manage, Record};
 use kor_data_relational::Database;
 use linqr::{
     Under,
     guard::{Guard, GuardedError, Permit},
 };
+use p1_records::{Account, accounts};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -16,9 +17,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(contract(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -26,7 +25,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres()))
 }
 
 #[linqr::guard]
@@ -48,10 +47,11 @@ fn issue(id: i64, title: &str, assigned: bool) -> Issue {
 
 async fn contract(db: Database) -> Test {
     let table = db.table::<Issue>()?;
-    table.ensure().await?;
-    let app = App::builder().store(table).build()?;
+    let table = std::sync::Arc::new(table);
+    let app = accounts::<Issue>().store_shared(table.clone()).build()?;
+    app.scope(table.ensure()).await??;
     app.scope(issue(0, "A", true).save())
-        .with(Tenant(2))
+        .with(Account("west"))
         .await??;
     app.scope(async {
         issue(1, "B", false).save().await?;

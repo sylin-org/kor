@@ -68,12 +68,6 @@ fn postgres() -> Test {
 }
 
 async fn contract(db: Database, other: Database) -> Test {
-    assert!(matches!(
-        db.clone()
-            .with_legacy_tenants()
-            .tables(Country::reference::<Address>(|a| a.country)?.shared_parent()),
-        Err(SqlError::Incompatible)
-    ));
     let app = host(&db, SchemaChange::Created).await?;
     let local = db.tables(Country::reference::<Address>(|a| a.country)?)?;
     assert_eq!(
@@ -84,7 +78,7 @@ async fn contract(db: Database, other: Database) -> Test {
     let team = Directory::new([("Pat", "East"), ("Pat", "West")]);
     let east = team.membership("Pat", "East").unwrap();
     let west = team.membership("Pat", "West").unwrap();
-    let tenant = Account("A".into());
+    let account = Account("A".into());
     let brazil = Country {
         code: "BR".into(),
         name: "Brasil".into(),
@@ -98,7 +92,7 @@ async fn contract(db: Database, other: Database) -> Test {
     let Err(refused) = app
         .scope(missing.save())
         .with(east.clone())
-        .with(tenant.clone())
+        .with(account.clone())
         .await?
     else {
         panic!("created an address without a country")
@@ -112,20 +106,20 @@ async fn contract(db: Database, other: Database) -> Test {
             Ok((address().save().await?, brazil.save().await?))
         }))
         .with(east.clone())
-        .with(tenant.clone())
+        .with(account.clone())
         .await??
     else {
         panic!("catalogue creation rolled back")
     };
     first.country = "XX".into();
     assert!(matches!(
-        app.scope(first.save()).with(east.clone()).with(tenant.clone()).await?,
+        app.scope(first.save()).with(east.clone()).with(account.clone()).await?,
         Err(Refused { reason: Error::Rejected(c), .. }) if c == ["missing_parent"]
     ));
     // The same address ID is local. The target is visible with no member at all.
     app.scope(address().save())
         .with(west.clone())
-        .with(tenant.clone())
+        .with(account.clone())
         .await??;
     assert_eq!(app.scope(Country::require("BR")).await??.name, "Brasil");
     assert!(matches!(
@@ -145,7 +139,7 @@ async fn contract(db: Database, other: Database) -> Test {
         Test::Ok(())
     })
     .with(east.clone())
-    .with(tenant.clone())
+    .with(account.clone())
     .await??;
 
     app.scope(async {
@@ -162,7 +156,7 @@ async fn contract(db: Database, other: Database) -> Test {
         Test::Ok(())
     })
     .with(west)
-    .with(tenant.clone())
+    .with(account.clone())
     .await??;
     let parent = next.scope(Country::require("BR")).await??;
     next.scope(parent.delete()).await??;
@@ -178,7 +172,7 @@ async fn contract(db: Database, other: Database) -> Test {
         Test::Ok(())
     })
     .with(east)
-    .with(tenant)
+    .with(account)
     .with(p1_archive::InspectArchive)
     .with(Restore)
     .await??;

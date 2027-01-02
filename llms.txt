@@ -4,7 +4,7 @@ KoR is a general-purpose Rust meta-framework in Prelude. The deliverable is what
 
 ## Start here
 
-- [Agent guidance](AGENTS.md) and [ten founding laws](VISION.md#ten-founding-laws) set the design standard.
+- [Agent guidance](AGENTS.md) and [founding laws](VISION.md#founding-laws) set the design standard.
 - [Who decides?](docs/architecture/ownership.md) follows an author’s request through contributors, families and adapters.
 - [Application experience](README.md) and [support walkthrough](docs/guides/support.md) separate examples from proposed capabilities.
 - [Contributor guide](CONTRIBUTING.md) covers boundaries and verification. [Security](SECURITY.md) explains private reporting.

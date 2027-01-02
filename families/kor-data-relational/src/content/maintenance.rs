@@ -2,7 +2,7 @@
 //! tables or databases share a public library. The exclusive guard spans
 //! the committed inventory and the sweep, never the other way around.
 
-use super::{Placement, owner_match};
+use super::Placement;
 use crate::{
     Database, Dialect, Error, Session, Table, Value, contract,
     mapping::{Layout, quote, slot},
@@ -81,7 +81,7 @@ impl Placement {
 
 impl<T: HasKey> Table<T> {
     /// Reclaim unused objects in this table's private partitions. This
-    /// administrative operation sees all tenants and leaves public files alone.
+    /// administrative operation covers the whole table and leaves public files alone.
     pub async fn reclaim(&self) -> Result<usize, Error>
     where
         T: kor_data::Entity,
@@ -230,12 +230,12 @@ fn retire(
     let sql = format!(
         "UPDATE {} AS c SET size=-1 WHERE c.field={} AND c.library={} \
          AND c.size>=0 AND c.payload IS NULL AND NOT EXISTS \
-         (SELECT 1 FROM {} AS m WHERE {})",
+         (SELECT 1 FROM {} AS m WHERE m.{}=c.version)",
         quote(content),
         slot(dialect, 0),
         slot(dialect, 1),
         quote(&model.name),
-        owner_match(model, &place.field)
+        quote(&place.field)
     );
     s.execute(
         &sql,

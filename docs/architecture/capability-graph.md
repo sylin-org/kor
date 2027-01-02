@@ -6,7 +6,37 @@ A bot can watch for a peer becoming reachable. A command-line tool can ask which
 
 The [ninth law](#from-availability-to-an-operation) asks who can change a decision and which other authors inherit it. The [eighth law](../../VISION.md#make-intent-executable-in-practice) asks whether the call says what the author means. The [seventh](../../VISION.md#demand-driven-activation-in-practice) asks what should start and when it should stop. The [December 31 review](../study/2026-12-31-intent/README.md) records earlier first impressions.
 
-This graph traces who supplies a decision and which operations use it. [Core](../../core/kor/README.md) covers composition, execution, ownership and inspection. [Foundation](../plans/foundation.md), the [prototype](../plans/prototype.md) and the [delivery plan](../plans/delivery.md) record the experiments. Data and Media are changing. Links to source and tests below describe the work in progress. They do not establish that today's checkout passes those tests.
+This graph traces who supplies a decision and which operations use it. [Core](../../core/kor/README.md) covers composition, execution, ownership and inspection. [Foundation](../plans/foundation.md), the [prototype](../plans/prototype.md) and the [delivery plan](../plans/delivery.md) record the experiments. Use the [realignment gates](../plans/realignment.md) to distinguish the verified paths from planned work.
+
+**Under review.** [One query, with or without a predicate](../study/one-query.md) asks whether removing the caller’s filter can leave the rest of the chain unchanged. Collection, streaming and observation consume the same selection wherever the provider supports them.
+
+## When a contributor hosts an application
+
+A contributor can consume the same capabilities it offers to another host. A registry needs Data before it can decide where a customer’s Data belongs. Give the registry an independent root and the cycle disappears.
+
+```text
+owner settings → control App → ordinary registry repositories
+                                     ↓
+identity + membership → contributor resolves an assignment
+                                     ↓
+customer App → session facts → ordinary Data, AI, Media or Storage
+                                     ↓
+                             family → native adapter
+```
+
+The link between the roots is the contributor’s decision. Neither root inherits the other’s ambient scope. `Module::local` controls which declarations another module can see. [App scope](../../core/kor/src/scope.rs) establishes where work runs. A contributor that only needs local declarations can stay in one root.
+
+| Connector | Question for an independent author | Delivery |
+| --- | --- | --- |
+| Plain values, rules and bound questions | Can I reuse the same question without losing its input, grant or window? | R0, R2 |
+| Recursive installation and assembly | Can I bring dependencies and offer a capability through the same public contracts? | R0 |
+| Optional work and removal | Which declaration needs a physical column, a counter, or retention after delete? | [R0.1](../plans/realignment.md#r01--prove-what-disappears) |
+| Inventory and scope | Who supplied this effective value at the last context change? | [R1 scoped settings](../../core/kor/README.md#let-a-contributor-supply-a-scoped-value) |
+| Contributed dimensions | Which native inputs must change and which remain global? | [R2 slot bindings](../../poc/0/questions/README.md) and [delivery](../plans/realignment.md#r2-review) |
+| Configuration as a capability | Can another author supply the same choice at sign-in or for one job? | [Effective choices](configuration.md) and [R3](../plans/realignment.md#r3-review) |
+| Lazy operations | Can I inspect the same choice that execution will use without starting I/O? | [R1 operation inspection](../../pillars/kor-data/README.md#inspect-an-operation-before-it-runs) |
+
+The [realignment reviews](../plans/realignment.md) follow these dependencies. A contributor can also consume the graph. The [registry](../../poc/0/registry/README.md) uses a second application root. [Training](../../poc/0/rehearsal/README.md) composes independently with the same product.
 
 ## From availability to an operation
 
@@ -33,6 +63,7 @@ flowchart TD
     Inventory -.-> Contributors
     Contributors -.->|Applicable facts| Facts
     Baseline["F2 · conventions and optional deployment settings"] --> Settings["Effective settings for this scope"]
+    Control["Optional control plane · operator choices"] -.-> Contributors
     Contributors -.->|Supplied values| Settings
     Settings --> Choose
     Facts --> Choose
@@ -47,7 +78,7 @@ flowchart TD
 
 Core defines typed settings and carries the environment for each operation. A load balancer can choose an endpoint for one operation. A CQRS contributor can select a read model for a query. Neither needs a login. The receiving capability reads its usual settings. In this design the resolver [logs the source](open-decisions.md#where-did-this-setting-come-from) when the choice is known. Bootstrap can describe possible overrides before a session exists.
 
-In a solution that opts into [Tenancy](tenancy.md#data-reads-its-ordinary-settings), the solution's independent control plane holds memberships, grants and allocations. Tenancy verifies membership before admitting the work and supplies the session's settings through the same path. Later choices stay within that allocation.
+In a solution that opts into [Tenancy](tenancy.md#data-reads-its-ordinary-settings), the solution’s independent control plane holds memberships and grants. Tenancy verifies membership at admission and supplies ordinary session settings. An explicit address belongs to the requesting author. A database connection establishes no customer identity.
 
 Each capability resolves its own choices. An image operation can go straight to Media. A History contributor can use Data's partitioning and inherit the original scope. Neither needs a common routing service. An allocation can also determine which deployment accepts a request. No request needs to provision the whole inventory.
 
@@ -69,9 +100,9 @@ These three lines ask for a plain `Ticket` and a save. They need a configured wr
 
 | Capability | What to trace | Where work remains |
 | --- | --- | --- |
-| Entity and provider choice | [Direct dependencies](../../poc/0/databases/README.md) can offer adapters. A host manages the model and supplies a database. | Test an ordinary first save with zero configuration. Honor explicit choices and explain incompatible ones. |
-| Contributions in scope | [Data mapping](../../pillars/kor-data/src/container.rs) combines name components and optional discriminators. [Branches](../../poc/0/branches/src/lib.rs) uses the same facts for an attachment directory. | Let a solution add [Tenancy at sign-in](tenancy.md) with no application changes. Remove remaining assumptions about tenants from ordinary operations. |
-| Data operations | [Reads and writes](../../pillars/kor-data/src/record.rs) use the executing scope. [Administration](../../pillars/kor-data/README.md#make-storage-available) needs the same mapping. | Test every applicable contribution through provision, verify, query, write, audit and transfer. [Vector](capability-families.md#one-provider-can-have-several-adapters) still bypasses the naming decisions. |
+| Entity and provider choice | [Direct dependencies](../../poc/0/databases/README.md) offer adapters. SQLite supplies an executable-based default. | The host still declares the managed model. |
+| Contributions in scope | [Data mapping](../../pillars/kor-data/src/container.rs) combines names and optional discriminators. A [session](../../poc/0/registry/tests/registry.rs) supplies settings. | [Removal](../../poc/0/databases/tests/isolation.rs) restores the original application choices. |
+| Data operations | [Reads and writes](../../pillars/kor-data/src/record.rs) use the executing scope. [Administration](../../pillars/kor-data/README.md#make-storage-available) needs the same mapping. | Test every applicable contribution through provision, verify, query, write, audit and transfer. Exercise the same resource through [vector ranking](capability-families.md#one-provider-can-have-several-adapters). |
 | Publication | A [named view](../../poc/0/relational/tests/tickets.rs) can select a triage answer. | [Serving](../study/serving.md) is proposed. Let a team publish the resource or just a view and an action. Each channel can use the operation directly. |
 
 The arrows show the intended dependencies. Dashed edges represent optional work. A local application can save without a listener, published resource or control plane.
@@ -309,7 +340,7 @@ Optional behavior has its own dependencies.
 * A [durable reaction](../../poc/0/relational/tests/reactions.rs) can ask the writer to record work alongside a change. A [live queue](../../poc/0/live/README.md) can refresh on demand without a worker. Each has an independent owner. A [preview example](../../poc/0/previews/src/lib.rs) chooses to check the requested image before attaching a derivative. Other authors can keep derivatives by their source image ID.
 * [Managed binary content](../../pillars/kor-data/src/blob.rs) can defer reading bytes until the caller needs them. A [gallery preference](../../poc/0/marketing/src/lib.rs) and [recording archive](../../poc/0/sound/tests/inspection/archive.rs) can both use the public choice of destination. A caller's explicit choice wins. A contributor can supply a preference and the host a fallback. Reject an unavailable explicit destination.
 * [External storage](../study/value-placement.md) introduces independent ownership. A failed catalog write can leave stored bytes behind. Cleanup requires evidence about all remaining references. A checksum can detect a damaged object. Keeping an immutable identity and deciding how long to retain the object are separate responsibilities.
-* [Vector search](../../families/kor-data-vector/src/lib.rs) needs a space, a comparison and eligible candidates. Data can reopen ranked IDs in the applicable scope. The [pgvector naming gap](capability-families.md#one-provider-can-have-several-adapters) limits this composition today. Two PostgreSQL bindings can share a server and still use independent transactions.
+* [Vector search](../../families/kor-data-vector/src/lib.rs) needs a space, a comparison and eligible candidates. Data can reopen ranked IDs in the applicable scope. The [vector family](capability-families.md#one-provider-can-have-several-adapters) supplies the physical name. A fixed comparison space cannot follow dynamic mappings. Two PostgreSQL bindings can share a server and still use independent transactions.
 * [Caption search](../plans/prototype.md#p6d-local-inference-evidence) combines an image description with a text embedding. The application chooses which text to index and when. A well-formed model reply can still misdescribe the image.
 
 ## App establishes the root scope

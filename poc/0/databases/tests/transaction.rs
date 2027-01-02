@@ -254,38 +254,3 @@ fn one_transaction_does_not_open_a_second_database() -> Test {
     dir.close()?;
     Ok(())
 }
-
-#[test]
-fn saves_follow_the_current_partition_without_an_implicit_edit_condition() -> Test {
-    let dir = p1_relational::scratch()?;
-    let path = dir.path().join("ordinary.sqlite");
-    let app = kor::app!(using = [manage::<Letter>()])?
-        .with(Database::new("sqlite", path.to_string_lossy().into_owned()).create_if_missing())
-        .build()?;
-    block_on(app.scope(async {
-        let original: Letter = letter(42).save().await?;
-        let mut first: Letter = Letter::require(42).await?;
-        let mut second: Letter = Letter::query(|l| l.id == 42).first().await?.unwrap();
-        first.title = "First".into();
-        first.save().await?;
-        second.title = "Second".into();
-        second
-            .save()
-            .await
-            .expect("ordinary save demanded an old revision");
-        assert_eq!(Letter::require(42).await?.title, "Second");
-        with(partition("archive"), async {
-            original.save().await?;
-            Ok(())
-        })
-        .await?;
-        assert_eq!(
-            with(partition("archive"), Letter::require(42)).await?.title,
-            "Open"
-        );
-        assert_eq!(Letter::require(42).await?.title, "Second");
-        Test::Ok(())
-    }))??;
-    dir.close()?;
-    Ok(())
-}

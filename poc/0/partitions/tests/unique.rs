@@ -27,9 +27,9 @@ fn postgres() -> Test {
 
 #[entity]
 struct Card {
-    #[unique]
+    #[unique("account")]
     id: i64,
-    #[unique]
+    #[unique("account")]
     email: String,
 }
 

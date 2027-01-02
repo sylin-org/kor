@@ -8,11 +8,11 @@ use kor::{
     prelude::*,
 };
 use kor_data::{
-    Database, Error, Outcome, Record, Store, WriteOutcome, WriteStatus, WriteUnit, Writes, atomic,
-    manage,
+    Database, Error, Outcome, Record, Store, WriteOutcome, WriteStatus, WriteUnit, Writes,
+    adapters, atomic, manage, on_enter,
     provider::{
         Adapter, Cursor, Database as Provider, Group, Intent, Observation, Partition, Proposal,
-        Read, ReadScope, Selection, Write,
+        Read, ReadScope, Write,
     },
     records,
 };
@@ -53,7 +53,7 @@ impl<T: Entity> Read<T> for Binding<T> {
     fn read(
         &self,
         scope: &ReadScope<'_, T>,
-        question: &dyn Selection<T>,
+        question: &kor::linqr::ir::LogicalPlan<T>,
         fetch: Fetch,
         whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
@@ -63,7 +63,7 @@ impl<T: Entity> Read<T> for Binding<T> {
     fn scan(
         &self,
         scope: &ReadScope<'_, T>,
-        question: &dyn Selection<T>,
+        question: &kor::linqr::ir::LogicalPlan<T>,
         whole: bool,
     ) -> Result<Cursor, Error> {
         let rows = self.0.scan(scope, question, whole)?;
@@ -106,6 +106,27 @@ impl<T: Entity> Write<T> for Binding<T> {
             })
         }))
     }
+}
+
+#[test]
+fn an_adapter_must_opt_in_to_durable_work_before_provisioning()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = p1_relational::scratch()?;
+    let file = dir.path().join("unsupported.sqlite");
+    let providers = adapters(kor_data_sqlite::module()).and(Adapter::new("export", 1, |s| {
+        Ok(Export(sqlite(s.address())))
+    }));
+    let mut parcels = manage::<Parcel>();
+    parcels.accept(&providers);
+    let app = parcels
+        .install(App::builder().with(Module::from(providers)))
+        .with(on_enter("dispatch", Parcel::rule(|p| p.id > 0)))
+        .with(Database::new("export", file.to_string_lossy()).create_if_missing())
+        .build()?;
+    let result = block_on(app.scope(Parcel { id: 1 }.save()))?;
+    assert!(matches!(result, Err(e) if matches!(e.reason, Error::Incompatible)));
+    assert!(!file.exists());
+    Ok(())
 }
 
 #[test]

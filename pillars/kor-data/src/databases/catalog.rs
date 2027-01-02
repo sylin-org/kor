@@ -1,15 +1,15 @@
 //! An owner can inspect a location without acquiring a record or requesting a
 //! member's identity. Keep these inputs out of the scope used for live reads.
-use super::{Databases, Instance, Model};
+use super::{Databases, Instance, Managed};
 use crate::provider::{Catalog, Partition};
-use crate::route::{Sources, decide, requested};
+use crate::route::Sources;
 use crate::{Entity, Error, Store, container, rules};
 use kor::Scope;
 use linqr::policy::Policy;
 use std::sync::Arc;
 
 impl<T: Entity> Sources<T> {
-    fn configured(&self) -> Result<&Model<T>, Error> {
+    fn configured(&self) -> Result<&Managed<T>, Error> {
         match self {
             Self::Configured(model) => Ok(model),
             _ => Err(Error::NoSource),
@@ -64,31 +64,21 @@ impl DatabaseLocation<'_> {
     fn bind<T: Entity>(
         &self,
         instance: &Instance,
-        model: &Model<T>,
+        managed: &Managed<T>,
     ) -> Result<(Arc<dyn Catalog<T>>, Partition), Error> {
         let configured = Scope::get::<super::Configured>().map_err(Error::Scope)?;
         let host = &configured.0;
         if !Arc::ptr_eq(&host.inventory, &self.db.inventory) {
             return Err(Error::Incompatible);
         }
-        let request = requested(host.allocation.as_ref(), Some(self.store.clone()))?;
-        let shape = if self.keys.is_empty() && model.place.is_none() {
-            let mut shape = Partition::declared::<T>()?.ok_or(Error::IncompleteCoverage)?;
-            if let Some((axis, value)) = &instance.owner {
-                shape.assign(axis, value)?;
-            }
-            shape
+        let shape = if self.keys.is_empty() {
+            Partition::declared::<T>()?.ok_or(Error::IncompleteCoverage)?
         } else {
             let mut keys = self.keys.clone();
             keys.sort_unstable_by_key(|(name, _)| *name);
-            let mut partition = container::explicit::<T>(keys)?;
-            decide(model.place.as_deref(), &partition, request)?;
-            if let Some((axis, value)) = &instance.owner {
-                partition.dedicate(axis, value)?;
-            }
-            partition.shape()
+            container::explicit::<T>(keys)?.shape()
         };
-        let source = model.source(instance, &shape)?;
+        let source = managed.source(instance, &shape)?;
         let destination = source.database.as_ref().ok_or(Error::NoSource)?;
         let catalog = (destination.catalog)()?;
         Ok((catalog, shape))
@@ -104,6 +94,17 @@ impl DatabaseLocation<'_> {
     pub async fn verify<T: Entity>(&self) -> Result<(), Error> {
         let instance = self.db.inventory.read().unwrap().get(&self.store)?;
         self.check::<T>(&instance).await
+    }
+
+    /// Inspect durable work on this mapping without provisioning it or claiming a request.
+    pub async fn pending<T: Entity>(&self) -> Result<Vec<crate::Pending<T::Key>>, Error>
+    where
+        T::Key: linqr::FromRow,
+    {
+        let instance = self.db.inventory.read().unwrap().get(&self.store)?;
+        let sources = Scope::get::<Sources<T>>().map_err(Error::Scope)?;
+        let (catalog, _) = self.bind(&instance, sources.configured()?)?;
+        catalog.pending().await
     }
 
     /// Ask the adapter to prepare this mapping under the location's grant,

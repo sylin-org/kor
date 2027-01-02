@@ -8,7 +8,7 @@ use kor_data::{
 };
 use linqr::policy::Policy;
 
-use crate::mapping::{Layout, TENANT, quote, slot};
+use crate::mapping::{Layout, quote, slot};
 use crate::{Database, Dialect, Error, SchemaChange, Session, Table, Value, contract};
 
 /// Two tables and the reference that connects them.
@@ -121,10 +121,7 @@ impl<P: Record> Table<P> {
         rule: impl Into<Reference<P, C>>,
     ) -> Result<Related<P, C>, Error> {
         let rule = rule.into();
-        if (rule.is_shared() && (self.layout.has_tenant() || self.db.owner.is_some()))
-            || !Arc::ptr_eq(&self.db.open, &children.db.open)
-            || self.db.owner != children.db.owner
-            || self.layout.has_tenant() != children.layout.has_tenant()
+        if !Arc::ptr_eq(&self.db.open, &children.db.open)
             || self.name().eq_ignore_ascii_case(children.name())
             || self.limit.is_some()
             || children.limit.is_some()
@@ -262,18 +259,16 @@ impl Bound {
         rule: &Reference<P, C>,
     ) -> Result<Self, Error> {
         let dialect = p.db.dialect;
-        let key = p.layout.offset() + usize::from(P::KEY_FIELDS[0].0);
-        let owner = c.layout.offset() + usize::from(rule.owner().0);
+        let key = usize::from(P::KEY_FIELDS[0].0);
+        let owner = usize::from(rule.owner().0);
         let mut dependencies = vec![owner];
         let count = if let Some((rows, capacity)) = rule.count_limit() {
             let (chunks, values) = contract::predicate(rows, dialect)?;
-            rows.visit_columns(false, |field, _| {
-                dependencies.push(c.layout.offset() + usize::from(field.0))
-            });
+            rows.visit_columns(false, |field, _| dependencies.push(usize::from(field.0)));
             dependencies.sort_unstable();
             dependencies.dedup();
             Some(Count {
-                capacity: p.layout.offset() + usize::from(capacity.0),
+                capacity: usize::from(capacity.0),
                 predicate: chunks.render(dialect.capabilities().placeholder_style),
                 values,
             })
@@ -337,7 +332,7 @@ impl Bound {
             return Ok(self.clone());
         }
         fn axes<'a>(base: &Layout, layout: &'a Layout) -> Result<&'a [crate::Column], Error> {
-            if layout.name != base.name || layout.has_tenant() != base.has_tenant() {
+            if layout.name != base.name {
                 return Err(Error::Incompatible);
             }
             let end = layout.columns.len() - usize::from(layout.retained());
@@ -383,10 +378,19 @@ impl Bound {
         params: &[Value],
         intent: Intent,
     ) -> Result<Option<Value>, Error> {
+        if intent == Intent::Delete {
+            // A child leaving a set cannot raise its count. The parent's
+            // single business key follows any physical coordinates.
+            return if layout.name == self.parent.name {
+                params.last().cloned().map(Some).ok_or(Error::InvalidValue)
+            } else {
+                Ok(None)
+            };
+        }
         let (owner, fields) = if layout.name == self.parent.name {
             match &self.count {
                 Some(count) => (self.key, std::slice::from_ref(&count.capacity)),
-                None if matches!(intent, Intent::Delete | Intent::Archive) => {
+                None if intent == Intent::Archive => {
                     return Ok(Some(params[self.key].clone()));
                 }
                 None => return Ok(None),
@@ -489,14 +493,6 @@ impl Bound {
                 filter.push_str(&format!(" AND {column} = {binding}"));
             }
         };
-        if self.parent.has_tenant() {
-            coordinate(
-                quote(TENANT),
-                focus
-                    .as_ref()
-                    .map(|(scope, _, _)| Value::I64(scope.tenant.unwrap_or_default().0)),
-            );
-        }
         let retention = if let Some((scope, key, retention)) = focus {
             // Only the declared target determines the audit population.
             // The child writer still uses its full partition for the write.
@@ -517,7 +513,7 @@ impl Bound {
             // when no member has supplied a value for that scope.
             let id = self.parent.columns[self.key].primary;
             for column in &self.parent.columns {
-                if (self.parent.offset()..id).contains(&column.primary) {
+                if (1..id).contains(&column.primary) {
                     coordinate(quote(&column.name), None);
                 }
             }

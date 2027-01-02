@@ -50,6 +50,17 @@ async fn answers() -> Result<Vec<i64>, Error> {
 // The two versions disagree on purpose. Count only record embeddings.
 #[derive(Clone, Default)]
 struct Model(Arc<AtomicUsize>, bool);
+
+#[derive(Default)]
+struct FailSecond(AtomicUsize);
+impl Embed for FailSecond {
+    async fn embed<const N: usize>(&self, text: &str) -> Result<Vector<N>, kor_ai::Error> {
+        if text != "journey" && self.0.fetch_add(1, Relaxed) == 1 {
+            return Err(kor_ai::Error::Refused);
+        }
+        Ok(Vector::new([1.; N]))
+    }
+}
 impl Model {
     fn work(&self) -> usize {
         self.0.swap(0, Relaxed)
@@ -84,7 +95,7 @@ fn stories() -> kor::AppBuilder {
 }
 
 fn host(config: &str, model: &Model) -> Test<App> {
-    Ok(stories()
+    Ok(search::install::<Story>(stories())
         .with(
             Database::new("postgres", config)
                 .named(HOME)
@@ -95,9 +106,9 @@ fn host(config: &str, model: &Model) -> Test<App> {
                 .named(AWAY)
                 .create_if_missing(),
         )
-        .with(prefix(10, |e: &Edition| Some(e.0)))
-        .context(text(|s: &Story| &s.title))
-        .context(using::<1>(model.clone()).versioned("v1"))
+        .with(prefix(|e: &Edition| Some(e.0)))
+        .with(text::<Story>(|s| s.title))
+        .with(using::<1>(model.clone()).versioned("v1"))
         .context(HOME)
         .context(Edition("east"))
         .build()?)
@@ -133,6 +144,25 @@ fn rank_current_inputs_on_postgres_and_reopen_the_index() -> Test {
         let reference = app.scope(answers()).await??;
         assert_eq!(reference, [1, 3]);
         assert_eq!(model.work(), 3);
+
+        // Two distinct misses in this space. Regardless of digest order,
+        // the first success must stay private when the second is refused.
+        assert!(matches!(
+            app.scope(answers())
+                .with(index(HOME))
+                .with(using::<1>(FailSecond::default()).versioned("refusal"))
+                .await?,
+            Err(Error::Embedding(kor_ai::Error::Refused))
+        ));
+        let count = db
+            .run(|s| {
+                s.query(
+                    "SELECT count(*) FROM public.__kor_vector_semantic_1_east_story",
+                    &[],
+                )
+            })
+            .await?;
+        assert_eq!(count, [vec![Value::I64(0)]]);
 
         assert_eq!(app.scope(answers()).with(index(HOME)).await??, reference);
         assert_eq!(model.work(), 2);
@@ -254,7 +284,7 @@ fn rank_current_inputs_on_postgres_and_reopen_the_index() -> Test {
 #[test]
 fn a_row_discriminator_cannot_be_recovered_from_the_layout() -> Test {
     let config = std::env::var("KOR_TEST_POSTGRES")?;
-    let app = stories()
+    let app = search::install::<Story>(stories())
         .with(
             Database::new("postgres", config.clone())
                 .named(HOME)
@@ -263,9 +293,9 @@ fn a_row_discriminator_cannot_be_recovered_from_the_layout() -> Test {
         .with(Container::<Story>::discriminator("account", || {
             Ok("private".into())
         }))
-        .context(text(|s: &Story| &s.title))
-        .context(using::<1>(Model::default()).versioned("v1"))
-        .context(indexed::<Story, 1>(HOME, pgvector(config)))
+        .with(text::<Story>(|s| s.title))
+        .with(using::<1>(Model::default()).versioned("v1"))
+        .with(indexed::<Story, 1>(HOME, pgvector(config)))
         .build()?;
     block_on(app.scope(async {
         populate().await?;

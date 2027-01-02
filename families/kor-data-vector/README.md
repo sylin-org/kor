@@ -2,7 +2,7 @@
 
 A space names a comparison, such as color or a particular model's text embeddings. It fixes the dimension at compile time. The [PostgreSQL adapter](../../adapters/kor-data-pgvector/README.md) supplies native vector operations. Installing the ordinary record adapter requires no vector extension.
 
-**Placement gap.** An index should inherit the same naming and partition decisions as the records it serves. The current pgvector experiment builds a table name from the space name and pairs a legacy numeric tenant with a UUID. This bypasses contributor resolution. It cannot represent the full identity of a record across stores and partitions.
+The family supplies `index_name`. A fixed `Space` derives its physical identifier once. A contributor such as [search](../../poc/0/search/README.md) can supply a name based on Data’s resolved resource instead. The native index receives the complete name and a UUID key. An owner must assign separate spaces when the same UUID can denote different records.
 
 ```rust,ignore
 let colors = Space::<Artwork, 8, _>::new("colors", pgvector(config))?;

@@ -1,10 +1,14 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-pub use kor_data::Tenant;
 use linqr::{ColumnType, HasKey, entity::ColType, ir::Scalar};
 pub use linqr::{Uuid, Vector};
 use std::{collections::BTreeSet, fmt, marker::PhantomData};
+
+/// Turn the resolved resource name into the vector family's physical index name.
+pub fn index_name(resource: &str) -> String {
+    format!("__kor_vector_{resource}")
+}
 
 /// The provider owns its native format and operations. Rank the entire
 /// eligible set by ascending Euclidean distance, then UUID, before limiting.
@@ -13,14 +17,12 @@ pub trait Index<const N: usize>: Send + Sync {
     fn put(
         &self,
         space: &str,
-        tenant: Tenant,
         key: Uuid,
         point: Vector<N>,
     ) -> impl Future<Output = Result<(), Error>> + Send;
     fn nearest(
         &self,
         space: &str,
-        tenant: Tenant,
         point: Vector<N>,
         allowed: &[Uuid],
         take: usize,
@@ -28,7 +30,7 @@ pub trait Index<const N: usize>: Send + Sync {
 }
 
 /// One independently maintained comparison for a model with UUID keys.
-/// Schema setup runs outside the app. Reads and writes use its tenant.
+/// Schema setup runs outside the app. A fixed space can serve only an unpartitioned source.
 pub struct Space<T, const N: usize, I> {
     name: String,
     index: I,
@@ -48,7 +50,7 @@ where
             return Err(Error::Unsupported);
         }
         Ok(Self {
-            name,
+            name: index_name(&name),
             index,
             record: PhantomData,
         })
@@ -61,9 +63,8 @@ where
 
     /// Publish or replace an independent point for this record.
     pub async fn put(&self, key: T::Key, point: Vector<N>) -> Result<(), Error> {
-        self.index
-            .put(&self.name, tenant::<T>()?, uuid(&key)?, point)
-            .await
+        check_source::<T>()?;
+        self.index.put(&self.name, uuid(&key)?, point).await
     }
 
     /// Rank only the supplied keys. The owner of the record must decide
@@ -74,7 +75,7 @@ where
         allowed: &[T::Key],
         take: usize,
     ) -> Result<Vec<(T::Key, f64)>, Error> {
-        let tenant = tenant::<T>()?;
+        check_source::<T>()?;
         if take == 0 || allowed.is_empty() {
             return Ok(Vec::new());
         }
@@ -82,10 +83,7 @@ where
         keys.sort_unstable();
         keys.dedup();
         let limit = take.min(keys.len());
-        let hits = self
-            .index
-            .nearest(&self.name, tenant, point, &keys, limit)
-            .await?;
+        let hits = self.index.nearest(&self.name, point, &keys, limit).await?;
         if hits.len() > limit {
             return Err(Error::Incompatible);
         }
@@ -110,13 +108,13 @@ where
     }
 }
 
-fn tenant<T: HasKey>() -> Result<Tenant, Error> {
+fn check_source<T: HasKey>() -> Result<(), Error> {
     if kor_data::uses_containers::<T>().map_err(|error| Error::Provider(Box::new(error)))?
         || kor_data::uses_named_stores::<T>()
     {
         return Err(Error::Unsupported);
     }
-    Tenant::current().map_err(|error| Error::Provider(Box::new(error)))
+    Ok(())
 }
 
 fn uuid(key: &impl ColumnType) -> Result<Uuid, Error> {

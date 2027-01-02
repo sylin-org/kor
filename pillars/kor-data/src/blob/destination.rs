@@ -32,7 +32,7 @@ impl<T: 'static> Destination<T> {
 
     /// Give related saves a shared preference in the running application.
     /// Each save remains independent.
-    pub async fn scope<F: Future>(&self, work: F) -> Result<F::Output, ScopeError> {
+    pub async fn scope<F: IntoFuture>(&self, work: F) -> Result<F::Output, ScopeError> {
         Scope::current()?.carry(work).with(Override(*self)).await
     }
 

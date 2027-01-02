@@ -185,7 +185,7 @@ fn a_dropped_save_cannot_commit_even_after_the_worker_replied() -> Test {
         transaction(async {
             let (wake, replied) = mpsc::channel();
             let waker = Waker::from(Arc::new(Reply(wake)));
-            let mut save = Box::pin(agent.save());
+            let mut save = agent.save().into_future();
             assert!(
                 save.as_mut()
                     .poll(&mut Context::from_waker(&waker))

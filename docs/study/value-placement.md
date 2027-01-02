@@ -9,7 +9,7 @@ let artwork = artwork.save().await?;
 
 An illustrator expects to find that artwork again tomorrow, by its identity or by searching its name and characteristics. A file left somewhere in a bucket would answer only half the request. Saving the artwork should preserve the content and enough structured information to recognize, query and reopen it.
 
-This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. See the [founding laws](../../VISION.md#ten-founding-laws) for the design standard.
+This is a proposed KoR experience. The Rust snippets are design sketches. The prototype must earn the machinery behind them. See the [founding laws](../../VISION.md#founding-laws) for the design standard.
 
 ## One verb, a choice of destination
 

@@ -96,7 +96,7 @@ async fn contract(db: Database) -> Test {
         assert!(
             matches!(refused,
                 Err(Error::Rejected(codes)) if codes == ["over_limit"]),
-            "group bypassed West's capacity"
+            "transaction exceeded West's capacity"
         );
         assert_eq!(local.capacity, 0);
         assert_eq!(assigned.subject, "Resolved");

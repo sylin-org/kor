@@ -1,12 +1,14 @@
 # Historical ADRs and their design context
 
+[KOR-ADR-025 · Configuration is a composable capability](configuration.md) records how an owner can present a capability through a control plane.
+
 [KOR-ADR-024 · Rank an authorized selection by meaning](semantic-search.md) applies these decisions to independent search contributors.
 
 [KOR-ADR-023 · Let contributors express interest in outcomes](observation.md) applies the following decisions to observation and explicit atomicity.
 
 [KOR-ADR-019 · Compose decisions from ordinary Rust](contribution.md), [KOR-ADR-020 · Compose operations before execution](operations.md), [KOR-ADR-021 · Choose execution from the requested guarantees](execution.md) and [KOR-ADR-022 · Make effective decisions understandable and replaceable](understanding.md) govern new work alongside the founding laws. The ledger below preserves the earlier decisions in their original context.
 
-> **Historical record.** The statuses, examples and amendments below describe decisions at the time they were written. For present design guidance use [Who decides?](ownership.md), [the ten founding laws](../../VISION.md#ten-founding-laws) and [the capability graph](capability-graph.md). An old acceptance case does not authorize a feature.
+> **Historical record.** The statuses, examples and amendments below describe decisions at the time they were written. For present design guidance use [Who decides?](ownership.md), [the founding laws](../../VISION.md#founding-laws) and [the capability graph](capability-graph.md). An old acceptance case does not authorize a feature.
 
 [Jump to the ADR table](#6-revision-8-decision-ledger)
 
@@ -400,7 +402,7 @@ This ledger supersedes the [Revision 7 choices](../study/2026-12-29-preliminary/
 
 ## 7. Ninth-law amendment
 
-This amendment applies the [ten founding laws](../../VISION.md#ten-founding-laws) to the active ledger. It adopts the [open decisions contract](open-decisions.md). The [review before M0.4](../plans/delivery.md#review-before-m04) separates the requirements below from the behavior demonstrated through M0.3c. ADR-003 stays retired.
+This amendment applies the [founding laws](../../VISION.md#founding-laws) to the active ledger. It adopts the [open decisions contract](open-decisions.md). The [review before M0.4](../plans/delivery.md#review-before-m04) separates the requirements below from the behavior demonstrated through M0.3c. ADR-003 stays retired.
 
 | Decisions | What the next author inherits |
 | --- | --- |

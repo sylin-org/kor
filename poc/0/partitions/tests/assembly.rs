@@ -74,7 +74,7 @@ fn check_the_mapping_before_asking_for_membership() {
             let shape = Partition::declared::<Ticket>().unwrap().unwrap();
             assert_eq!(
                 shape.keys.as_ref(),
-                [("branch", String::new()), ("tenant", String::new())]
+                [("account", String::new()), ("branch", String::new())]
             );
             assert!(kor_data::uses_containers::<Ticket>().unwrap());
         })

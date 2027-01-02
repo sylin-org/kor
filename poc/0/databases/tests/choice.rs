@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{linqr::guard::Permit, prelude::*};
-use kor_data::{Conflict, Database, Databases, Error, Manage, Placement, Record, Store, manage};
+use kor_data::{Conflict, Database, Databases, Error, Manage, Record, Store, manage};
 use std::path::Path;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -26,7 +26,7 @@ fn sqlite(path: &Path) -> Database {
 }
 
 #[test]
-fn one_configured_database_needs_no_registration_or_selection() -> Test {
+fn a_single_database_is_the_default() -> Test {
     let dir = p1_relational::scratch()?;
     let path = dir.path().join("todos.sqlite");
     let app = kor::app!(using = [manage::<Todo>()])?
@@ -136,23 +136,17 @@ fn a_split_transaction_leaves_both_drafts_for_retry() -> Test {
 }
 
 #[test]
-fn a_second_placement_cannot_silently_replace_the_first() -> Test {
+fn a_model_cannot_have_two_preferred_stores() -> Test {
     let dir = p1_relational::scratch()?;
     let path = dir.path().join("unopened.sqlite");
-    for model in [
-        manage::<Todo>()
-            .place(|_| Placement::Deny)
-            .place(|_| Placement::Default),
-        manage::<Todo>().prefer(AWAY).prefer(HOME),
-    ] {
-        assert!(
-            kor::app!(using = [model])?
-                .with(sqlite(&path).named(HOME))
-                .build()
-                .is_err(),
-            "replaced an earlier placement"
-        );
-    }
+    let model = manage::<Todo>().prefer(AWAY).prefer(HOME);
+    assert!(
+        kor::app!(using = [model])?
+            .with(sqlite(&path).named(HOME))
+            .build()
+            .is_err(),
+        "replaced an earlier preference"
+    );
     assert!(!path.exists());
     Ok(())
 }
@@ -188,19 +182,14 @@ struct Allocation {
 }
 
 #[test]
-fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
+fn an_edit_uses_the_current_default_unless_a_model_or_operation_selects_a_store() -> Test {
     let dir = p1_relational::scratch()?;
     let home = dir.path().join("home.sqlite");
     let preview = dir.path().join("preview.sqlite");
-    let app = kor::app!(
-        using = [
-            manage::<Todo>(),
-            manage::<Allocation>().place(|_| Placement::Require(HOME)),
-        ]
-    )?
-    .with(sqlite(&home).named(HOME))
-    .default_store(HOME)
-    .build()?;
+    let app = kor::app!(using = [manage::<Todo>(), manage::<Allocation>().prefer(HOME),])?
+        .with(sqlite(&home).named(HOME))
+        .default_store(HOME)
+        .build()?;
     block_on(async {
         let mut original = app.scope(todo("Original").save()).await??;
         let allocation = new!(Allocation {
@@ -223,10 +212,12 @@ fn a_new_default_cannot_redirect_an_edit_or_a_required_placement() -> Test {
         app.run(|db: &Databases| db.set_default(name.clone()))??;
         assert_eq!(app.scope(Todo::require(id)).await??.title, "Preview");
         assert_eq!(app.scope(Allocation::require(key)).await??.owner, "Sam");
-        assert!(matches!(
-            app.scope(Allocation::find(key)).with(name.clone()).await?,
-            Err(Error::StoreDenied)
-        ));
+        assert!(
+            app.scope(Allocation::find(key))
+                .with(name.clone())
+                .await??
+                .is_none()
+        );
         original.title = "Revised".into();
         app.scope(original.save()).await??;
         assert_eq!(app.scope(Todo::require(id)).await??.title, "Revised");
@@ -370,7 +361,7 @@ fn prepare_one_location_without_writing_a_record() -> Test {
                 .scope(saved.compare(&reader, |t| t.title))
                 .with(HOME)
                 .await?,
-            Err(Error::Provider(_))
+            Err(Error::Unavailable)
         ));
         assert!(!path.exists(), "a comparison provisioned missing storage");
         let failed = permitted

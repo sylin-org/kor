@@ -4,9 +4,9 @@
 mod observe;
 use futures_executor::block_on;
 use kor::{App, linqr::guard::Permit, prelude::*};
-use kor_data::{Conflict, Error, Manage, Placement, Record, Store, Stores};
+use kor_data::{Conflict, DATABASE, Error, Manage, Record, Store, Stores};
 use kor_data_relational::Database;
-use p1_branches::{Account, Directory, branches};
+struct Session(Store);
 use p1_domain::Todo;
 use std::sync::{
     Arc,
@@ -70,7 +70,6 @@ async fn choices(one: Database, two: Database) -> Test {
     let both = || Stores::new().at(MAIN, a.clone()).at(BACKUP, b.clone());
     for host in [
         App::builder().stores(Stores::<Todo>::new()),
-        App::builder().stores(both()),
         App::builder().stores(both().prefer(UNKNOWN)),
         App::builder().stores(both().prefer(MAIN).prefer(BACKUP)),
         App::builder()
@@ -102,20 +101,11 @@ async fn choices(one: Database, two: Database) -> Test {
         .default_store(MAIN)
         .build()?;
 
-    let app =
-        App::builder()
-            .default_store(MAIN)
-            .with(branches::<Todo>())
-            .context(Account("Desk".into()))
-            .stores(both().read_only(VIEW, b.clone()).prefer(BACKUP).place(
-                |p| match p.get("branch") {
-                    Some("Desk") => Placement::Default,
-                    Some("East") => Placement::Prefer(MAIN),
-                    Some("West") => Placement::Require(BACKUP),
-                    _ => Placement::Deny,
-                },
-            ))
-            .build()?;
+    let app = App::builder()
+        .default_store(MAIN)
+        .stores(both().read_only(VIEW, b.clone()).prefer(BACKUP))
+        .with(DATABASE.from(|session: &Session| Some(session.0.clone())))
+        .build()?;
     assert_eq!(sessions.load(SeqCst), 0);
     plain.ensure().await?;
     archive.ensure().await?;
@@ -136,13 +126,6 @@ async fn choices(one: Database, two: Database) -> Test {
     );
     app.scope(a.ensure_managed()).await??;
     app.scope(b.ensure_managed()).await??;
-    let directory = Directory::new([
-        ("Sam", "East"),
-        ("Sam", "West"),
-        ("Sam", "Desk"),
-        ("Sam", "Other"),
-    ]);
-    let member = |branch| directory.membership("Sam", branch).unwrap();
     app.scope(async {
         let before = sessions.load(SeqCst);
         assert!(matches!(
@@ -154,17 +137,6 @@ async fn choices(one: Database, two: Database) -> Test {
         };
         assert!(matches!(refusal.reason, Error::ReadOnly));
         assert_eq!(refusal.proposal.title, "proposal");
-        assert!(
-            matches!(app.scope(task("forbidden").save()).with(member("Other")).with(MAIN).await?,
-            Err(f) if matches!(f.reason,Error::StoreDenied))
-        );
-        assert!(matches!(
-            app.scope(Todo::records().count())
-                .with(member("West"))
-                .with(MAIN)
-                .await?,
-            Err(Error::StoreDenied)
-        ));
         assert_eq!(
             sessions.load(SeqCst),
             before,
@@ -178,11 +150,9 @@ async fn choices(one: Database, two: Database) -> Test {
         assert_eq!(view.title, "proposal");
         Test::Ok(())
     })
-    .with(member("Desk"))
     .await??;
 
-    // An explicit store wins over a preference, including for edits
-    // to a value read from the preferred store.
+    // The session selects MAIN. The operation can still choose BACKUP.
     app.scope(async {
         let mut first = task("first").save().await?;
         let id = first.id;
@@ -222,7 +192,7 @@ async fn choices(one: Database, two: Database) -> Test {
         );
         Test::Ok(())
     })
-    .with(member("East"))
+    .with(Session(MAIN))
     .await??;
     Ok(())
 }

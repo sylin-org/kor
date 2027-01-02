@@ -37,7 +37,6 @@ pub enum SchemaChange {
     Unchanged,
 }
 
-pub(crate) const TENANT: &str = "__kor_tenant";
 pub(crate) const ARCHIVED: &str = "__kor_archived";
 pub(crate) const REVISION: &str = "__kor_revision";
 
@@ -108,30 +107,16 @@ impl Database {
         {
             return Err(Error::Unsupported);
         }
-        crate::read::fields::<T>()?;
         let name = name.into();
         check_name(&name)?;
         if name.to_ascii_lowercase().contains("__k_")
             || name.eq_ignore_ascii_case("__kor_writers")
-            || name.eq_ignore_ascii_case("__kor_owner")
             || name.to_ascii_lowercase().starts_with("__kor_work_")
             || name.to_ascii_lowercase().starts_with("__kor_content_")
         {
             return Err(Error::Schema);
         }
-        let mut columns = Vec::new();
-        for (name, primary) in [(TENANT, 1), (REVISION, 0)] {
-            if name == TENANT && !self.legacy_tenants {
-                continue;
-            }
-            columns.push(Column {
-                name: name.into(),
-                declared: native(ColType::I64, self.dialect)?,
-                nullable: false,
-                primary,
-            });
-        }
-        let offset = columns.len();
+        let mut columns = Vec::<Column>::with_capacity(T::LEAVES);
         for (index, field) in T::schema().columns.iter().enumerate() {
             let name = column_name(field);
             check_name(&name)?;
@@ -149,7 +134,7 @@ impl Database {
             }
             let key = T::KEY_FIELDS.iter().position(|f| usize::from(f.0) == index);
             if name.eq_ignore_ascii_case(ARCHIVED)
-                || name.eq_ignore_ascii_case(TENANT)
+                || name.eq_ignore_ascii_case(REVISION)
                 || columns.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
                 || (key.is_some() && field.nullable)
             {
@@ -159,18 +144,18 @@ impl Database {
                 name,
                 declared: native(field.ty, self.dialect)?,
                 nullable: field.nullable,
-                primary: key.map_or(0, |position| position + offset),
+                primary: key.map_or(0, |position| position + 1),
             });
         }
         if T::KEY_FIELDS.is_empty()
-            || columns.len() != T::LEAVES + offset
-            || columns.iter().filter(|c| c.primary >= offset).count() != T::KEY_FIELDS.len()
+            || columns.len() != T::LEAVES
+            || columns.iter().filter(|c| c.primary != 0).count() != T::KEY_FIELDS.len()
         {
             return Err(Error::Schema);
         }
-        let unique = unique_keys::<T>(&columns, offset)?;
+        let unique = unique_keys::<T>(&columns)?;
         for id in &content {
-            let column = &columns[offset + usize::from(id.0)];
+            let column = &columns[usize::from(id.0)];
             if !cfg!(feature = "blob")
                 || column.primary != 0
                 || unique.iter().any(|key| key.contains(&column.name))
@@ -199,12 +184,11 @@ impl Database {
     }
 }
 
-// A unique field belongs to its declared dimension. A narrower branch
-// must not split a tenant-wide guarantee. A sole business key used to
-// guarantee uniqueness by itself, but a wider primary key may no longer do so.
-fn unique_keys<T: HasKey>(columns: &[Column], offset: usize) -> Result<Vec<Vec<String>>, Error> {
+// A plain claim covers the whole mapping. Only its declared key may
+// narrow it. Extra coordinates can make even a single ID need an index.
+fn unique_keys<T: HasKey>(columns: &[Column]) -> Result<Vec<Vec<String>>, Error> {
     let mut unique = Vec::new();
-    let extra = &columns[offset + T::LEAVES..];
+    let extra = &columns[T::LEAVES..];
     for field in kor_data::provider::unique_fields::<T>() {
         if field.nullable {
             return Err(Error::Unsupported);
@@ -213,17 +197,12 @@ fn unique_keys<T: HasKey>(columns: &[Column], offset: usize) -> Result<Vec<Vec<S
         let axis = field.note("kor.data", "unique").ok_or(Error::Schema)?;
         let scoped = scope_column(axis)?;
         let mut key = Vec::new();
-        if offset == 2 {
-            key.push(TENANT.into());
-        }
         if extra.iter().any(|c| c.name == scoped) {
             key.push(scoped);
         }
         if T::KEY_FIELDS.len() == 1
-            && key.len() == offset - 1 + extra.len()
-            && columns
-                .iter()
-                .any(|c| c.primary >= offset && c.name == name)
+            && key.len() == extra.len()
+            && columns.iter().any(|c| c.primary != 0 && c.name == name)
         {
             continue;
         }
@@ -244,20 +223,15 @@ fn archive_column(dialect: Dialect) -> Result<Column, Error> {
 }
 
 impl Layout {
-    pub(crate) fn has_tenant(&self) -> bool {
-        self.columns.first().is_some_and(|c| c.name == TENANT)
-    }
-
-    pub(crate) fn offset(&self) -> usize {
-        1 + usize::from(self.has_tenant())
-    }
-
     pub(crate) fn retained(&self) -> bool {
         self.columns.last().is_some_and(|c| c.name == ARCHIVED)
     }
 
-    // Keep the original column positions stable for the model and its
-    // revision. Every additional coordinate participates in the primary key.
+    pub(crate) fn sequenced(&self) -> bool {
+        self.columns.last().is_some_and(|c| c.name == REVISION)
+    }
+
+    // Model fields keep their declaration order. Coordinates extend the key.
     fn scoped<T: HasKey>(
         self: &Arc<Self>,
         dialect: Dialect,
@@ -269,11 +243,10 @@ impl Layout {
         }
         let mut layout = self.as_ref().clone();
         // Keep the scoped lookup prefix useful even when no business ID is known.
-        let offset = self.offset();
-        for column in layout.columns.iter_mut().filter(|c| c.primary >= offset) {
+        for column in layout.columns.iter_mut().filter(|c| c.primary != 0) {
             column.primary += names.len();
         }
-        for (primary, key) in (offset..).zip(names) {
+        for (primary, key) in (1..).zip(names) {
             let name = scope_column(key)?;
             if layout
                 .columns
@@ -290,7 +263,7 @@ impl Layout {
                 primary,
             });
         }
-        layout.unique = unique_keys::<T>(&layout.columns, offset)?;
+        layout.unique = unique_keys::<T>(&layout.columns)?;
         // Membership never changes an identity or releases a unique key.
         if retain {
             layout.columns.push(archive_column(dialect)?);
@@ -302,6 +275,15 @@ impl Layout {
         let mut keys: Vec<_> = self.columns.iter().filter(|c| c.primary != 0).collect();
         keys.sort_by_key(|c| c.primary);
         keys
+    }
+
+    pub(crate) fn key_predicate(&self, dialect: Dialect, start: usize) -> String {
+        self.keys()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!("{} = {}", quote(&c.name), slot(dialect, start + i)))
+            .collect::<Vec<_>>()
+            .join(" AND ")
     }
 
     /// Bind the full identity in primary key order, after any predicate arguments.
@@ -318,13 +300,9 @@ impl Layout {
             .filter(|(_, c)| c.primary != 0)
             .collect::<Vec<_>>();
         keys.sort_by_key(|(_, c)| c.primary);
-        keys.into_iter()
-            .map(|(i, c)| {
-                params.push(proposal[i].clone());
-                format!("{} = {}", quote(&c.name), slot(dialect, params.len() - 1))
-            })
-            .collect::<Vec<_>>()
-            .join(" AND ")
+        let start = params.len();
+        params.extend(keys.into_iter().map(|(i, _)| proposal[i].clone()));
+        self.key_predicate(dialect, start)
     }
 
     pub(crate) fn ensure(
@@ -423,11 +401,6 @@ impl<T: HasKey> Table<T> {
         partition: &Partition,
         retain: bool,
     ) -> Result<Arc<Layout>, kor_data::Error> {
-        if partition.owner() != self.db.owner.as_deref()
-            || (partition.has_tenant() && !self.layout.has_tenant())
-        {
-            return Err(kor_data::Error::Incompatible);
-        }
         // Auxiliary tables have no mapping for additional scope keys.
         let scoped = partition.has_name() || !partition.keys.is_empty() || retain;
         if (partition.has_name() && self.limit.is_some()) || (scoped && self.has_auxiliary()) {
@@ -466,7 +439,7 @@ impl<T: HasKey> Table<T> {
         }
         self.reactions
             .iter()
-            .all(|reaction| reaction.transition == kor_data::Transition::WhileMatching)
+            .all(|r| r.reaction.transition == kor_data::Transition::WhileMatching)
     }
 
     pub(crate) fn has_auxiliary(&self) -> bool {
@@ -638,6 +611,15 @@ impl<T: HasKey> Table<T> {
 }
 
 impl<T: HasKey> kor_data::provider::Catalog<T> for Table<T> {
+    fn pending(
+        &self,
+    ) -> linqr::BoxFuture<'_, Result<Vec<kor_data::Pending<T::Key>>, kor_data::Error>>
+    where
+        T::Key: linqr::FromRow,
+    {
+        Box::pin(async move { Ok(self.outbox()?.pending().await?) })
+    }
+
     fn verify<'a>(
         &'a self,
         partition: &'a Partition,

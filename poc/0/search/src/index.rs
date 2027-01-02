@@ -34,28 +34,20 @@ async fn distances<T: HasKey, const N: usize>(
     texts: &[String],
 ) -> Result<Vec<f64>, Error> {
     let source = resource::<T>().map_err(|_| Error::Index)?;
-    // Data reports the layout, but deliberately omits discriminator
-    // values. A tenant cannot stand in for those missing coordinates.
+    // Data reports the layout but deliberately omits discriminator values.
+    // Refuse a shared space when we cannot identify its audience.
     if source.store.as_ref() != store || !source.partition.keys.is_empty() {
         return Err(Error::Index);
     }
     let name = source.name.as_deref().ok_or(Error::Index)?;
-    let space = format!("semantic_{N}_{name}");
-    let tenant = source.partition.tenant.unwrap_or_default();
+    let space = kor_data_vector::index_name(&format!("semantic_{N}_{name}"));
     let profile = engine.profile().ok_or(Error::Index)?;
     let query = Vector::<N>::from_slice(query).map_err(|_| Error::Index)?;
 
     // A late writer can only populate its own inputs. Include the store
     // even when two allocations share an index and the same relation name.
     let mut namespace = Sha256::new();
-    namespace.update([u8::from(source.partition.has_tenant())]);
-    for part in [
-        source.provider,
-        store.name(),
-        source.partition.owner().unwrap_or_default(),
-        &space,
-        profile,
-    ] {
+    for part in [source.provider, store.name(), &space, profile] {
         namespace.update((part.len() as u64).to_be_bytes());
         namespace.update(part.as_bytes());
     }
@@ -73,7 +65,7 @@ async fn distances<T: HasKey, const N: usize>(
     index.ensure(&space).await.map_err(|_| Error::Index)?;
     let read = async || {
         let hits = index
-            .nearest(&space, tenant, query, &allowed, allowed.len())
+            .nearest(&space, query, &allowed, allowed.len())
             .await
             .map_err(|_| Error::Index)?;
         let mut found = BTreeMap::new();
@@ -90,15 +82,21 @@ async fn distances<T: HasKey, const N: usize>(
     };
     let mut found = read().await?;
     if found.len() < inputs.len() {
+        let mut missing = Vec::with_capacity(inputs.len() - found.len());
         for (&id, text) in &inputs {
             if !found.contains_key(&id) {
                 let point = engine.point(text).await?;
                 let vector = Vector::from_slice(&point).map_err(|_| Error::Index)?;
-                index
-                    .put(&space, tenant, id, vector)
-                    .await
-                    .map_err(|_| Error::Index)?;
+                missing.push((id, vector));
             }
+        }
+        // A failed inference must not publish a prefix of the batch.
+        // A provider failure during publication may still leave valid points.
+        for (id, vector) in missing {
+            index
+                .put(&space, id, vector)
+                .await
+                .map_err(|_| Error::Index)?;
         }
         found = read().await?;
     }

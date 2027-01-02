@@ -1,13 +1,9 @@
-//! Lower a question over a model to one observation of its value and metadata.
-//! The provider chooses how to represent these fields in its own store.
-
-use super::{Meta, Selection, Stored, Visible};
-use linqr::ir::{FieldId, LogicalStage, Scalar};
-use linqr::{Fetch, HasKey, Queryable};
+//! Lower the domain plan directly. Physical choices travel with the input,
+//! outside the schema and the reusable template.
+use linqr::ir::{FieldId, LogicalPlan, LogicalStage, Scalar};
+use linqr::{Fetch, HasKey};
 use linqr_store::{PhysicalTemplate, StorageRelation, lower_relation_to_physical};
-use std::collections::HashMap;
 use std::fmt;
-use std::marker::PhantomData;
 
 /// A refusal before any request reaches the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +31,10 @@ impl std::error::Error for Error {}
 pub fn owned_content<T: crate::Entity>() -> Result<Vec<FieldId>, Error> {
     let columns = &T::schema().columns;
     let paths = T::declared_paths();
-    if columns.len() != paths.len() || columns.len() > u16::MAX as usize {
+    if columns.len() != T::LEAVES
+        || columns.len() != paths.len()
+        || columns.len() > u16::MAX as usize
+    {
         return Err(Error::Schema);
     }
     let content = super::content_fields::<T>();
@@ -58,85 +57,28 @@ pub fn owned_content<T: crate::Entity>() -> Result<Vec<FieldId>, Error> {
     Ok(content)
 }
 
-/// Metadata and model fields of [`Stored`], each in decoder order.
-/// Check path and provenance before assigning any provider-specific names.
-pub fn fields<T: HasKey>() -> Result<(Vec<FieldId>, Vec<FieldId>), Error> {
-    let columns = &Stored::<T>::schema().columns;
-    if columns.len() != Stored::<T>::LEAVES || columns.len() > u16::MAX as usize {
-        return Err(Error::Schema);
-    }
-    let mut paths = HashMap::new();
-    for (i, column) in columns.iter().enumerate() {
-        let (&branch, path) = column.path.split_first().ok_or(Error::Schema)?;
-        if path.is_empty() || paths.insert((branch, path), FieldId(i as u16)).is_some() {
-            return Err(Error::Schema);
-        }
-    }
-    Ok((
-        side::<T, Meta>("left", &paths)?,
-        side::<T, T>("right", &paths)?,
-    ))
+/// The single input consumed by the current managed record families.
+/// Compilers may reuse the template. They must bind the returned input anew.
+pub struct Lowered<M> {
+    pub plan: PhysicalTemplate,
+    pub params: Vec<Scalar>,
+    pub input: M,
 }
 
-fn side<T: HasKey, Q: Queryable>(
-    branch: &'static str,
-    paths: &HashMap<(&str, &[&str]), FieldId>,
-) -> Result<Vec<FieldId>, Error> {
-    let expected = Q::schema();
-    let stored = Stored::<T>::schema();
-    if expected.columns.len() != Q::LEAVES {
-        return Err(Error::Schema);
-    }
-    expected
-        .columns
-        .iter()
-        .enumerate()
-        .map(|(i, column)| {
-            let id = *paths
-                .get(&(branch, column.path.as_slice()))
-                .ok_or(Error::Schema)?;
-            let (source, local) = Stored::<T>::source_leaf(id);
-            let physical = stored.col(id);
-            // Stored adds one segment above the nearest optional parent.
-            let required_in = match column.required_in() {
-                Some(depth) if (1..column.path.len()).contains(&depth) => Some(depth + 1),
-                Some(_) => return Err(Error::Schema),
-                None => None,
-            };
-            if !std::ptr::eq(source, expected)
-                || usize::from(local.0) != i
-                || physical.value_type() != column.value_type()
-                || physical.domain != column.domain
-                || physical.validates != column.validates
-                || physical.notes != column.notes
-                || physical.required_in() != required_in
-            {
-                return Err(Error::Schema);
-            }
-            Ok(id)
-        })
-        .collect()
-}
-
-/// Apply tenant and visibility constraints before caller stages. A whole
-/// read projects every model field. A plain read
-/// keeps exactly the caller's projection.
-pub fn lower<T: HasKey>(
-    tenant: impl Into<Option<i64>>,
-    rows: Option<super::Rows>,
+/// Seal visible rows before caller stages. Families apply the physical
+/// restrictions in `input` at the native source, before this plan.
+pub fn lower<T: HasKey, M: Clone>(
+    input: M,
     visible: Option<&linqr::Rule<T>>,
-    question: &dyn Selection<T>,
+    question: &LogicalPlan<T>,
     fetch: Fetch,
     whole: bool,
-) -> Result<(PhysicalTemplate, Vec<Scalar>), Error> {
-    let (meta, value) = fields::<T>()?;
-    // Runtime-selected fields and saved questions can bypass the typed
-    // proxy. Only the complete observation below may request a version.
+) -> Result<Lowered<M>, Error> {
     let content = super::content_fields::<T>();
     if !content.is_empty() {
         let mut exposed = false;
         let mut check = |field, _| exposed |= content.contains(&field);
-        question.plan().visit_columns(!whole, &mut check);
+        question.visit_columns(!whole, &mut check);
         if let Some(rule) = visible {
             rule.visit_columns(false, check);
         }
@@ -144,45 +86,16 @@ pub fn lower<T: HasKey>(
             return Err(Error::Unsupported);
         }
     }
-    let mut relation = StorageRelation::from_table::<Stored<T>>((), None);
-    let tenant = tenant.into();
-    // A column-only permit carries an empty row rule. Count the actual
-    // predicates so the empty case and a dropped restriction stay distinct.
-    let expected = usize::from(tenant.is_some())
-        + usize::from(matches!(
-            rows,
-            Some(super::Rows::Live | super::Rows::Archived)
-        ))
-        + visible.map_or(0, |rule| rule.stages().len());
-    if let Some(tenant) = tenant {
-        let rule = Meta::try_rule(|m| m.tenant == tenant).map_err(|_| Error::Unsupported)?;
-        let scope = Stored::<T>::plan()
-            .select(|_| Visible::<Meta>(&meta, PhantomData))
-            .then(&rule);
-        relation.push_mandatory_scope(&scope);
-    }
-    if let Some(super::Rows::Live | super::Rows::Archived) = rows {
-        let archived = rows == Some(super::Rows::Archived);
-        let membership =
-            Meta::try_rule(|m| m.archived == archived).map_err(|_| Error::Unsupported)?;
-        let active = Stored::<T>::plan()
-            .select(|_| Visible::<Meta>(&meta, PhantomData))
-            .then(&membership);
-        relation.push_mandatory_scope(&active);
-    }
+    let mut relation = StorageRelation::from_table::<T>(input, None);
+    let expected = visible.map_or(0, |rule| rule.stages().len());
     if let Some(visible) = visible {
-        // Keep both restrictions on the relation itself. Later user stages
-        // cannot move a window or an alternative ahead of either filter.
-        let allowed = Stored::<T>::plan()
-            .select(|_| Visible::<T>(&value, PhantomData))
-            .then(visible);
-        relation.push_mandatory_scope(&allowed);
+        relation.push_mandatory_scope(visible);
     }
-    let mapped = question.over(&value);
-    let output = if whole {
+    let output;
+    let trailing = if whole {
         // Only a complete, unmerged model can bind content readers.
-        if !question.plan().projections().is_empty()
-            || question.plan().stages().iter().any(|stage| {
+        if !question.projections().is_empty()
+            || question.stages().iter().any(|stage| {
                 matches!(
                     stage,
                     LogicalStage::Group(_)
@@ -193,25 +106,31 @@ pub fn lower<T: HasKey>(
         {
             return Err(Error::Unsupported);
         }
-        relation.push_plan(&mapped);
-        Stored::<T>::plan()
-            .select_fields(&value)
-            .map_err(|_| Error::Schema)?
-            .into()
+        relation.push_plan(question);
+        let fields: Vec<_> = (0..T::LEAVES).map(|i| FieldId(i as u16)).collect();
+        output = T::plan()
+            .select_fields(&fields)
+            .map_err(|_| Error::Schema)?;
+        &*output
     } else {
-        mapped
+        question
     };
-    let (template, params, _) =
-        lower_relation_to_physical(&relation, &output, fetch).map_err(|_| Error::Unsupported)?;
-    if template.mandatory_scope.len() != expected {
+    let (plan, params, mut inputs) =
+        lower_relation_to_physical(&relation, trailing, fetch).map_err(|_| Error::Unsupported)?;
+    if plan.mandatory_scope.len() != expected || plan.is_multi_relation() || inputs.len() != 1 {
         return Err(Error::Unsupported);
     }
-    Ok((template, params))
+    Ok(Lowered {
+        plan,
+        params,
+        input: inputs.pop().ok_or(Error::Unsupported)?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use linqr::Queryable;
 
     fn model_types<T: Queryable>() -> Vec<linqr::ir::ValueType> {
         T::schema()
@@ -226,26 +145,6 @@ mod tests {
         #[linqr(key)]
         code: String,
         name: String,
-    }
-
-    #[test]
-    fn matching_paths_and_types_are_insufficient_for_an_unrelated_schema() {
-        #[derive(Queryable)]
-        struct Currency {
-            #[linqr(key)]
-            code: String,
-            name: String,
-        }
-        let paths = Country::schema()
-            .columns
-            .iter()
-            .map(|column| ("right", column.path.as_slice()))
-            .zip(fields::<Country>().unwrap().1)
-            .collect();
-        assert_eq!(
-            side::<Country, Currency>("right", &paths),
-            Err(Error::Schema)
-        );
     }
 
     #[test]
@@ -264,14 +163,21 @@ mod tests {
             destination: Option<Address>,
         }
 
-        let (_, value) = fields::<Route>().unwrap();
-        let stored = Stored::<Route>::schema();
-        let boundaries: Vec<_> = value
+        let boundaries: Vec<_> = Route::schema()
+            .columns
             .iter()
-            .map(|&id| stored.col(id).required_in())
+            .map(|col| col.required_in())
             .collect();
-        assert_eq!(boundaries, [None, Some(2), Some(3), Some(3), None]);
-        let (plan, _) = lower(1, None, None, &Route::plan().find(8), Fetch::First, true).unwrap();
+        assert_eq!(boundaries, [None, Some(1), Some(2), Some(2), None]);
+        let Lowered { plan, input, .. } = lower(
+            "north",
+            None,
+            Route::plan().find(8).plan(),
+            Fetch::First,
+            true,
+        )
+        .unwrap();
+        assert_eq!(input, "north");
         assert_eq!(plan.output_types(), model_types::<Route>());
     }
 
@@ -288,10 +194,10 @@ mod tests {
         }
 
         let full = Document::plan().all();
-        let (plan, _) = lower(3, None, None, &full, Fetch::All, true).unwrap();
+        let Lowered { plan, .. } = lower((), None, full.plan(), Fetch::All, true).unwrap();
         assert_eq!(plan.output_types(), model_types::<Document>());
         let titles = Document::plan().select(|d| d.title).all();
-        let (plan, _) = lower(3, None, None, &titles, Fetch::All, false).unwrap();
+        let Lowered { plan, .. } = lower((), None, titles.plan(), Fetch::All, false).unwrap();
         assert_eq!(
             plan.output_types(),
             [Document::schema().col(Document::F_TITLE).value_type()]
@@ -306,12 +212,12 @@ mod tests {
         let ordered = Document::plan().order_by(|_| version()).all();
         let restricted = Document::try_rule(|_| version().is_in([Uuid::NIL])).unwrap();
         for result in [
-            lower(3, None, None, &full, Fetch::All, false),
-            lower(3, None, None, &by_index, Fetch::All, false),
-            lower(3, None, None, &by_type, Fetch::All, false),
-            lower(3, None, None, &ordered, Fetch::All, true),
-            lower(3, None, None, &restricted.all(), Fetch::All, true),
-            lower(3, None, Some(&restricted), &titles, Fetch::All, false),
+            lower((), None, full.plan(), Fetch::All, false),
+            lower((), None, by_index.plan(), Fetch::All, false),
+            lower((), None, by_type.plan(), Fetch::All, false),
+            lower((), None, ordered.plan(), Fetch::All, true),
+            lower((), None, restricted.all().plan(), Fetch::All, true),
+            lower((), Some(&restricted), titles.plan(), Fetch::All, false),
         ] {
             assert!(matches!(result, Err(Error::Unsupported)));
         }

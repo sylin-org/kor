@@ -1,5 +1,7 @@
 # How much of semantic search can an independent author supply?
 
+**Historical baseline.** This records the full recheck in `677f2f8`. The [law eleven review](delivery.md) revisits who needs that guarantee and tests a narrower delivery path.
+
 [ADR-024](../../architecture/semantic-search.md) · [Mandates](../../plans/semantic-search.md) · [Contributor and commands](../../../poc/0/search/README.md) · [Application](../../../poc/0/search/app/src/main.rs)
 
 **Result against the working changes after `b8ad853`.** A separate crate adds `.similar_to("Air travel").take(1).await?` to an existing whole-record query. The same SQLite application ran with no search, local inference alone, and local inference plus a PostgreSQL vector service. The latter two chose “Reserve a flight to Lisbon”. A completed task exactly matched the prompt and was ineligible.

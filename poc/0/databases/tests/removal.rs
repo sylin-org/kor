@@ -55,8 +55,17 @@ impl Job {
                         .await
                         .map_err(|e| (insert, e.reason))?;
                     confirmed(insert).await;
-                    // Delete the observation, never a fresh lookup by key.
-                    row.delete().await.map_err(|e| (remove, e.reason))?;
+                    // This job promises to remove only the generation it copied.
+                    kor_data::transaction(async {
+                        let current = Todo::find(row.id).await?.ok_or(Error::Conflict)?;
+                        if current.generation != row.generation {
+                            return Err(Error::Conflict);
+                        }
+                        current.delete().await?;
+                        Ok(())
+                    })
+                    .await
+                    .map_err(|reason| (remove, reason))?;
                     confirmed(remove).await;
                 }
                 Ok(())
@@ -296,10 +305,7 @@ fn never_delete_an_edit_or_a_recreated_key() -> Test {
                 })
                 .await;
             assert!(
-                matches!(
-                    stopped,
-                    Err((RemoveLiveSource(1, 10), Error::UnsavedChanges))
-                ),
+                matches!(stopped, Err((RemoveLiveSource(1, 10), Error::Conflict))),
                 "{stopped:?}"
             );
             assert_eq!(

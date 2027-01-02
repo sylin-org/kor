@@ -2,7 +2,7 @@
 
 [Law nine](../../VISION.md#open-decisions-in-practice) · [Contributor decisions](open-decisions.md#let-a-session-establish-scope) · [Capability graph](capability-graph.md#from-availability-to-an-operation)
 
-**Design target with a focused placement proof.** A solution owner can offer an existing application to several customers without asking its author to change anything. The optional Tenancy contributor integrates the solution's control plane with the environment in which the application runs.
+**Recursive composition in Prelude.** A solution owner can offer an [unchanged checklist](../../poc/0/checklist/README.md) to several customers. The [registry contributor](../../poc/0/registry/README.md) connects an operator’s control plane to the environment in which that application runs.
 
 ```rust
 todo.save().await?;
@@ -35,6 +35,16 @@ These are example names in the owner's model. They impose no configuration forma
 
 In this example the host knows which provider kinds are installed and which resources it can use or provision. The owner can add another MongoDB destination, offer a choice of eligible providers, allow email self-service on Free or allocate a private deployment. These changes require no customer list in the executable. Provisioning establishes what is available. Sign-in establishes what this session can use.
 
+## The contributor as a consumer
+
+In [R3](../plans/realignment.md#r3-review), Tenancy hosts its own small KoR application. `Registry::open` takes a database and an identity function. The contributor manages private models for membership, tiers, companies and allocations. It can share infrastructure by explicit choice. A separate `App` establishes an independent root even when the caller has a partition, a database choice and an open transaction. A local module alone would change visibility within one root.
+
+The contributor decides which layers exist. A cell might narrow an allocation in one deployment. Another owner might have no tiers. The control plane can present [a different view of the same configuration](configuration.md). The prototype resolves an ordinary store name and a prefix. Credentials stay with the host.
+
+The precedent is a development experience. Koan’s [TestAuth module](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Connectors/Web/Auth/Test/Initialization/TestAuthModule.cs#L26-L41) participates in the normal authentication path under a development gate. Its test identities do not provide a durable registry. Koan’s [host-scoped tenant records](https://github.com/sylin-org/koan-framework/blob/c7dd101a8e2854310fce9dab443704ae81515d3c/src/Koan.Tenancy/ControlPlane/TenantRecord.cs#L8-L28) demonstrate the separate concern of locating control data.
+
+`Registry::development` exists only with the `development` feature. The host must select it explicitly and enroll identities. The membership and assignment checks are shared. Failure of a configured identity function ends sign-in. Removing the contributor removes the need for a registry.
+
 ## A Company A employee signs in
 
 The identity contributor authenticates the employee. Tenancy consults the control plane, verifies membership and, if necessary, accepts a choice among authorized memberships. For this solution the owner chooses the following precedence. Tenancy resolves each setting independently, taking the first defined value.
@@ -56,20 +66,9 @@ A Free customer can inherit the baseline. Another Premium customer without a `td
 
 ## Data reads its ordinary settings
 
-The goal is a working application with no configuration when conventions suffice. The current [database example](../../poc/0/databases/tests/transaction.rs) explicitly selects a model and supplies connection and creation settings. A deployment can supply settings in TOML. [Any contributor](open-decisions.md#supply-an-ordinary-setting-in-scope) can supply the same settings for its scope, even when no file exists. Tenancy happens to supply them at sign-in.
+The [SQLite host](../../poc/0/databases/tests/isolation.rs) can run with no configuration. The operator can add destinations while it runs. The [ordinary Data setting](../../poc/0/databases/tests/source.rs) is `data.database.store`. A deployment can set it to `pool`. A contributor can supply `private` for one session. Both values name configured resources.
 
-The solution can describe Tenancy's contribution in one sentence.
-
-> `TenancyContributor` can override `data.database.provider` and `data.database.connectionString` for the current session.
-
-That declaration belongs to the contributor. It gives the solution owner a way to see which settings may change. The application author writes nothing. At sign-in the contributor supplies the values resolved from the owner's registry. The [bootstrap log](open-decisions.md#where-did-this-setting-come-from) can list possible overrides. The sign-in log can identify the actual source while redacting the connection string.
-
-| Setting Data already understands | What Company A's session supplies |
-| --- | --- |
-| `data.database.provider` | `mongodb` from Premium's `tdp` |
-| `data.database.connectionString` | The connection string for `company-a.atlas.mongodb.com` from Company A's `tds` |
-
-The owner can use these full setting names directly in the registry. The short names above are just shorthand. Data asks which provider to use by default and how to connect. It gets the same answer it would have received from equivalent deployment settings. It never reads a membership, tier, registry record or source label to make that choice.
+The earlier `tdp` and `tds` pair illustrates the operator's view. The host binds the chosen provider and connection once under a name. The product receives that name. There is no second connection-string resolver or registry client in Data. The [bootstrap graph](open-decisions.md#where-did-this-setting-come-from) identifies the eligible supplier. An operation reports the effective contributor without exposing credentials.
 
 A supplied value replaces the corresponding deployment value or convention in that scope. An omitted override leaves the ordinary setting alone. Other settings, concurrent sessions and the control plane's own connection stay untouched.
 
@@ -85,7 +84,7 @@ Data asks the same [placement questions](open-decisions.md#resolve-placement-for
 | --- | --- |
 | Shared database and shared collection or table | Supply the discriminator on writes and restrict reads, changes and deletes. Include the dimension in identity, applicable indexes and constraints. |
 | Shared database with a private collection or table | Contribute a name component. Verified exclusive use of that container satisfies this dimension. |
-| Private database, possibly on a dedicated server | Select the assigned resource. Verified exclusive ownership permits ordinary names without a redundant tenant column. A dedicated deployment can also constrain ingress and workers. |
+| Private database, possibly on a dedicated server | Supply the assigned resource. The operator can use ordinary names and omit a row discriminator. A dedicated deployment may also change computing resources. |
 
 A different URL alone establishes no separation. A [business branch](scope-and-destinations.md#a-branch-is-part-of-the-business) can remain an ordinary ticket field in every layout. An optional History contributor can use an archive partition while inheriting the same assignment. Reads, watches, retries and deferred work must respect the same ownership.
 
@@ -98,10 +97,8 @@ The same session can select a shared object store with a restricted path, a priv
 
 ## The acceptance test is an unchanged application
 
-Freeze the baseline application, including its manifest, settings and tests. Change only solution composition and control-plane data. Run it standalone, serve concurrent customers with different allocations, then run it standalone again on fresh storage. The application diff must be empty. Inspect the resulting stores and operations to prove isolation and the absence of any tenancy work when omitted. Removing a contributor never makes previously scoped records public. Existing data requires an explicit handoff before changing its ownership.
+The [checklist](../../poc/0/checklist/README.md) is a separate package. The [registry exercise](../../poc/0/registry/tests/registry.rs) runs its existing reads and saves under two concurrent sessions, after a rename and reassignment, and after reopening the registry. [Training exercises](../../poc/0/rehearsal/README.md) use a separate contributor. The two can run together or independently.
 
-[Prelude settings](../../core/kor/README.md#resolve-a-setting) already work without TOML. Supplying those same settings from sign-in is a design requirement. The keys above illustrate the contract.
+The [restart test](../../poc/0/databases/tests/isolation.rs) reads a note and a print setting from the application file, removes Tenancy, then restores it. The baseline file stays the same. A host explicitly configured to use the private file can still read it. The operator controls access. Removal never migrates data.
 
-The [allocation crate](../../poc/0/allocation/README.md) exercises part of this contract on [SQLite](../../poc/0/databases/tests/resources.rs) and [MongoDB](../../poc/0/document/tests/resources.rs). It starts after membership verification. The solution resolves a store and layout independently, checks the effective assignment and supplies a scoped destination and optional prefix. The host owns the connection details. The same models and saves run without the module. Provisioning a real control plane, changing live credentials and freezing a whole application remain outside that proof.
-
-[SQL placement](../../poc/0/databases/tests/containers.rs) and [document partitions](../../poc/0/document/tests/partitions.rs) exercise explicit choices. The [branch example](../../poc/0/branches/src/lib.rs) still wires requirements per model. [Data](../../pillars/kor-data/src/record.rs) and [Vector](../../families/kor-data-vector/src/lib.rs) retain legacy tenant assumptions that need removal. The [delivery plan](../plans/delivery.md#milestone-5--add-identity-storage-and-optional-integrations) calls for a separate demonstration of control-plane integration and a fully unchanged application.
+[SQLite](../../poc/0/databases/tests/resources.rs) and [MongoDB](../../poc/0/document/tests/resources.rs) consume the same [allocation](../../poc/0/allocation/README.md) after sign-in. The control plane demonstration uses SQLite. External identity services, revocation of existing sessions, migration between locations and live credential rotation remain outside this exercise.

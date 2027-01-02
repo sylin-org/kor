@@ -97,7 +97,7 @@ def check(work):
 
 
 if __name__ == "__main__":
-    target = ROOT / "target"
+    target = Path(os.environ.get("KOR_CHECK_ROOT", ROOT / "target")).resolve()
     target.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="subtraction-", dir=target) as directory:
         try:

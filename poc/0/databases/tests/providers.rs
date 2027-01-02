@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, Module, prelude::*};
-use kor_data::{Database, Databases, Manage, Record, Store, manage};
+use kor_data::{Database, Databases, Manage, Record, Store, adapters, manage};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 const LOCAL: Store = Store::named("sqlite");
@@ -36,17 +36,12 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
     assert_eq!(providers, ["postgres", "sqlite"]);
 
     // An embedder can supply the same adapters in reverse discovery order.
-    let data = kor_data::module();
-    let sqlite = kor_data_sqlite::module();
-    let postgres = kor_data_postgres::module();
+    let providers = adapters(kor_data_sqlite::module()).and(kor_data_postgres::module());
     let mut reminders = manage::<Reminder>();
-    reminders.accept(&sqlite);
-    reminders.accept(&postgres);
-    reminders.accept(&data);
-    let embedded = App::builder()
-        .with(Module::from(sqlite))
-        .with(Module::from(postgres))
-        .with(data);
+    let mut bulletins = manage::<Bulletin>().prefer(SERVER);
+    reminders.accept(&providers);
+    bulletins.accept(&providers);
+    let embedded = bulletins.install(App::builder().with(Module::from(providers)));
     let reversed = reminders
         .install(embedded)
         .with(server())
@@ -118,6 +113,10 @@ fn a_scope_can_choose_differently_from_the_model_and_the_host() -> Test {
         });
         let id = news.id;
         owner.scope(news.save()).await??;
+        assert_eq!(
+            reversed.scope(Bulletin::require(id)).await??.text,
+            "For everyone"
+        );
         owner
             .scope(async {
                 Bulletin {

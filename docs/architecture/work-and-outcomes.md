@@ -1,8 +1,8 @@
 # Work, outcomes and cleanup
 
-[Founding laws](../../VISION.md#ten-founding-laws) · [Scope and destinations](scope-and-destinations.md) · [Capability graph](capability-graph.md) · [First readings](../study/2026-12-31-blind-api/mismatches.md#modules-and-contributors)
+[Founding laws](../../VISION.md#founding-laws) · [Scope and destinations](scope-and-destinations.md) · [Capability graph](capability-graph.md) · [First readings](../study/2026-12-31-blind-api/mismatches.md#modules-and-contributors)
 
-[Data transactions](../../pillars/kor-data/src/transaction.rs) and [temporary partitions](../../pillars/kor-data/src/container.rs) are in progress. This page describes the current source and [transaction examples](../../poc/0/relational/tests/transaction.rs). The provider paths still need verification. The stack examples describe a proposed interface.
+[Data transactions](../../pillars/kor-data/src/transaction.rs) and [temporary partitions](../../pillars/kor-data/src/container.rs) are in progress. This page describes the current source and [transaction examples](../../poc/0/relational/tests/transaction.rs). The [transaction cases](../../poc/0/databases/tests/transaction.rs) exercise rollback and moves on SQLite and PostgreSQL. The stack examples describe a proposed interface.
 
 ## Let the operation speak for itself
 

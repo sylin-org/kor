@@ -5,6 +5,7 @@ use futures_executor::block_on;
 use kor::App;
 use kor_data::{Error as SaveError, Manage, Record};
 use kor_data_relational::{Column, Database, Error, SchemaChange, Session, Value};
+use linqr::Queryable;
 use p1_domain::Country;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
@@ -48,6 +49,10 @@ fn postgres() -> Test {
     })
 }
 
+fn work() -> kor_data::Reaction<Country> {
+    kor_data::while_matching("refresh", Country::rule(|c| c.code == "BR"))
+}
+
 fn country() -> Country {
     Country {
         code: "BR".into(),
@@ -56,7 +61,7 @@ fn country() -> Country {
 }
 
 async fn host(db: &Database, expected: SchemaChange) -> Test<App> {
-    let table = db.named_table::<Country>(TABLE)?;
+    let table = db.named_table::<Country>(TABLE)?.with(work())?;
     assert_eq!(table.ensure().await?, expected);
     Ok(App::builder().store(table).build()?)
 }
@@ -96,7 +101,7 @@ async fn transfer(source: Database, destination: Database) -> Test {
     });
     let plan = source
         .handoff_to(&observed)
-        .include(source.named_table::<Country>(TABLE)?)?;
+        .include(source.named_table::<Country>(TABLE)?.with(work())?)?;
     let worker = std::thread::spawn(move || block_on(plan.transfer()));
     let release = ready.recv_timeout(WAIT)?;
     let deleted = old.scope(row.delete()).await;

@@ -4,9 +4,10 @@
 // Place an actual commit between the first data statement and its reply.
 // The observer delegates every operation to the chosen adapter.
 use futures_executor::block_on;
-use kor::{App, prelude::entity};
+use kor::{App, prelude::*};
 use kor_data::{Manage, Record};
 use kor_data_relational::{Column, Database, Error, Session, Value};
+use linqr::{Under, guard::Permit};
 use std::num::NonZeroUsize;
 use std::sync::{
     Arc,
@@ -111,7 +112,14 @@ async fn contract(db: Database) -> Test {
         let reader = App::builder()
             .read_from(probe.named_table::<Price>(name)?)
             .build()?;
-        let lookup = Price::find_many([2, 1, 2, 3]);
+        let grant = Permit::from(Price::rule(|p| p.id > 0));
+        let lookup = Price::find_many([2, 1, 2, 3]).within(
+            Price::records()
+                .under(&grant)
+                .query(|p| p.amount > 0)
+                .order_by(|p| p.id)
+                .take(3),
+        );
         assert_eq!(opened.load(Ordering::SeqCst), 0);
         let editing = std::thread::spawn(move || {
             let resume = ready.recv_timeout(WAIT).unwrap();
@@ -125,7 +133,7 @@ async fn contract(db: Database) -> Test {
             resume.send(()).unwrap();
             writer
         });
-        let rows = reader.scope(lookup.into_future()).await??;
+        let rows = reader.scope(lookup).await??;
         let writer = editing.join().unwrap();
         let amounts: Vec<_> = rows
             .iter()
@@ -137,9 +145,7 @@ async fn contract(db: Database) -> Test {
         assert_eq!(writer.scope(Price::require(2)).await??.amount, 25);
         assert_eq!(writer.scope(Price::require(3)).await??.amount, 30);
         if limit.is_none() {
-            let next = writer
-                .scope(Price::find_many((1..=130).rev()).into_future())
-                .await??;
+            let next = writer.scope(Price::find_many((1..=130).rev())).await??;
             assert_eq!(next.len(), 130);
             assert_eq!(next[128].as_ref().unwrap().amount, 25);
             assert_eq!(next.iter().flatten().count(), 3);

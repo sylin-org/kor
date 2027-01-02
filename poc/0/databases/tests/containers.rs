@@ -3,7 +3,7 @@
 use futures_executor::block_on;
 use kor::{App, Scope, prelude::*};
 use kor_data::{
-    Container, Database, Databases, Error, Manage, Placement, Record, Store, manage, partition,
+    Container, DATABASE, Database, Databases, Error, Manage, Record, Store, manage, partition,
     unpartitioned,
 };
 use kor_data_relational::Database as Native;
@@ -35,12 +35,6 @@ fn sqlite() -> Test {
             native: kor_data_sqlite::sqlite(path),
         }
     };
-    let assigned = site("assigned.sqlite");
-    let db = block_on(assigned.native.dedicate("tenant", "d"))?;
-    let original = dir.path().join("assigned.sqlite");
-    std::fs::rename(&original, dir.path().join("backup.sqlite"))?;
-    assert!(block_on(db.run(|_| Ok(()))).is_err());
-    assert!(!original.exists(), "recreated a missing dedicated database");
     block_on(contract(site("shared.sqlite"), site("dedicated.sqlite")))
 }
 
@@ -87,9 +81,11 @@ async fn layout(db: &Native, table: &str, axes: &[&str]) -> Test {
     let (columns, indexes) = db
         .run(move |s| Ok((s.columns(&table)?, s.unique_keys(&table)?)))
         .await?;
-    let names: Vec<_> = columns.iter().map(|c| c.name.as_str()).collect();
-    assert!(!names.contains(&"__kor_tenant"), "synthetic tenant column");
-    assert_eq!(columns.len(), 3 + axes.len());
+    let mut actual: Vec<_> = columns.iter().map(|c| c.name.as_str()).collect();
+    let mut expected: Vec<_> = axes.iter().copied().chain(["id", "text"]).collect();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
     let mut key: Vec<_> = columns.iter().filter(|c| c.primary > 0).collect();
     key.sort_by_key(|c| c.primary);
     assert_eq!(
@@ -219,12 +215,19 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
             .is_err()
     );
 
-    let old = shared
-        .native
-        .clone()
-        .with_legacy_tenants()
-        .named_table::<Note>("old_notes")?;
-    old.ensure().await?;
+    // An unscoped host cannot reopen an existing scoped table.
+    let old = std::sync::Arc::new(shared.native.named_table::<Note>("old_notes")?);
+    let scoped = App::builder()
+        .with(Container::<Note>::discriminator("region", || {
+            Ok(Scope::get::<Region>()?.0.to_owned())
+        }))
+        .store_shared(old.clone())
+        .build()?;
+    scoped.scope(old.ensure()).await??;
+    scoped
+        .scope(note("original").save())
+        .with(Region("ca"))
+        .await??;
     assert!(
         shared
             .native
@@ -233,8 +236,8 @@ async fn contract(shared: Site, dedicated: Site) -> Test {
             .await
             .is_err()
     );
-    assert!(shared.native.dedicate("tenant", "d").await.is_err());
-    placement(shared, dedicated).await
+    scoped.scope(read("original")).with(Region("ca")).await??;
+    configured_stores(shared, dedicated).await
 }
 
 #[entity]
@@ -246,7 +249,7 @@ struct Entry {
 #[entity]
 struct Card {
     id: i64,
-    #[unique]
+    #[unique("account")]
     email: String,
 }
 
@@ -254,24 +257,11 @@ struct Region(&'static str);
 
 const BASIC: Store = Store::named("basic");
 const PRIVATE: Store = Store::named("private");
-const ALIAS: Store = Store::named("alias");
 
-async fn placement(shared: Site, dedicated: Site) -> Test {
-    let owned = dedicated.native.dedicate("tenant", "d").await?;
-    // A dedicated offer is never eligible for an unrelated caller.
-    let ordinary = kor::app!(using = [manage::<Note>()])?
-        .with(shared.config().named(BASIC))
-        .with(
-            dedicated
-                .config()
-                .named(PRIVATE)
-                .dedicated_to("tenant", "d"),
-        )
-        .build()?;
-    ordinary.scope(read("ordinary")).await??;
+async fn configured_stores(shared: Site, dedicated: Site) -> Test {
     let split = kor::app!(using = [manage::<Card>()])?
         .with(branches::<Card>())
-        .with(Container::<Card>::by_key("tenant", |p| {
+        .with(Container::<Card>::by_key("account", |p| {
             p.get("branch") == Some("east")
         }))
         .with(shared.config())
@@ -292,37 +282,23 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
             .with(membership)
             .await?
             .is_err(),
-        "split a tenant-wide unique key across branches"
+        "split an account-wide unique key across branches"
     );
-    let app = kor::app!(
-        using = [
-            manage::<Entry>().place(|scope| match scope.get("tenant") {
-                Some("d") => Placement::Require(PRIVATE),
-                Some("e") => Placement::Require(ALIAS),
-                _ => Placement::Require(BASIC),
-            }),
-            manage::<Card>()
-        ]
-    )?
-    .with(branches::<Entry>())
-    .with(branches::<Card>())
-    .with(Container::<Card>::by_key("branch", |_| true))
-    .with(Container::<Entry>::discriminator("region", || {
-        Ok(Scope::get::<Region>()?.0.into())
-    }))
-    .with(Container::<Entry>::by_key("branch", |scope| {
-        matches!(scope.get("tenant"), Some("b" | "d" | "e"))
-    }))
-    .with(shared.config().named(BASIC))
-    .with(
-        dedicated
-            .config()
-            .named(PRIVATE)
-            .dedicated_to("tenant", "d"),
-    )
-    .with(dedicated.config().named(ALIAS).dedicated_to("tenant", "e"))
-    .default_store(BASIC)
-    .build()?;
+    let app = kor::app!(using = [manage::<Entry>(), manage::<Card>()])?
+        .with(DATABASE.from(|a: &Account| (a.0 == "d").then_some(PRIVATE)))
+        .with(branches::<Entry>())
+        .with(branches::<Card>())
+        .with(Container::<Card>::by_key("branch", |_| true))
+        .with(Container::<Entry>::discriminator("region", || {
+            Ok(Scope::get::<Region>()?.0.into())
+        }))
+        .with(Container::<Entry>::by_key("branch", |scope| {
+            matches!(scope.get("account"), Some("b" | "d"))
+        }))
+        .with(shared.config().named(BASIC))
+        .with(dedicated.config().named(PRIVATE))
+        .default_store(BASIC)
+        .build()?;
 
     let directory = Directory::new([("Jo", "east"), ("Jo", "west")]);
     let member = |branch| directory.membership("Jo", branch).unwrap();
@@ -351,19 +327,24 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         &shared.native,
         "entries",
         &[
+            "__kor_scope_account",
             "__kor_scope_branch",
             "__kor_scope_region",
-            "__kor_scope_tenant",
         ],
     )
     .await?;
     layout(
         &shared.native,
         "entries__k_sbranch_east",
-        &["__kor_scope_region", "__kor_scope_tenant"],
+        &["__kor_scope_account", "__kor_scope_region"],
     )
     .await?;
-    layout(&owned, "entries__k_sbranch_east", &["__kor_scope_region"]).await?;
+    layout(
+        &dedicated.native,
+        "entries__k_sbranch_east",
+        &["__kor_scope_account", "__kor_scope_region"],
+    )
+    .await?;
 
     for (account, branch, text) in [
         ("a", "east", "east"),
@@ -387,26 +368,22 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     let db = app.run(|db: &Databases| db.clone())?;
     // No Membership, Account or Region is installed for administration. A
     // catalog address never enters the application's operational scope.
-    let at = |store, tenant: &str, branch: &str| {
+    let at = |store, account: &str, branch: &str| {
         db.at(store)
             .key("branch", branch)
-            .key("tenant", tenant)
+            .key("account", account)
             .key("region", "ca")
     };
     app.scope(async {
         assert!(matches!(db.verify::<Entry>().await,
             Err(Error::AtStore(_, e)) if matches!(*e, Error::IncompleteCoverage)));
         assert!(matches!(
-            db.at(BASIC).key("tenant", "a").verify::<Entry>().await,
+            db.at(BASIC).key("account", "a").verify::<Entry>().await,
             Err(Error::IncompleteCoverage)
         ));
         at(BASIC, "a", "east").verify::<Entry>().await?;
         at(BASIC, "b", "east").verify::<Entry>().await?;
         at(PRIVATE, "d", "east").verify::<Entry>().await?;
-        assert!(matches!(
-            at(BASIC, "d", "east").verify::<Entry>().await,
-            Err(Error::StoreDenied)
-        ));
         assert!(Entry::find(7).await.is_err());
         // This branch has no separate table. Inspecting it must not create
         // one, even though ordinary first use has permission to provision.
@@ -415,7 +392,8 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     })
     .await??;
     assert!(
-        owned
+        dedicated
+            .native
             .run(|s| s.columns("entries__k_sbranch_north"))
             .await?
             .is_empty()
@@ -449,9 +427,9 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         .with(Region("ca"))
         .await???;
     layout(
-        &owned,
+        &dedicated.native,
         "entries__k_sbranch_east__k_parchive",
-        &["__kor_scope_region"],
+        &["__kor_scope_account", "__kor_scope_region"],
     )
     .await?;
     assert!(
@@ -475,34 +453,14 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
             .text,
         "history"
     );
-    // E points to exactly D's address but has no allocation there.
-    assert!(
-        app.scope(Entry::find(7))
-            .with(Account("e".into()))
-            .with(member("east"))
-            .with(Region("ca"))
-            .await?
-            .is_err(),
-        "another owner read the dedicated database"
-    );
-    assert!(
-        app.scope(at(ALIAS, "e", "east").verify::<Entry>())
-            .await?
-            .is_err(),
-        "another owner inspected the dedicated database"
-    );
-    assert!(
-        dedicated.native.run(|_| Ok(())).await.is_err(),
-        "shared alias opened a dedicated database"
-    );
     assert!(
         app.scope(Entry::find(7))
             .with(home.clone())
             .with(member("east"))
             .with(Region("ca"))
             .with(BASIC)
-            .await?
-            .is_err()
+            .await??
+            .is_none()
     );
     assert!(
         app.scope(
@@ -516,7 +474,7 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         .with(member("east"))
         .await?
         .is_err(),
-        "split a tenant-wide unique key across branches"
+        "split an account-wide unique key across branches"
     );
     // Change one physical mapping. Its sibling and the built-in archive
     // still use the original writer contract.
@@ -564,7 +522,7 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
     // Hold a real writer lock while the owner retires this location.
     let (ready, locked) = std::sync::mpsc::channel();
     let (release, wait) = std::sync::mpsc::channel();
-    let guard = owned.clone();
+    let guard = dedicated.native.clone();
     let postgres = dedicated.provider == "postgres";
     let holding = std::thread::spawn(move || {
         block_on(guard.transaction(move |session| {
@@ -596,7 +554,7 @@ async fn placement(shared: Site, dedicated: Site) -> Test {
         holding.join().unwrap()?;
         pending.await???;
     }
-    let stored = owned
+    let stored = dedicated.native
         .run(|s| s.query("SELECT __kor_scope_region, text FROM entries__k_sbranch_east__k_parchive ORDER BY __kor_scope_region", &[]))
         .await?;
     assert_eq!(

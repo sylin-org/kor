@@ -5,7 +5,7 @@ mod observe;
 
 use futures_executor::block_on;
 use kor::{App, RetryIds, prelude::*};
-use kor_data::{Blob, Error, Manage, Record, Tenant};
+use kor_data::{Blob, Error, Manage, Record};
 use kor_data_relational::{Database, Value};
 use kor_media::Image;
 use kor_media::library::{Artwork, ArtworkId, Gallery, Picture};
@@ -35,13 +35,13 @@ fn destinations_survive_restart() -> Test {
         let home = PathBuf::from(home);
         let phase = env::var("KOR_GALLERY_PHASE")?;
         block_on(run(
-            p1_relational::sqlite(&home).with_legacy_tenants(),
+            p1_relational::sqlite(&home),
             &home.join("sqlite"),
             &phase,
         ))?;
         #[cfg(feature = "postgres")]
         block_on(run(
-            p1_relational::postgres().with_legacy_tenants(),
+            p1_relational::postgres(),
             &home.join("postgres"),
             &phase,
         ))?;
@@ -116,7 +116,6 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
     }
     let app = || -> Test<_> {
         Ok(App::builder()
-            .context(Tenant(17))
             .context(billing)
             .store(catalog()?)
             .store(invoices()?))
@@ -126,7 +125,7 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
         .named_table::<Artwork>("only_gallery")?
         .libraries(|a| a.image.bytes, [(local, local_files.clone())])?;
     only.ensure().await?;
-    let conventional = App::builder().context(Tenant(17)).store(only).build()?;
+    let conventional = App::builder().store(only).build()?;
     match phase {
         "save" => {
             conventional.scope(picture("Only")?.save()).await??;
@@ -142,13 +141,7 @@ async fn run(db: Database, files: &Path, phase: &str) -> Test {
                 .scope(create(&original, &new_default, local, proof))
                 .await??;
             assert_eq!(catalog()?.reclaim().await?, 0);
-            assert!(
-                original
-                    .scope(Invoice::find(1))
-                    .with(Tenant(18))
-                    .await??
-                    .is_none()
-            );
+            assert!(original.scope(Invoice::find(1)).await??.is_some());
         }
         "change" => {
             new_default.scope(change(proof, &reads)).await??;
@@ -354,27 +347,23 @@ async fn routes(db: &Database, local: u128, proof: u128, phase: &str) -> Test {
     let rows = db
         .run(move |s| {
             let invoices = s.query(
-                "SELECT tenant, payload, library FROM __kor_content_invoices ORDER BY field",
+                "SELECT payload, library FROM __kor_content_invoices ORDER BY field",
                 &[],
             )?;
             assert_eq!(invoices.len(), 2);
             assert_eq!(
                 invoices[0],
-                [
-                    Value::I64(17),
-                    Value::Bytes(vec![1, 2, 3]),
-                    Value::Bytes(vec![])
-                ]
+                [Value::Bytes(vec![1, 2, 3]), Value::Bytes(vec![])]
             );
-            let [Value::I64(17), Value::Null, Value::Bytes(key)] = invoices[1].as_slice() else {
+            let [Value::Null, Value::Bytes(key)] = invoices[1].as_slice() else {
                 panic!("expected the scan in billing")
             };
             assert_eq!(&key[..16], local.to_be_bytes());
             s.query(
-                "SELECT a.image_title, a.__kor_tenant, c.library FROM catalog a
+                "SELECT a.image_title, c.library FROM catalog a
                  LEFT JOIN __kor_content_catalog c
-                   ON a.__kor_tenant = c.tenant AND a.image_bytes = c.version
-                 UNION ALL SELECT 'Only', tenant, library FROM __kor_content_only_gallery",
+                   ON a.image_bytes = c.version
+                 UNION ALL SELECT 'Only', library FROM __kor_content_only_gallery",
                 &[],
             )
         })
@@ -382,8 +371,8 @@ async fn routes(db: &Database, local: u128, proof: u128, phase: &str) -> Test {
     let mut actual = rows
         .iter()
         .map(|row| {
-            let [Value::Text(title), Value::I64(17), Value::Bytes(key)] = row.as_slice() else {
-                panic!("missing destination or wrong tenant: {row:?}");
+            let [Value::Text(title), Value::Bytes(key)] = row.as_slice() else {
+                panic!("missing destination: {row:?}");
             };
             (
                 title.as_str(),

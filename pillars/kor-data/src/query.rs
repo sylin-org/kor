@@ -22,30 +22,22 @@ use crate::{Error, Record, Row};
 pub struct Records<T: HasKey> {
     pub(crate) rows: crate::provider::Rows,
     pub(crate) visible: Option<Rule<T>>,
-    pub(crate) keys: Box<[Rule<T>]>,
 }
 
-#[cfg(any(feature = "watch", feature = "store"))]
 impl<T: HasKey> Clone for Records<T> {
     fn clone(&self) -> Self {
         Self {
             rows: self.rows,
             visible: self.visible.clone(),
-            keys: self.keys.clone(),
         }
     }
 }
 
 impl<T: HasKey> Records<T> {
     pub(crate) fn new() -> Self {
-        Self::lookup(Box::default())
-    }
-
-    pub(crate) fn lookup(keys: Box<[Rule<T>]>) -> Self {
         Self {
             rows: crate::provider::Rows::Live,
             visible: None,
-            keys,
         }
     }
 }
@@ -175,6 +167,17 @@ type Rows<R, V, M> = ObserveRowsFuture<
     fn(Vec<R>) -> Result<V, Error>,
 >;
 
+// Guarded dispatch passes the checked binding through to the managed
+// executor. Keep batching information with its question, never in Scope
+// or on a source that the caller could later reuse for a different query.
+pub(crate) trait ReadBinding: Binding<Entity: Record> {
+    fn batch(&self) -> Option<&crate::record::KeySelection<Self::Entity>> {
+        None
+    }
+}
+impl<T: Record, K> ReadBinding for linqr::Question<T, K> {}
+impl<T: Record, K> ReadBinding for &linqr::Question<T, K> {}
+
 impl<T, U, Mode, R, M, Q> QuestionAsync<Records<T>, M, Managed, Q> for AllOp<U, Mode>
 where
     T: HasKey + Send + Sync,
@@ -182,7 +185,7 @@ where
     R: 'static,
     Mode: ReadAs<T, U, Row = R>,
     M: Observe<R>,
-    Q: Binding<Entity = T, Op = Self>,
+    Q: ReadBinding<Entity = T, Op = Self>,
 {
     type Item = R;
     type Output = Vec<Self::Item>;
@@ -193,7 +196,8 @@ where
         let start = Instant::now();
         let rows = crate::fetch::<T, _, Mode::Row>(
             &source,
-            binding.detach(),
+            binding.question(),
+            binding.batch(),
             Fetch::All,
             Mode::WHOLE,
             Mode::decode,
@@ -220,7 +224,8 @@ where
         let start = Instant::now();
         let rows = crate::fetch::<T, _, Mode::Row>(
             &source,
-            binding.detach(),
+            binding.question(),
+            None,
             Fetch::First,
             Mode::WHOLE,
             Mode::decode,
@@ -246,7 +251,8 @@ where
         // Fetch the single scalar the store returns, including for zero matches.
         let result = crate::fetch(
             &source,
-            binding.detach(),
+            binding.question(),
+            None,
             Fetch::All,
             false,
             Row::plain::<u64>,

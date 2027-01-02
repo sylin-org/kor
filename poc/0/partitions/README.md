@@ -44,8 +44,8 @@ The contributor reads the confirmed account and membership from scope and suppli
 In this fixture the names East and West identify separate storage partitions. In the [test host](tests/routes.rs), East keeps its SQLite file while West switches from another file to an already populated PostgreSQL database. Both databases have a ticket with the same ID. A host chooses which binding to use when the operation runs.
 
 ```rust
-use kor_data::{Manage, Placement, Store, Stores};
-use p1_branches::branches;
+use kor_data::{Manage, DATABASE, Store, Stores};
+use p1_branches::{Membership, branches};
 
 const EAST: Store = Store::named("east");
 const WEST: Store = Store::named("west");
@@ -55,14 +55,11 @@ let west = Arc::new(postgres.table::<Ticket>()?);
 let tickets = Stores::new()
     .at(EAST, east.clone())
     .at(WEST, west.clone())
-    .place(|p| match p.get("branch") {
-        Some("East") => Placement::Require(EAST),
-        Some("West") => Placement::Require(WEST),
-        _ => Placement::Deny,
-    });
+    .prefer(EAST);
 
 let app = App::builder()
     .with(branches::<Ticket>())
+    .with(DATABASE.from(|m: &Membership| (m.branch() == "West").then_some(WEST)))
     .stores(tickets)
     .build()?;
 app.scope(east.ensure_managed()).await??;
@@ -71,7 +68,7 @@ app.scope(west.ensure_managed()).await??;
 
 Inside the caller's selected partition, the ticket author still writes `Ticket::require(id).await?` and `ticket.save().await?`. The result of a read is a plain `Ticket`. If West switches while someone is editing, saving writes to West’s newly selected database. It creates a missing ticket or replaces a live ticket with the same ID there. The original database stays unchanged. Use `ticket.insert().await?` when the key must be new.
 
-When either store is acceptable, return `Placement::Prefer` instead. An explicit `WEST.scope(work).await??` inside the application then wins for that work. The [choices test](tests/choices.rs) also checks the host default, model default, read-only access and invalid destinations. See the [selection rules](../../../pillars/kor-data/README.md#choose-the-store-for-this-operation).
+An explicit `WEST.scope(work).await??` inside the application then wins for that work. The [choices test](tests/choices.rs) also checks the host default, model default, read-only access and invalid destinations. See the [selection rules](../../../pillars/kor-data/README.md#choose-the-store-for-this-operation).
 
 The [transaction](tests/together.rs) saves two models with ordinary calls to `save`. Two files on the same SQLite adapter still have separate owners. The first write can proceed. A request for the second file fails before it opens. Propagating that error rolls back the first write. Choosing one store lets the caller insert a new agent and update a ticket together. [New drafts](tests/drafts.rs) retain their IDs for correction and retry.
 

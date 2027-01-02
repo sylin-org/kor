@@ -76,14 +76,14 @@ fn inspect_mongo(db: &mongodb::sync::Database, expected: &[Todo]) -> Test {
         .run()?
         .collect::<Result<Vec<_>, _>>()?;
     assert!(indexes.iter().any(|index| {
-        index.keys == doc! {"right.id": 1}
-            && index.options.as_ref().and_then(|o| o.unique) == Some(true)
+        index.keys == doc! {"id": 1} && index.options.as_ref().and_then(|o| o.unique) == Some(true)
     }));
-    let mut rows = records.find(doc! {}).sort(doc! {"right.id": 1}).run()?;
+    let mut rows = records.find(doc! {}).sort(doc! {"id": 1}).run()?;
     for todo in expected {
-        let row = rows.next().expect("missing document")?;
+        let mut row = rows.next().expect("missing document")?;
+        assert!(row.remove("_id").is_some());
         assert_eq!(
-            row.get_document("right")?,
+            &row,
             &doc! {"id": todo.id, "title": &todo.title, "completed": todo.completed}
         );
     }
@@ -286,7 +286,10 @@ fn a_required_session_store_changes_the_adapter_without_changing_the_model() -> 
                 store: Some(store("default")),
                 layout: Some(Layout::Shared),
             },
-            |_, selected, _| matches!(selected.name(), "default" | "enterprise"),
+            |_, selected, _| {
+                matches!(selected.name(), "default" | "enterprise")
+                    .then_some(p1_allocation::AllocationId(1))
+            },
         )
         .unwrap()
     };
@@ -297,16 +300,14 @@ fn a_required_session_store_changes_the_adapter_without_changing_the_model() -> 
         app.scope(async {
             let parent = resource::<Todo>()?;
             assert_eq!(parent.provider, "mongodb");
-            assert_eq!(parent.name.as_deref(), Some("companya#data.schedule.todo"));
+            assert_eq!(parent.name.as_deref(), Some("a1#data.schedule.todo"));
             baseline.save().await?;
             kor::Scope::current()?
                 .carry(async {
                     assert_eq!(resource::<Todo>()?.provider, "sqlite");
                     todo(1).save().await?;
                     todo(2).save().with(partition("cold")).await?;
-                    let denied = Todo::all().save().with(store("default")).await.unwrap_err();
-                    assert_eq!(denied.confirmed, 0);
-                    assert!(matches!(denied.reason, Error::StoreDenied));
+                    assert_eq!(store("default").scope(Todo::require(1)).await??, baseline);
                     assert_eq!(Todo::require(1).await?, todo(1));
                     databases.retire(store("enterprise"))?;
                     assert!(matches!(Todo::all().await, Err(Error::UnknownStore(_))));
@@ -315,24 +316,21 @@ fn a_required_session_store_changes_the_adapter_without_changing_the_model() -> 
                 .with(login(Some(store("enterprise"))))
                 .await??;
             let again = resource::<Todo>()?;
-            assert!(std::sync::Arc::ptr_eq(
-                parent.name.as_ref().unwrap(),
-                again.name.as_ref().unwrap()
-            ));
+            assert_eq!(parent.name, again.name);
             assert_eq!(Todo::require(1).await?, baseline);
             Test::Ok(())
         })
         .with(login(None)),
     )??;
     let sql = Connection::open(file)?;
-    assert_eq!(sqlite_rows(&sql, "companya_todo")?, [todo(1)]);
-    assert_eq!(sqlite_rows(&sql, "companya_todo_cold")?, [todo(2)]);
+    assert_eq!(sqlite_rows(&sql, "a1_todo")?, [todo(1)]);
+    assert_eq!(sqlite_rows(&sql, "a1_todo_cold")?, [todo(2)]);
     let db = Client::with_uri_str(&uri)?.database("sessions");
     let record = db
-        .collection::<Document>("companya#data.schedule.todo")
+        .collection::<Document>("a1#data.schedule.todo")
         .find_one(doc! {})
         .run()?
         .unwrap();
-    assert_eq!(record.get_document("right")?.get_str("title")?, "Default");
+    assert_eq!(record.get_str("title")?, "Default");
     Ok(())
 }

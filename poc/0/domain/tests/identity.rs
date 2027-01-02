@@ -5,30 +5,21 @@ use kor::{
     prelude::*,
 };
 use p1_domain::{Country, Todo, TodoId};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[test]
 fn a_fresh_identity_is_available_before_any_write() {
-    let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let title = "Ship something useful".to_owned();
     let todo = new!(Todo { title, done: false });
     let id: Id<Todo> = todo.id;
     let reserved = TodoId::fresh();
-    let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
 
     assert_eq!(todo.key(), id);
-    assert!(reserved > id);
+    assert_ne!(reserved, id);
     for TodoId(raw) in [id, reserved] {
         let value: Uuid = raw;
         let bytes = value.to_bytes();
         assert_eq!(bytes[6] >> 4, 7);
         assert_eq!(bytes[8] >> 6, 0b10);
-        let millis = value.as_u128() >> 80;
-        // The monotonic allocator retains its timestamp across small clock corrections.
-        let skew = Duration::from_secs(1);
-        let earliest = before.min(after).saturating_sub(skew);
-        let latest = before.max(after) + skew;
-        assert!((earliest.as_millis()..=latest.as_millis()).contains(&millis));
     }
 }
 

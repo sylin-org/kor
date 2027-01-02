@@ -5,8 +5,7 @@ mod shape;
 use kor_data::{
     Entity,
     provider::{
-        Intent, Observation, Partition, Proposal, Read, ReadScope, Selection, Write, managed,
-        unique_fields,
+        Intent, Observation, Partition, Proposal, Read, ReadScope, Write, managed, unique_fields,
     },
 };
 use linqr::{
@@ -79,6 +78,7 @@ impl From<Error> for kor_data::Error {
     fn from(error: Error) -> Self {
         match error {
             Error::Conflict => Self::Conflict,
+            Error::Unavailable => Self::Unavailable,
             Error::InvalidValue => Self::InvalidValue,
             Error::Decode => Self::Decode,
             Error::Incompatible => Self::Incompatible,
@@ -133,7 +133,6 @@ pub trait Provider: Send + Sync + 'static {
 
 pub struct Database<P> {
     provider: Arc<P>,
-    legacy_tenants: bool,
 }
 
 impl<P: Provider> kor_data::provider::Database for Database<P> {
@@ -175,14 +174,7 @@ impl<P: Provider> Database<P> {
     pub fn new(provider: P) -> Self {
         Self {
             provider: Arc::new(provider),
-            legacy_tenants: false,
         }
-    }
-
-    /// Open the earlier Prelude layout that requires a numeric tenant on every document.
-    pub fn with_legacy_tenants(mut self) -> Self {
-        self.legacy_tenants = true;
-        self
     }
 
     pub fn collection<T: Entity>(&self) -> Result<Collection<T, P>, Error> {
@@ -212,7 +204,7 @@ impl<P: Provider> Database<P> {
         }
         Ok(Collection {
             provider: self.provider.clone(),
-            layout: Arc::new(Layout::new::<T>(name, self.legacy_tenants)?),
+            layout: Arc::new(Layout::new::<T>(name)?),
             bound: None,
             fixed,
             model: PhantomData,
@@ -256,10 +248,7 @@ impl<T: HasKey, P: Provider> Collection<T, P> {
             }
             return Ok(self.layout.clone());
         }
-        if partition.owner().is_some()
-            || (partition.has_tenant() && !self.layout.legacy_tenants)
-            || (self.fixed && !partition.keys.is_empty())
-        {
+        if self.fixed && !partition.keys.is_empty() {
             return Err(kor_data::Error::Incompatible);
         }
         for field in unique_fields::<T>() {
@@ -355,19 +344,18 @@ fn prepare<T: HasKey>(
     dialect: DocDialect,
     layout: &Layout,
     scope: &ReadScope<'_, T>,
-    question: &dyn Selection<T>,
+    question: &linqr::ir::LogicalPlan<T>,
     fetch: Fetch,
     whole: bool,
 ) -> Result<(DocPipeline, Vec<Scalar>), Error> {
-    let tenant = layout
-        .legacy_tenants
-        .then_some(scope.partition.tenant.unwrap_or_default().0);
-    let (plan, mut params) = managed::lower(tenant, None, scope.visible, question, fetch, whole)
+    let managed::Lowered {
+        plan,
+        mut params,
+        input,
+    } = managed::lower(scope, scope.visible, question, fetch, whole)
         .map_err(|_| Error::Unsupported)?;
-    // A column-only permit can supply an empty rule. Managed lowering owns
-    // the row predicates and rejects invalid rules even when they have no stages.
-    if plan.is_multi_relation() {
-        return Err(Error::Unsupported);
+    if input.rows.is_some() {
+        return Err(Error::Incompatible);
     }
     let mut compiled = DocumentCompiler::compile_with_dialect(&plan, dialect, false)
         .map_err(|_| Error::Unsupported)?;
@@ -378,13 +366,15 @@ fn prepare<T: HasKey>(
         return Err(Error::Unsupported);
     }
     // Contributed coordinates delimit the source, before permits, filters and windows.
-    if !scope.partition.keys.is_empty() {
+    if layout.scope.len() != input.partition.keys.len() {
+        return Err(Error::Schema);
+    }
+    if !input.partition.keys.is_empty() {
         let mut fields = Vec::new();
-        let residual = &layout.scope[usize::from(tenant.is_some())..];
-        for ((name, _), (_, value)) in residual.iter().zip(scope.partition.keys.iter()) {
+        for (name, (_, value)) in layout.scope.iter().zip(input.partition.keys.iter()) {
             let id = ParamId(params.len().try_into().map_err(|_| Error::Unsupported)?);
             params.push(Scalar::Bytes(value.as_bytes().to_vec()));
-            fields.push((format!("left.{name}").into(), DocVal::Param(id)));
+            fields.push((name.clone().into(), DocVal::Param(id)));
         }
         compiled
             .stages
@@ -406,10 +396,10 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
     fn scan(
         &self,
         scope: &ReadScope<'_, T>,
-        question: &dyn Selection<T>,
+        question: &linqr::ir::LogicalPlan<T>,
         whole: bool,
     ) -> Result<kor_data::provider::Cursor, kor_data::Error> {
-        if scope.rows.is_some() || kor_data::provider::in_transaction() {
+        if kor_data::provider::in_transaction() {
             return Err(kor_data::Error::Incompatible);
         }
         let layout = self.resolve(scope.partition)?;
@@ -425,13 +415,10 @@ impl<T: HasKey, P: Provider> Read<T> for Collection<T, P> {
     fn read(
         &self,
         scope: &ReadScope<'_, T>,
-        question: &dyn Selection<T>,
+        question: &linqr::ir::LogicalPlan<T>,
         fetch: Fetch,
         whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, kor_data::Error>> {
-        if scope.rows.is_some() {
-            return Box::pin(async { Err(kor_data::Error::Incompatible) });
-        }
         let prepared = self.resolve(scope.partition).and_then(|layout| {
             let (query, params) = prepare(P::DIALECT, &layout, scope, question, fetch, whole)?;
             Ok((layout, query, params))
@@ -454,7 +441,7 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let (partition, values, intent, policy) = proposal.into_parts();
-        if !matches!(intent, Intent::Create | Intent::Replace) {
+        if !matches!(intent, Intent::Create | Intent::Replace | Intent::Delete) {
             return Box::pin(async { Err(kor_data::Error::Incompatible) });
         }
         let layout = self.resolve(&partition);
@@ -463,18 +450,18 @@ impl<T: HasKey, P: Provider> Write<T> for Collection<T, P> {
         Box::pin(async move {
             let layout = layout?;
             let required = required?;
-            let coordinates: Vec<_> = layout
-                .legacy_tenants
-                .then_some(Scalar::I64(partition.tenant.unwrap_or_default().0))
-                .into_iter()
-                .chain(
-                    partition
-                        .keys
-                        .iter()
-                        .map(|(_, value)| Scalar::Bytes(value.as_bytes().to_vec())),
-                )
+            let coordinates: Vec<_> = partition
+                .keys
+                .iter()
+                .map(|(_, value)| Scalar::Bytes(value.as_bytes().to_vec()))
                 .collect();
-            layout.validate(&values)?;
+            if intent == Intent::Delete {
+                if values.len() != layout.keys.len() {
+                    return Err(kor_data::Error::InvalidValue);
+                }
+            } else {
+                layout.validate(&values)?;
+            }
             blocking::unblock(move || {
                 backend.write(&layout, &required, &coordinates, intent, &values)
             })

@@ -40,7 +40,7 @@ def wait_for_postgres(container):
 def across_restart(command, env, container, port):
     # Restart only this disposable server. A live Rust process keeps the
     # observation, so a different host binding cannot mask a reused stamp.
-    root = Path(__file__).resolve().parents[1] / "target"
+    root = Path(os.environ.get("KOR_CHECK_ROOT", Path(__file__).resolve().parents[1] / "target")).resolve()
     root.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="restart-", dir=root) as folder:
         with subprocess.Popen(command, env=dict(env, KOR_TEST_RESTART=folder)) as child:

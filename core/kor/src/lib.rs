@@ -132,8 +132,10 @@ pub use lifecycle::{
     Lifecycle, Managed, Phase, ResourceChange, ResourceEvidence, ShutdownTimeout, Status, managed,
 };
 pub use module::{Module, Visibility};
-pub use scope::{Scope, ScopeError, Scoped};
-pub use settings::{Deployment, Resolved, Setting, SettingError, SettingOffer, SettingSource};
+pub use scope::{Scope, ScopeError, ScopeInput, Scoped};
+pub use settings::{
+    Deployment, Resolved, Setting, SettingError, SettingOffer, SettingOverride, SettingSource,
+};
 pub use shared::{Lease, LeaseError, Shared};
 
 /// The composition and root scope of one application before validation.

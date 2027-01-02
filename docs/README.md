@@ -1,6 +1,6 @@
 # KoR documentation
 
-Start with the [application story](../README.md) or the [ten founding laws](../VISION.md#ten-founding-laws). The deliverable is the framework an independent author can reuse.
+Start with the [application story](../README.md) or the [founding laws](../VISION.md#founding-laws). The deliverable is the framework an independent author can reuse.
 
 **Starting a fresh architecture review?** Follow the [two-pass brief](study/2027-01-01-architecture-review/README.md) before opening earlier assessments. The brief describes the checkout before the contributor epic.
 
@@ -10,11 +10,14 @@ Start with the [application story](../README.md) or the [ten founding laws](../V
 
 - [Who decides?](architecture/ownership.md) traces a request from the author to a native operation. [Developer sovereignty](architecture/developer-sovereignty.md) separates a default from an explicit choice.
 - [Capability graph](architecture/capability-graph.md) follows a module from definition through installation, demand and release. [Capability families](architecture/capability-families.md) explain what adapters inherit.
+- [Configuration as a composable capability](architecture/configuration.md) explains how a control plane can present another view of the same setting. See the [R3 review](plans/realignment.md#r3-review).
 - [Open decisions](architecture/open-decisions.md), [scope and destinations](architecture/scope-and-destinations.md) and [tenancy](architecture/tenancy.md) explain how contributors can change where work happens.
 - [Work and outcomes](architecture/work-and-outcomes.md) covers transactions, scope, failure and cleanup. [KOR-ADR-023](architecture/observation.md) assigns observation to interested contributors.
 - [Support walkthrough](guides/support.md) and [application experience](guides/application-experience.md) follow one application as it grows.
 
 ## Plans and verification
+
+Start with the [realignment waves](plans/realignment.md). The [Rust specialist brief](study/rust-specialist/README.md), [prompt](study/rust-specialist/prompt.md), [two-pass review](study/rust-specialist/review.md) and [original proposal](study/rust-specialist/realignment-and-ablation.md) record the evidence at `677f2f8`.
 
 [Semantic search](architecture/semantic-search.md) ranks an authorized selection from an independent crate. The [study](study/semantic-search/README.md) follows the [mandates](plans/semantic-search.md) through delivery, reuse, vector storage and durable maintenance.
 
@@ -29,6 +32,8 @@ The [contributor epic](plans/contributors.md) records the first implementation a
 [Foundation](plans/foundation.md) starts with [one host](plans/f0-root-scope.md). The [prototype](plans/prototype.md) asks how far independent frameworks can compose. The [delivery plan](plans/delivery.md) lists the remaining questions and the [recurring review](plans/delivery.md#recurring-architectural-review). A milestone records an experiment. A past result alone cannot establish the current build status.
 
 [Engineering and checks](../CONTRIBUTING.md) · [Security reporting](../SECURITY.md) · [AI disclosure](../AI-DECLARATION.md)
+
+[One query, with or without a predicate](study/one-query.md) proposes the same operations after `Todo::all()` and `Todo::query(…)`. It records the current split, the first-use experience and the decisions still open. The [independent review](study/one-query-review.md) records Pass 1 and Pass 2 findings on `R0.1` through `R3` and query unification.
 
 ## Research and history
 

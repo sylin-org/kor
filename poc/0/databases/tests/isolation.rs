@@ -1,12 +1,10 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use kor::{App, Deployment, Module, Scope, ScopeError, Setting, SettingSource, prelude::*};
-use kor_data::{Container, Database, Error, Record, Store, manage, resource, source};
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{env, fs};
+use kor::{App, Deployment, Module, Setting, SettingSource, prelude::*};
+use kor_data::{Database, Databases, Error, Record, manage, resource};
+use p1_allocation::{INHERIT, example::*, sign_in, tenancy};
+use std::{collections::BTreeMap, env, fs, process::Command};
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -24,7 +22,6 @@ struct Override {
 
 const KEY: &str = "print.dpi";
 const DPI: Setting<u16> = Setting::new(KEY, 72);
-const SQLITE: Store = Store::named("sqlite");
 
 async fn settings() -> Result<Deployment, Error> {
     let mut values = BTreeMap::new();
@@ -34,29 +31,10 @@ async fn settings() -> Result<Deployment, Error> {
     Ok(values.into())
 }
 
-// The solution supplies this only after authorizing the current session.
-struct Grant(&'static str, Store);
-const NORTH: Grant = Grant("north", SQLITE);
-
-fn workspaces() -> Module {
-    let workspace = || Ok(Scope::get::<Grant>()?.0.to_owned());
-    Module::new()
-        .with(source(|grant: &Grant| &grant.1))
-        .with(Container::<Note>::discriminator("workspace", workspace))
-        .with(Container::<Override>::discriminator("workspace", workspace))
-}
-
-struct Encoder(fn(u16) -> [u8; 2]);
-
-fn host(database: Database, contributions: Module) -> Test<App> {
+fn host(contributions: Module) -> Test<App> {
     Ok(kor::app!(using = [manage::<Note>(), manage::<Override>()])?
-        .with(database)
         .with(contributions)
         .build()?)
-}
-
-fn sqlite(path: &Path) -> Database {
-    Database::new("sqlite", path.to_string_lossy())
 }
 
 async fn populate(text: &str, dpi: u16) -> Test {
@@ -94,91 +72,57 @@ async fn check(text: &str, dpi: u16) -> Test {
     Ok(())
 }
 
-fn incompatible<T>(result: Result<T, Error>) {
-    let error = result.err().expect("opened a foreign database");
-    // On first use with creation rights the provisioner wraps the open failure.
-    let mut cause: &(dyn std::error::Error + 'static) = &error;
-    while let Some(inner) = cause.source() {
-        cause = inner;
-    }
-    assert!(
-        matches!(cause.downcast_ref::<Error>(), Some(Error::Incompatible)),
-        "{error:?}"
-    );
-}
-
-async fn refused() -> Test {
-    // A passive mapping is available even when the native open must fail.
-    names()?;
-    incompatible(Note::find(7).await);
-    incompatible(settings().await);
-    let edit = Note {
-        id: 7,
-        text: "replacement".into(),
-    };
-    incompatible(edit.save().await.map_err(|e| e.reason));
-    Ok(())
-}
-
-async fn run(home: &Path, phase: &str) -> Test {
-    let ordinary = home.join("ordinary.sqlite");
-    let assigned = home.join("assigned.sqlite");
-    let dedicated = |owner| sqlite(&assigned).dedicated_to("workspace", owner);
+async fn run(phase: &str) -> Test {
+    let shared = || sign_in("CompanyA", INHERIT, INHERIT, BASELINE, authorized);
+    let private = || sign_in("CompanyC", COMPANY_C, PREMIUM, BASELINE, authorized);
     match phase {
-        "populate" => {
-            let plain = host(sqlite(&ordinary).create_if_missing(), Module::new())?;
-            plain.scope(populate("ordinary", 96)).await??;
-            kor_data_sqlite::sqlite(&assigned)
-                .dedicate("workspace", "north")
-                .await?;
-            let app = host(
-                dedicated("north").create_if_missing(),
-                workspaces().with(Encoder(u16::to_be_bytes)),
+        "plain" => {
+            let app = host(Module::new())?;
+            assert!(!std::path::Path::new("TenancyApp.sqlite").exists());
+            app.scope(populate("ordinary", 96)).await??;
+        }
+        "installed" => {
+            let app = host(tenancy())?;
+            app.scope(check("ordinary", 96)).await??;
+            let db = app.run(|db: &Databases| db.clone())?;
+            db.add(
+                Database::new("sqlite", "shared.sqlite")
+                    .named(SHARED)
+                    .create_if_missing(),
             )?;
-            app.scope(populate("private", 300)).with(NORTH).await??;
-            app.scope(check("private", 300)).with(NORTH).await??;
-            assert_eq!(app.run(|codec: &Encoder| (codec.0)(300))?, [1, 44]);
-        }
-        "without-encoder" => {
-            let app = host(dedicated("north").create_if_missing(), workspaces())?;
-            assert!(app.of::<Encoder>().providers().is_empty());
-            app.scope(check("private", 300)).with(NORTH).await??;
-        }
-        "omit" => {
-            let plain = host(sqlite(&ordinary), Module::new())?;
-            plain.scope(check("ordinary", 96)).await??;
-            // The contributor and the owner's declaration both disappeared.
-            // Even an ordinary default with creation rights cannot adopt this file.
-            let fallback = host(sqlite(&assigned).create_if_missing(), Module::new())?;
-            fallback.scope(refused()).await??;
-            let other = host(dedicated("south"), workspaces())?;
-            other
-                .scope(refused())
-                .with(Grant("south", SQLITE))
+            db.add(
+                Database::new("sqlite", "private.sqlite")
+                    .named(PRIVATE)
+                    .create_if_missing(),
+            )?;
+            app.scope(populate("shared", 150)).with(shared()?).await??;
+            app.scope(populate("private", 300))
+                .with(private()?)
                 .await??;
-            // A matching declaration and grant cannot claim an unassigned file.
-            let missing = host(
-                sqlite(&ordinary).dedicated_to("workspace", "north"),
-                workspaces(),
-            )?;
-            missing.scope(refused()).with(NORTH).await??;
+            app.scope(check("private", 300)).with(private()?).await??;
+            app.scope(check("ordinary", 96)).await??;
+            db.retire(PRIVATE)?;
+            assert!(matches!(app.scope(Note::find(7)).with(private()?).await?,
+                Err(Error::UnknownStore(name)) if name == PRIVATE));
+            app.scope(check("ordinary", 96)).await??;
         }
-        "restore" => {
-            let app = host(dedicated("north"), workspaces())?;
-            app.scope(check("private", 300)).with(NORTH).await??;
-            // Reusing the binding cannot carry the earlier session's authority.
-            assert!(matches!(
-                app.scope(Note::find(7)).with(SQLITE).await?,
-                Err(Error::Scope(ScopeError::Missing { .. }))
-            ));
-            assert!(matches!(
-                app.scope(settings()).await?,
-                Err(Error::Scope(ScopeError::Missing { .. }))
-            ));
-            assert!(matches!(
-                app.scope(settings()).with(Grant("south", SQLITE)).await?,
-                Err(Error::StoreDenied)
-            ));
+        "removed" => {
+            host(Module::new())?.scope(check("ordinary", 96)).await??;
+            let explicit = kor::app!(using = [manage::<Note>(), manage::<Override>()])?
+                .with(Database::new("sqlite", "private.sqlite"))
+                .build()?;
+            explicit.scope(check("private", 300)).await??;
+        }
+        "restored" => {
+            let app = host(tenancy())?;
+            app.run(|db: &Databases| {
+                db.add(Database::new("sqlite", "shared.sqlite").named(SHARED))
+            })??;
+            assert_eq!(
+                app.scope(Note::require(7)).with(shared()?).await??.text,
+                "shared"
+            );
+            app.scope(check("ordinary", 96)).await??;
         }
         _ => unreachable!(),
     }
@@ -186,20 +130,26 @@ async fn run(home: &Path, phase: &str) -> Test {
 }
 
 #[test]
-fn ownership_survives_restart() -> Test {
-    if let Some(home) = env::var_os("KOR_ISOLATION_HOME") {
-        let home = PathBuf::from(home);
-        let phase = env::var("KOR_ISOLATION_PHASE")?;
-        block_on(run(&home, &phase))?;
-        fs::write(home.join(phase), [])?;
+fn configuration_follows_the_session_across_restarts() -> Test {
+    if let Ok(phase) = env::var("KOR_ISOLATION_PHASE") {
+        block_on(run(&phase))?;
+        fs::write(phase, [])?;
         return Ok(());
     }
     let home = p1_relational::scratch()?;
+    let binary = home
+        .path()
+        .join(format!("TenancyApp{}", env::consts::EXE_SUFFIX));
+    fs::copy(env::current_exe()?, &binary)?;
     let restart = |phase: &str| -> Test {
-        let status = Command::new(env::current_exe()?)
-            .args(["--exact", "ownership_survives_restart", "--nocapture"])
-            .env("KOR_ISOLATION_HOME", home.path())
+        let status = Command::new(&binary)
+            .args([
+                "--exact",
+                "configuration_follows_the_session_across_restarts",
+                "--nocapture",
+            ])
             .env("KOR_ISOLATION_PHASE", phase)
+            .current_dir(home.path())
             .status()?;
         assert!(
             status.success() && home.path().join(phase).is_file(),
@@ -207,17 +157,16 @@ fn ownership_survives_restart() -> Test {
         );
         Ok(())
     };
-    let files = || -> Test<_> {
-        Ok([
-            fs::read(home.path().join("ordinary.sqlite"))?,
-            fs::read(home.path().join("assigned.sqlite"))?,
-        ])
-    };
-    restart("populate")?;
-    let original = files()?;
-    for phase in ["without-encoder", "omit", "restore"] {
+    restart("plain")?;
+    let baseline = fs::read(home.path().join("TenancyApp.sqlite"))?;
+    restart("installed")?;
+    let shared = fs::read(home.path().join("shared.sqlite"))?;
+    let private = fs::read(home.path().join("private.sqlite"))?;
+    for phase in ["removed", "restored"] {
         restart(phase)?;
-        assert!(files()? == original, "{phase} rewrote a database");
+        assert!(baseline == fs::read(home.path().join("TenancyApp.sqlite"))?);
+        assert!(shared == fs::read(home.path().join("shared.sqlite"))?);
+        assert!(private == fs::read(home.path().join("private.sqlite"))?);
     }
     home.close()?;
     Ok(())

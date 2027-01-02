@@ -347,7 +347,7 @@ async fn transaction_contract(db: &Database) -> Test {
                 .await,
                 Err(Error::Incompatible)
             ),
-            "group accepted an obsolete writer"
+            "transaction used a superseded writer contract"
         );
         assert_eq!(Agent::require(member.id).await?.capacity, 1);
         assert_eq!(Ticket::require(request.id).await?.subject, "Open");

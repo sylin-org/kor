@@ -11,12 +11,8 @@ pub mod managed;
 #[cfg(feature = "store")]
 pub use cursor::{Cursor, cursor};
 
-use linqr::capture::LeafTerm;
-use linqr::exec::{After, Answer};
 use linqr::ir::{FieldId, LogicalPlan, Scalar};
-use linqr::query::SelectShape;
-use linqr::{BoxFuture, Fetch, HasKey, LinqSource, Projected, Queryable, Question};
-use std::marker::PhantomData;
+use linqr::{BoxFuture, Fetch, HasKey};
 
 use crate::Error;
 pub use crate::databases::{Adapter, DatabaseProvider as Database, Offer, Settings};
@@ -40,6 +36,14 @@ pub trait Catalog<T: HasKey>: Send + Sync {
         policy: &'a linqr::policy::Policy<T>,
     ) -> BoxFuture<'a, Result<(), Error>>;
 
+    /// Read committed requests for this mapping without claiming them.
+    fn pending(&self) -> BoxFuture<'_, Result<Vec<crate::Pending<T::Key>>, Error>>
+    where
+        T::Key: linqr::FromRow,
+    {
+        Box::pin(async { Err(Error::IncompleteCoverage) })
+    }
+
     fn change_rules<'a>(
         &'a self,
         _partition: &'a Partition,
@@ -60,68 +64,13 @@ pub fn installed_rules<T: HasKey>()
     }
 }
 
-/// Fields declared individually unique within the selected tenant.
+/// Fields declared individually unique within the mapping or a named scope.
 /// The provider chooses how to enforce this requirement across writers.
 pub fn unique_fields<T: HasKey>() -> impl Iterator<Item = &'static linqr::entity::ColumnDef> {
     T::schema()
         .columns
         .iter()
-        .filter(|column| column.note("kor.data", "unique") == Some("tenant"))
-}
-
-/// Private values a provider may need alongside an editable row.
-/// These are a logical projection. A store chooses its own physical layout.
-#[derive(Queryable)]
-pub struct Meta {
-    pub tenant: i64,
-    pub archived: bool,
-}
-
-/// A typed view of metadata and value in one observation.
-pub type Stored<T> = linqr::join::Pair<Meta, T>;
-
-/// Borrow a saved question without losing the ability to remap it.
-/// The public plan alone cannot be composed back into a typed question.
-pub trait Selection<T: HasKey> {
-    fn plan(&self) -> &LogicalPlan<T>;
-    fn over(&self, fields: &[FieldId]) -> LogicalPlan<Stored<T>>;
-}
-
-impl<T: HasKey, K: After<Projected>> Selection<T> for Question<T, K> {
-    fn plan(&self) -> &LogicalPlan<T> {
-        Question::plan(self)
-    }
-
-    fn over(&self, fields: &[FieldId]) -> LogicalPlan<Stored<T>> {
-        Lower::<T>(PhantomData)
-            .select(|_| Visible::<T>(fields, PhantomData))
-            .ask(self)
-    }
-}
-
-pub struct Visible<'a, Q>(pub &'a [FieldId], pub PhantomData<fn() -> Q>);
-
-impl<Q: Queryable> SelectShape for Visible<'_, Q> {
-    type Out = Q;
-    const ARITY: usize = Q::LEAVES;
-
-    fn terms(&self) -> Vec<LeafTerm> {
-        self.0.iter().copied().map(LeafTerm::Field).collect()
-    }
-}
-
-struct Lower<T>(PhantomData<fn() -> T>);
-
-impl<T: Queryable> LinqSource for Lower<T> {
-    type Entity = Stored<T>;
-    type Family = Self;
-}
-
-impl<T: Queryable, K> Answer<Lower<T>, Question<Stored<T>, K>, Lower<T>> for () {
-    type Output = LogicalPlan<Stored<T>>;
-    fn answer(self, _: Lower<T>, question: Question<Stored<T>, K>) -> Self::Output {
-        question.into_parts().0
-    }
+        .filter(|column| column.note("kor.data", "unique").is_some())
 }
 
 /// The requested fields in selection order.
@@ -129,19 +78,8 @@ pub struct Observation {
     pub values: Vec<Scalar>,
 }
 
-/// Form a balanced disjunction without making an empty lookup match all rows.
-pub fn any_key<T: HasKey>(keys: &[linqr::Rule<T>]) -> Option<linqr::Rule<T>> {
-    match keys {
-        [] => None,
-        [single] => Some(single.clone()),
-        _ => {
-            let (left, right) = keys.split_at(keys.len() / 2);
-            Some(any_key(left)? | any_key(right)?)
-        }
-    }
-}
-
-pub use crate::container::{Partition, ownership};
+pub use crate::container::Partition;
+pub use crate::record::KeySelection;
 pub use crate::resource::resource_name;
 
 /// Membership within one partition. A retained record keeps its key.
@@ -192,13 +130,13 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
         }
     }
 
-    /// Honor the question's reduction. A count returns one untracked
+    /// Honor the question's reduction. A count returns one
     /// observation containing a single U64, even for an empty selection.
     /// Refuse unsupported reductions before reading any values.
     fn read(
         &self,
         scope: &ReadScope<'_, T>,
-        question: &dyn Selection<T>,
+        question: &LogicalPlan<T>,
         fetch: Fetch,
         whole: bool,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>>;
@@ -209,7 +147,7 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
     fn scan(
         &self,
         _scope: &ReadScope<'_, T>,
-        _question: &dyn Selection<T>,
+        _question: &LogicalPlan<T>,
         _whole: bool,
     ) -> Result<Cursor, Error> {
         Err(Error::Incompatible)
@@ -217,14 +155,14 @@ pub trait Read<T: HasKey>: Send + Sync + 'static {
 
     /// One observation per matching identity, in one snapshot. The combined
     /// question covers every distinct key. A provider that splits the work
-    /// must keep the same scope and snapshot for every part.
+    /// must keep the same scope and snapshot for every part and use
+    /// [`KeySelection::chunks`] to preserve the caller's complete window.
     fn read_many(
         &self,
         scope: &ReadScope<'_, T>,
-        combined: &dyn Selection<T>,
-        _keys: &[linqr::Rule<T>],
+        selection: &KeySelection<T>,
     ) -> BoxFuture<'static, Result<Vec<Observation>, Error>> {
-        self.read(scope, combined, Fetch::All, true)
+        self.read(scope, selection.combined().plan(), Fetch::All, true)
     }
 }
 
@@ -235,7 +173,7 @@ pub enum Intent {
     Replace,
     Archive,
     Restore,
-    /// Remove a live record permanently.
+    /// Remove a live key. With retention, keep the stored row in the archive.
     Delete,
 }
 
@@ -263,6 +201,8 @@ impl<'a, T: HasKey> Proposal<'a, T> {
         self.record
     }
 
+    /// Delete carries only the declared key fields in key order.
+    /// Other operations carry the complete model in schema order.
     pub fn into_parts(self) -> (Partition, Vec<Scalar>, Intent, &'a linqr::policy::Policy<T>) {
         (self.partition, self.values, self.intent, self.policy)
     }
@@ -303,7 +243,7 @@ pub trait Write<T: HasKey>: std::any::Any + Send + Sync {
         _field: FieldId,
         requested: Option<&'static str>,
     ) -> Result<Option<&'static str>, Error> {
-        if !partition.keys.is_empty() || partition.has_name() || partition.owner().is_some() {
+        if !partition.keys.is_empty() || partition.has_name() {
             return Err(Error::Incompatible);
         }
         match requested {

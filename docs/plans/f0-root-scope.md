@@ -1,6 +1,6 @@
 # F0 · App and the root scope
 
-[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Ten founding laws](../../VISION.md#ten-founding-laws)
+[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Foundation epic](foundation.md#f0--establish-the-root-scope) · [Host and module roles](../architecture/capability-graph.md#app-establishes-the-root-scope) · [Founding laws](../../VISION.md#founding-laws)
 
 Can a team use Accounting on its own, then put it inside an ERP without changing Accounting or accidentally starting another host?
 

@@ -4,9 +4,9 @@
 use futures_executor::block_on;
 use futures_lite::future::zip;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Placement, Record, Store, Stores};
+use kor_data::{DATABASE, Manage, Record, Store, Stores};
 use kor_data_relational::Database;
-use p1_branches::{Account, Directory, branches};
+use p1_branches::{Account, Directory, Membership, branches};
 use p1_domain::support::{Stage, Ticket};
 use std::sync::{
     Arc,
@@ -96,24 +96,28 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
     let switch = Arc::new(AtomicBool::new(false));
     let switched = switch.clone();
     let calls = Arc::new(AtomicUsize::new(0));
-    let placements = calls.clone();
+    let setting_reads = calls.clone();
     let app = App::builder()
         .with(branches::<Ticket>())
         .context(account.clone())
         .default_store(HOME)
-        .stores(stores.prefer(WEST).place(move |p| {
-            placements.fetch_add(1, SeqCst);
-            match p.get("branch") {
-                Some("East") => Placement::Require(HOME),
-                Some("West") if switched.load(SeqCst) => Placement::Require(REMOTE),
-                Some("West") => Placement::Require(WEST),
-                _ => Placement::Deny,
-            }
-        }))
+        .stores(stores.prefer(WEST))
+        .with(
+            DATABASE
+                .from(move |member: &Membership| {
+                    setting_reads.fetch_add(1, SeqCst);
+                    Some(match member.branch() {
+                        "East" => HOME,
+                        "West" if switched.load(SeqCst) => REMOTE,
+                        _ => WEST,
+                    })
+                })
+                .live(),
+        )
         .build()?;
 
     // Passive inspection identifies the two declarations without running
-    // the placement callback or exposing the current membership.
+    // the setting reader or exposing the current membership.
     let facts = app.explain();
     let providers = facts.providers();
     assert!(facts.edges().iter().any(|edge| {
@@ -178,7 +182,9 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
         let pending = Ticket::find_many([id, ticket("Absent").id, id]);
         assert_eq!(calls.load(SeqCst), 4);
         let mut batch = pending.await?;
-        assert_eq!(calls.load(SeqCst), 5);
+        // A batched lookup resolves once before reading and verifies the
+        // binding before delivery, regardless of key count or duplicates.
+        assert_eq!(calls.load(SeqCst), 6);
         assert!(batch[1].is_none());
         for i in [0, 2] {
             let row = batch[i].as_ref().unwrap();
@@ -188,11 +194,10 @@ async fn routing(left: Database, right: Database, remote: Option<Database>) -> T
         edit.subject = "Corrected East".into();
         app.scope(edit.save()).with(east.clone()).await??;
         assert_eq!(Ticket::require(id).await?.subject, "local West");
-        assert!(matches!(
-            app.scope(Ticket::require(id)).with(HOME).await?,
-            Err(Error::StoreDenied)
-        ));
-
+        assert_eq!(
+            app.scope(Ticket::require(id)).with(HOME).await??.subject,
+            "home West"
+        );
         if can_switch {
             edit.subject = "Corrected remote".into();
             let before = calls.load(SeqCst);

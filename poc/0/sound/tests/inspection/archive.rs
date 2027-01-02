@@ -76,7 +76,7 @@ pub(super) async fn check(db: &Database, dir: &Path) -> Test {
             s.query(
                 "SELECT i.id, c.library, c.payload FROM calibration i
                  JOIN __kor_content_calibration c
-                   ON i.__kor_tenant = c.tenant AND i.signal_bytes = c.version
+                   ON i.signal_bytes = c.version
                  ORDER BY i.id",
                 &[],
             )

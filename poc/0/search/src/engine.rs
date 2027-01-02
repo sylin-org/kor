@@ -8,11 +8,12 @@ type Inference<'a> = Pin<Box<dyn Future<Output = Result<Point, Error>> + Send + 
 
 /// An embedding space and its optional reuse policy. Supply another engine
 /// in a narrower scope to replace both, even for models of the same dimension.
+#[derive(Clone)]
 pub struct Engine {
     dimension: usize,
     profile: Option<String>,
-    embed: Box<dyn for<'a> Fn(&'a str) -> Inference<'a> + Send + Sync>,
-    memo: Option<Memo>,
+    embed: Arc<dyn for<'a> Fn(&'a str) -> Inference<'a> + Send + Sync>,
+    memo: Option<Arc<Memo>>,
 }
 
 struct Memo {
@@ -27,7 +28,7 @@ pub fn using<const N: usize>(model: impl Embed + 'static) -> Engine {
     Engine {
         dimension: usize::from(Vector::<N>::dim()),
         profile: None,
-        embed: Box::new(move |text| {
+        embed: Arc::new(move |text| {
             let model = model.clone();
             Box::pin(async move {
                 // Vector<N> has already checked the dimension and finiteness.
@@ -53,8 +54,8 @@ impl Engine {
         let profile = (!name.trim().is_empty()).then_some(name);
         if self.profile != profile {
             self.profile = profile;
-            if let Some(memo) = &mut self.memo {
-                memo.entries.get_mut().unwrap().clear();
+            if let Some(memo) = self.memo.take() {
+                self = self.memoize(memo.capacity);
             }
         }
         self
@@ -70,9 +71,11 @@ impl Engine {
     /// for its lifetime. Replace it when the model or that boundary changes.
     #[must_use]
     pub fn memoize(mut self, capacity: usize) -> Self {
-        self.memo = (capacity != 0).then(|| Memo {
-            capacity,
-            entries: Mutex::default(),
+        self.memo = (capacity != 0).then(|| {
+            Arc::new(Memo {
+                capacity,
+                entries: Mutex::default(),
+            })
         });
         self
     }

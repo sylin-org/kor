@@ -5,9 +5,7 @@
 mod support;
 
 use kor::App;
-use kor_data::{
-    Error as SaveError, Manage, Outcome, Pending, Record, Tenant, rollback, transaction,
-};
+use kor_data::{Error as SaveError, Manage, Outcome, Pending, Record, rollback, transaction};
 use kor_data_relational::{Column, Database, Error, Outbox, Session, Value};
 use kor_media::{GenericImageView, RgbaImage, png};
 use p6_attachments::Attachment;
@@ -17,7 +15,6 @@ use std::path::Path;
 use std::process::{self, Command};
 use support::Test;
 
-const TENANT: Tenant = Tenant(41);
 const ID: i64 = 7;
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -35,7 +32,6 @@ fn child() -> Test {
 }
 
 async fn participant(db: Database, dir: &Path, role: &str) -> Test {
-    let db = db.with_legacy_tenants();
     let fault = env::var("KOR_PREVIEW_FAULT").ok();
     let db = match fault.as_deref() {
         Some("create" | "publish" | "replace") => db.wrap_sessions(Interrupt),
@@ -60,7 +56,7 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
                 check_result(&queue).await?;
             }
             _ => {
-                // Each worker sees the same revision before either may publish.
+                // Both workers prepare a preview from the same input before either publishes.
                 let job = pending(&queue, 4).await?;
                 let prepared = prepare(job.key).await?.unwrap();
                 support::ready(dir, role)?;
@@ -74,7 +70,6 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
         }
         Test::Ok(())
     })
-    .with(TENANT)
     .await?
 }
 
@@ -83,7 +78,6 @@ async fn pending(queue: &Outbox<Attachment>, revision: i64) -> Result<Pending<i6
     assert_eq!(
         job,
         Pending {
-            tenant: TENANT,
             name: "preview".into(),
             key: ID,
             revision,
@@ -93,7 +87,7 @@ async fn pending(queue: &Outbox<Attachment>, revision: i64) -> Result<Pending<i6
 }
 
 async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
-    // The new process inherits this worker's database, home and tenant.
+    // The new process inherits this worker's database and home.
     let crash = |phase: &str, code| -> Test {
         let status = Command::new(env::current_exe()?)
             .args(["--exact", "child", "--nocapture"])
@@ -113,17 +107,11 @@ async fn exercise_failures(db: &Database, queue: &Outbox<Attachment>) -> Test {
     let copy = db.named_table::<Attachment>("other_files")?.with(work())?;
     copy.ensure().await?;
     let other = App::builder().store(copy).build()?;
-    other.scope(original.save()).with(TENANT).await??;
+    other.scope(original.save()).await??;
     let preview = prepare(ID).await?.unwrap();
-    let refused = other.scope(preview.publish()).with(TENANT).await?;
+    let refused = other.scope(preview.publish()).await?;
     assert!(matches!(refused, Err(SaveError::RouteChanged)));
-    assert!(
-        !other
-            .scope(Attachment::require(ID))
-            .with(TENANT)
-            .await??
-            .ready
-    );
+    assert!(!other.scope(Attachment::require(ID)).await??.ready);
     // In a caller transaction the image, permission and request roll back together.
     let cancelled: Outcome<()> = transaction(async {
         let mut edit = Attachment::require(ID).await?;

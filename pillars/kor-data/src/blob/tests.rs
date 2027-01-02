@@ -130,10 +130,7 @@ fn a_note_inside_an_optional_value_cannot_hide_the_required_bytes() {
 
 #[test]
 fn a_provider_can_take_the_parameters_without_copying_the_pending_bytes() {
-    use crate::{
-        Tenant,
-        provider::{Intent, Proposal},
-    };
+    use crate::provider::{Intent, Proposal};
 
     #[kor::entity]
     struct File {
@@ -147,15 +144,15 @@ fn a_provider_can_take_the_parameters_without_copying_the_pending_bytes() {
     let proposal = Proposal {
         retained: false,
         record: &record,
-        partition: crate::provider::Partition::new(Some(Tenant(9)), Vec::new()),
+        partition: crate::provider::Partition::new(vec![("account", "east".into())]),
         values: record.try_leaf_scalars().unwrap(),
         intent: Intent::Replace,
         policy: &linqr::policy::Policy::new(),
     };
     let handle = get(proposal.record(), File::F_CONTENT).unwrap();
-    let (tenant, values, intent, _) = proposal.into_parts();
-    assert!(tenant.keys.is_empty());
-    assert_eq!((tenant.tenant, intent), (Some(Tenant(9)), Intent::Replace));
+    let (partition, values, intent, _) = proposal.into_parts();
+    assert_eq!(partition.get("account"), Some("east"));
+    assert_eq!(intent, Intent::Replace);
     assert_eq!(values, [Scalar::I64(7), handle.version().to_scalar()]);
     let bytes = handle.pending().unwrap();
     handle

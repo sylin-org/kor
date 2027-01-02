@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant, on_enter, on_exit};
+use kor_data::{Error, Manage, Record, on_enter, on_exit};
 use kor_data_relational::{Database, Error as RelationalError, SchemaChange};
 use p1_domain::{Todo, TodoId};
 
@@ -13,9 +13,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(|| {
-        p1_relational::sqlite(dir.path()).with_legacy_tenants()
-    }))?;
+    block_on(contract(|| p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -23,7 +21,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(|| p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres))
 }
 
 fn todo(id: TodoId, done: bool) -> Todo {
@@ -36,6 +34,7 @@ fn todo(id: TodoId, done: bool) -> Todo {
 
 async fn contract(open: impl Fn() -> Database) -> Test {
     let id = TodoId::fresh();
+    let other = TodoId::fresh();
     {
         let db = open();
         let table = db
@@ -60,7 +59,6 @@ async fn contract(open: impl Fn() -> Database) -> Test {
                 assert!(!Todo::require(id).await?.done);
                 Ok::<_, Box<dyn std::error::Error>>(refused.proposal)
             })
-            .with(Tenant(3))
             .await??;
         let first = outbox.pending().await?;
         assert!(matches!(first.as_slice(), [job] if job.name == "reminder" && job.revision == 1));
@@ -78,9 +76,8 @@ async fn contract(open: impl Fn() -> Database) -> Test {
             todo(id, false).upsert().await?;
             Test::Ok(())
         })
-        .with(Tenant(3))
         .await??;
-        app.scope(todo(id, false).save()).with(Tenant(7)).await??;
+        app.scope(todo(other, false).save()).await??;
         missing_reaction(&db, &app).await?;
     }
 
@@ -93,17 +90,16 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         .with(on_enter("reminder", Todo::pending()))?;
     assert_eq!(table.ensure().await?, SchemaChange::Unchanged);
     let mut jobs = table.outbox()?.pending().await?;
-    jobs.sort_unstable_by_key(|job| (job.tenant.0, job.revision));
+    jobs.sort_unstable_by_key(|job| (job.key == other, job.revision));
     let expected = [
-        ("reminder", Tenant(3), 1),
-        ("completed", Tenant(3), 3),
-        ("reminder", Tenant(3), 5),
-        ("reminder", Tenant(7), 1),
+        ("reminder", id, 1),
+        ("completed", id, 3),
+        ("reminder", id, 5),
+        ("reminder", other, 1),
     ];
     assert_eq!(jobs.len(), expected.len());
     for (job, event) in jobs.iter().zip(expected) {
-        assert_eq!((job.name.as_str(), job.tenant, job.revision), event);
-        assert_eq!(job.key, id);
+        assert_eq!((job.name.as_str(), job.key, job.revision), event);
     }
     bound_conditions(&db).await?;
     composite_key(&db).await

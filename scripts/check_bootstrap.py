@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
+FACADE = (ROOT / "core/kor").as_posix()
 ENTRY = b"kor::main!();\n"
 SCAN = """
 pub struct Document(pub String);
@@ -107,12 +108,12 @@ edition = "2024"
         code = COUNTER.replace("LABEL", label).replace("METHOD", method)
         contributor(name, code, "kor.workspace = true\nkor-scan.workspace = true\n[features]\nshort=[]")
 
-    write(work, "Cargo.toml", """[workspace]
+    write(work, "Cargo.toml", f"""[workspace]
 members = ["cli", "acme-counter", "kor-*"]
 resolver = "3"
 [workspace.dependencies]
-kor = {path="../../core/kor"}
-kor-scan = {path="kor-scan"}
+kor = {{path="{FACADE}"}}
+kor-scan = {{path="kor-scan"}}
 """)
 
 
@@ -201,7 +202,7 @@ kor-extra = {{path="../kor-extra"}}""")
         manifest(deps)
         run(label, "words:7", "lines:3")
         run(f"{label}, independent hosts", binary="embedded")
-    manifest(vendor + regular, 'engine = {package="kor", path="../../../core/kor", features=["launcher"]}')
+    manifest(vendor + regular, f'engine = {{package="kor", path="{FACADE}", features=["launcher"]}}')
     run("renamed facade", binary="renamed")
 
     for key in ["kor-bad", "independent-kor-tools"]:
@@ -211,7 +212,7 @@ kor-extra = {{path="../kor-extra"}}""")
 
 
 if __name__ == "__main__":
-    target = ROOT / "target"
+    target = Path(os.environ.get("KOR_CHECK_ROOT", ROOT / "target")).resolve()
     target.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="bootstrap-", dir=target) as directory:
         workspace = Path(directory)

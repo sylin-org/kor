@@ -1,6 +1,7 @@
 //! A target interprets the plain values visible at its own installation.
 //! The checked input list is also the source of its explanation.
 use std::any::Any;
+use std::cell::RefCell;
 use std::error::Error;
 use std::panic::Location;
 use std::sync::{Arc, OnceLock};
@@ -17,10 +18,29 @@ pub struct Contribution<'a, T> {
     pub path: &'a [usize],
     pub name: Option<&'a str>,
     pub origin: &'static Location<'static>,
+    scoped: &'a RefCell<Vec<(usize, Input)>>,
+}
+
+impl<T> Contribution<'_, T> {
+    /// Retain a declared reader and expose its input on this installation.
+    /// The input can arrive later, when the caller enters a scope.
+    pub fn bind_optional<V>(&self, reader: &crate::ScopeInput<V>) -> crate::ScopeInput<V> {
+        self.scoped.borrow_mut().push((
+            self.id,
+            Input {
+                id: reader.input,
+                name: reader.name,
+                need: Need::Optional,
+            },
+        ));
+        reader.clone()
+    }
 }
 
 type Cause = Box<dyn Error + Send + Sync>;
-type Collect = dyn Fn(&AppBuilder, &Catalog, &[usize]) -> Result<Fact, Cause> + Send + Sync;
+type Collect = dyn Fn(&AppBuilder, &Catalog, &[usize], &RefCell<Vec<(usize, Input)>>) -> Result<Fact, Cause>
+    + Send
+    + Sync;
 
 pub(super) struct Assembly {
     collect: Box<Collect>,
@@ -61,13 +81,17 @@ where
     U: Any + Send + Sync,
     E: Into<Cause>,
 {
-    let make = move |app: &AppBuilder, catalog: &Catalog, ids: &[usize]| {
+    let make = move |app: &AppBuilder,
+                     catalog: &Catalog,
+                     ids: &[usize],
+                     scoped: &RefCell<Vec<(usize, Input)>>| {
         let parts = ids
             .iter()
             .map(|&id| {
                 let item = catalog.item(app, id);
                 Contribution {
                     id,
+                    scoped,
                     value: item.value::<T>().expect("checked literal input"),
                     path: catalog.path(Some(id)),
                     name: item.name(),
@@ -104,7 +128,7 @@ impl Catalog {
             return Err(CompositionError::NotAssembly { input });
         }
         // A removal preview sees the root fact installed by this very request.
-        let facts = &app.root.facts;
+        let facts = app.root.facts();
         if !app.built && facts.iter().any(|f| f.as_ref().type_id() == request.id) {
             return Err(CompositionError::ConflictingContext { input });
         }
@@ -113,8 +137,17 @@ impl Catalog {
 
     // Only the consuming build reaches this step. A bind or a removal
     // preview can validate the declarations but never calls their author.
-    pub(super) fn assemble(&self, app: &mut AppBuilder) -> Result<(), CompositionError> {
+    pub(super) fn assemble(&mut self, app: &mut AppBuilder) -> Result<(), CompositionError> {
+        let scoped = RefCell::new(Vec::new());
         for (id, slot) in self.slots.iter().enumerate() {
+            if slot.boundary.is_none()
+                && let Some(setting) = &slot.setting
+                && self
+                    .choice(None, slot.output.id)
+                    .is_none_or(|choice| choice == super::Choice::Fixed(id))
+            {
+                app.root.add_fact(setting.clone());
+            }
             let item = self.item(app, id);
             let Some(Provider {
                 make: Factory::Assemble(target),
@@ -124,14 +157,12 @@ impl Catalog {
                 continue;
             };
             let inputs = &slot.inputs[0].providers;
-            let value =
-                Scope::within(None, || (target.collect)(app, self, inputs)).map_err(|source| {
-                    CompositionError::Assembly {
-                        output: slot.output.name,
-                        address: app.diagnostic_label(item.path()),
-                        origin: item.origin(),
-                        source,
-                    }
+            let value = Scope::within(None, || (target.collect)(app, self, inputs, &scoped))
+                .map_err(|source| CompositionError::Assembly {
+                    output: slot.output.name,
+                    address: app.diagnostic_label(item.path()),
+                    origin: item.origin(),
+                    source,
                 })?;
             let fact = slot.context.then(|| value.clone());
             assert!(
@@ -139,7 +170,13 @@ impl Catalog {
                 "one assembly per installation"
             );
             if let Some(fact) = fact {
-                app.root.facts.push(fact);
+                app.root.add_fact(fact);
+            }
+        }
+        for (id, input) in scoped.into_inner() {
+            let inputs = &mut self.slots[id].scoped;
+            if !inputs.iter().any(|i| i.id == input.id) {
+                inputs.push(input);
             }
         }
         Ok(())

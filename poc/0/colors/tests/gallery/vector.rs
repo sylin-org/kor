@@ -1,6 +1,5 @@
 use super::*;
 use kor::{CompositionError, LinqSource, RunError};
-use kor_data::Tenant;
 use kor_data_pgvector::{PgVector, pgvector};
 use kor_data_vector::{Space, Vector};
 use kor_media::{GenericImageView, Image};
@@ -72,7 +71,7 @@ pub(super) async fn search(db: &Database) -> Test {
     let work = artwork(10, "Private", 16)?;
     let point = histogram(&picture("Example", 16)?.open().await?);
     assert_eq!(point.as_slice(), &[0., 0., 0., 0., 1., 0., 0., 0.]);
-    // A tenant and UUID alone cannot distinguish two copies in separate catalogs.
+    // A UUID alone cannot distinguish two copies in separate catalogs.
     let unsupported = async || {
         assert!(matches!(
             colors.nearest(point, &[work.id], 1).await,
@@ -143,17 +142,24 @@ pub(super) async fn search(db: &Database) -> Test {
     .await??;
 
     let permitted = Permit::from(Artwork::rule(|a| a.image.title == "Public"));
-    app.scope(async {
-        let same_id = artwork(14, "Public", 16)?.save().await?.id;
-        index(&colors, same_id).await?;
-        assert_eq!(
-            nearest(&colors, point, &permitted, 3).await?,
-            [(same_id, 0.0)]
-        );
-        Test::Ok(())
-    })
-    .with(Tenant(7))
-    .await??;
+    // An independent catalog can reuse an ID without reusing the first point.
+    let other = db.named_table::<Artwork>("other_catalog")?;
+    other.ensure().await?;
+    let separate = App::builder().store(other).build()?;
+    let other_colors = Colors::new("other_colors", pgvector(env::var("KOR_TEST_POSTGRES")?))?;
+    other_colors.ensure().await?;
+    separate
+        .scope(async {
+            let colors = other_colors;
+            let same_id = artwork(14, "Public", 16)?.save().await?.id;
+            index(&colors, same_id).await?;
+            assert_eq!(
+                nearest(&colors, point, &permitted, 3).await?,
+                [(same_id, 0.0)]
+            );
+            Test::Ok(())
+        })
+        .await??;
 
     app.scope(async {
         let hits = nearest(&colors, point, &permitted, 3).await?;

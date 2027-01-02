@@ -1,22 +1,40 @@
 //! Independent contributions to the name of a managed resource.
 use crate::Error;
-use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
-use std::cmp::Reverse;
-use std::sync::Arc;
+use kor::{AppBuilder, Contribution, Scope, ScopeInput, assemble};
 
 /// Offer with `Module::with`. The declaration applies to all managed models of this host.
 #[derive(Clone)]
 pub struct ResourcePart {
     position: Position,
-    priority: u16,
-    read: Arc<dyn Fn() -> Result<Option<String>, ScopeError> + Send + Sync>,
+    input: ScopeInput<Option<String>>,
 }
 
 /// A position in the name of a physical resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Position {
+    OuterPrefix,
     Prefix,
     Suffix,
+    OuterSuffix,
+}
+
+impl ResourcePart {
+    /// Read changing state on every use instead of taking a scoped snapshot.
+    #[must_use]
+    pub fn live(mut self) -> Self {
+        self.input = self.input.live();
+        self
+    }
+
+    /// Put this contribution outside the ordinary prefix or suffix.
+    #[must_use]
+    pub fn outer(mut self) -> Self {
+        self.position = match self.position {
+            Position::OuterPrefix | Position::Prefix => Position::OuterPrefix,
+            Position::OuterSuffix | Position::Suffix => Position::OuterSuffix,
+        };
+        self
+    }
 }
 
 /// One resolved contribution. Join its ID with the host's capability inventory.
@@ -25,36 +43,27 @@ pub enum Position {
 pub struct NamePart {
     pub id: usize,
     pub position: Position,
-    pub priority: u16,
     pub value: String,
 }
 
 fn part<T: Send + Sync + 'static>(
     position: Position,
-    priority: u16,
     read: fn(&T) -> Option<&str>,
 ) -> ResourcePart {
     ResourcePart {
         position,
-        priority,
-        read: Arc::new(move || Ok(read(Scope::get::<T>()?.as_ref()).map(str::to_owned))),
+        input: ScopeInput::new(move |input: &T| read(input).map(str::to_owned)),
     }
 }
 
-/// A required scoped fact may deliberately omit a prefix. Higher priorities come first.
-pub fn prefix<T: Send + Sync + 'static>(
-    priority: u16,
-    read: fn(&T) -> Option<&str>,
-) -> ResourcePart {
-    part(Position::Prefix, priority, read)
+/// Contribute a prefix while the input is present.
+pub fn prefix<T: Send + Sync + 'static>(read: fn(&T) -> Option<&str>) -> ResourcePart {
+    part(Position::Prefix, read)
 }
 
-/// Add a suffix after the partition path. Priorities order contributions on this side only.
-pub fn suffix<T: Send + Sync + 'static>(
-    priority: u16,
-    read: fn(&T) -> Option<&str>,
-) -> ResourcePart {
-    part(Position::Suffix, priority, read)
+/// Add a suffix after the partition path.
+pub fn suffix<T: Send + Sync + 'static>(read: fn(&T) -> Option<&str>) -> ResourcePart {
+    part(Position::Suffix, read)
 }
 
 struct Installed;
@@ -71,15 +80,25 @@ pub(super) fn install(app: AppBuilder) -> AppBuilder {
 
 fn plan(inputs: &[Contribution<'_, ResourcePart>]) -> Result<Plan, Error> {
     let mut parts: Vec<_> = inputs.iter().collect();
-    let key = |r: &ResourcePart| (r.position, Reverse(r.priority));
-    parts.sort_by_key(|c| key(c.value));
+    parts.sort_by_key(|c| c.value.position);
     for pair in parts.windows(2) {
-        if key(pair[0].value) == key(pair[1].value) {
+        if pair[0].value.position == pair[1].value.position {
             return Err(Error::ResourceConflict(pair[0].origin, pair[1].origin));
         }
     }
     Ok(Plan(
-        parts.into_iter().map(|c| (c.id, c.value.clone())).collect(),
+        parts
+            .into_iter()
+            .map(|c| {
+                (
+                    c.id,
+                    ResourcePart {
+                        position: c.value.position,
+                        input: c.bind_optional(&c.value.input),
+                    },
+                )
+            })
+            .collect(),
     ))
 }
 
@@ -97,7 +116,7 @@ pub fn resource_name<T: crate::Entity>() -> Result<Option<&'static str>, Error> 
 pub(super) struct ResolvedName {
     pub names: Vec<NamePart>,
     pub name: Option<&'static str>,
-    pub legacy: bool,
+    pub requires_tagged_name: bool,
 }
 
 fn slug(value: &str) -> bool {
@@ -114,7 +133,7 @@ impl ResolvedName {
     // introduces the path, doubled separators introduce additional suffixes.
     // Fall back to the tagged identity for anything outside this grammar.
     pub fn render(&self, base: &str, separator: char, path: &[String]) -> Option<String> {
-        if self.legacy
+        if self.requires_tagged_name
             || !base.split('.').all(slug)
             || !separator.is_ascii_punctuation()
             || separator == '.'
@@ -125,7 +144,11 @@ impl ResolvedName {
         }
         let mut result = String::new();
         let first = base.split(separator).next()?;
-        for part in self.names.iter().filter(|n| n.position == Position::Prefix) {
+        for part in self
+            .names
+            .iter()
+            .filter(|n| matches!(n.position, Position::Prefix | Position::OuterPrefix))
+        {
             if !slug(&part.value) || part.value.contains(separator) || part.value == first {
                 return None;
             }
@@ -137,7 +160,11 @@ impl ResolvedName {
             result.push(separator);
             result.push_str(path);
         }
-        for part in self.names.iter().filter(|n| n.position == Position::Suffix) {
+        for part in self
+            .names
+            .iter()
+            .filter(|n| matches!(n.position, Position::Suffix | Position::OuterSuffix))
+        {
             if !slug(&part.value) {
                 return None;
             }
@@ -153,12 +180,16 @@ pub(super) fn resolve() -> Result<ResolvedName, Error> {
     let plan = Scope::get::<Plan>().map_err(Error::Scope)?;
     let mut resource = ResolvedName::default();
     for (id, part) in &plan.0 {
-        if let Some(value) = (part.read)().map_err(Error::Scope)? {
+        let choice = match part.input.read() {
+            Ok(choice) => choice,
+            Err(kor::ScopeError::Missing { .. }) => continue,
+            Err(error) => return Err(Error::Scope(error)),
+        };
+        if let Some(value) = choice.as_ref() {
             resource.names.push(NamePart {
                 id: *id,
                 position: part.position,
-                priority: part.priority,
-                value,
+                value: value.clone(),
             });
         }
     }

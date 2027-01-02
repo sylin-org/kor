@@ -26,11 +26,12 @@ fn main() -> ResultOf {
         let engine = search::using::<384>(model).memoize(16);
         #[cfg(feature = "indexed")]
         let engine = engine.versioned(std::env::var("KOR_TEST_EMBEDDING_PROFILE")?);
-        app.context(search::text(|t: &Todo| &t.title))
-            .context(engine)
+        search::install::<Todo>(app)
+            .with(search::text::<Todo>(|t| t.title))
+            .with(engine)
     };
     #[cfg(feature = "indexed")]
-    let app = app.context(search::index::indexed::<Todo, 384>(
+    let app = app.with(search::index::indexed::<Todo, 384>(
         HOME,
         pgvector::pgvector(std::env::var("KOR_TEST_POSTGRES")?),
     ));

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use kor::{ScopeError, prelude::*};
+use kor::prelude::*;
 use kor_data::{Database, Databases, Error, Manage, Record, Store, manage, partition};
 use kor_data_relational::Value;
 use p1_allocation::{INHERIT, example::*, sign_in, tenancy};
@@ -36,13 +36,16 @@ fn sqlite(path: &Path) -> Database {
     Database::new("sqlite", path.to_string_lossy().into_owned()).create_if_missing()
 }
 
-async fn write(db: &Databases, store: Store, title: &str) -> Test {
+async fn write(db: &Databases, store: Store, title: &str, assigned: bool) -> Test {
     let location = db.at(store);
     assert!(location.verify::<Todo>().await.is_err());
     location.make_available::<Todo>().await?;
     location.verify::<Todo>().await?;
     assert!(Todo::find("one").await?.is_none());
-    todo(title).save().await?;
+    let write = todo(title).save();
+    let target = write.explain()?.resource.unwrap();
+    assert_eq!(target.store_contributor.is_some(), assigned);
+    write.await?;
     // The second author leaves preparation to the first save.
     Event {
         id: 1,
@@ -129,7 +132,7 @@ fn one_allocation_routes_two_models_and_their_catalogs() -> Test {
     let dedicated = sign_in("CompanyC", COMPANY_C, PREMIUM, BASELINE, authorized)?;
     block_on(async {
         plain
-            .scope(archive().scope(write(&ordinary, SHARED, "plain")))
+            .scope(archive().scope(write(&ordinary, SHARED, "plain", false)))
             .await???;
         let cases = [
             (&company_a, "A"),
@@ -137,7 +140,7 @@ fn one_allocation_routes_two_models_and_their_catalogs() -> Test {
             (&company_b, "B"),
         ];
         for (allocation, title) in cases {
-            app.scope(archive().scope(write(&db, allocation.source().clone(), title)))
+            app.scope(archive().scope(write(&db, allocation.source().clone(), title, true)))
                 .with(allocation.clone())
                 .await???;
         }
@@ -146,6 +149,13 @@ fn one_allocation_routes_two_models_and_their_catalogs() -> Test {
                 .with(allocation.clone())
                 .await???;
         }
+        // A display rename still opens the two existing tables.
+        let renamed = sign_in("A & Partners", INHERIT, INHERIT, BASELINE, |_, _, _| {
+            Some(p1_allocation::AllocationId(1))
+        })?;
+        app.scope(archive().scope(read("A")))
+            .with(renamed)
+            .await???;
         let stores = [(SHARED, shared.as_path()), (PRIVATE, private.as_path())];
         let mapping = || archive().scope(async { kor_data::resource::<Todo>() });
         let ordinary = plain.scope(mapping()).await???;
@@ -156,9 +166,9 @@ fn one_allocation_routes_two_models_and_their_catalogs() -> Test {
             )]]
         );
         for (allocation, table) in [
-            (&company_a, "companya_todo_cold_storage"),
+            (&company_a, "a1_todo_cold_storage"),
             (&dedicated, "todo_cold_storage"),
-            (&company_b, "companyb_todo_cold_storage"),
+            (&company_b, "a2_todo_cold_storage"),
         ] {
             let resource = app.scope(mapping()).with(allocation.clone()).await???;
             assert_eq!(resource.store.as_ref(), allocation.source());
@@ -168,32 +178,12 @@ fn one_allocation_routes_two_models_and_their_catalogs() -> Test {
             );
         }
 
-        app.scope(archive().scope(async {
-            assert!(matches!(
-                Todo::find("one").await,
-                Err(Error::Scope(ScopeError::Missing { .. }))
-            ));
-            assert!(matches!(
-                db.at(SHARED).verify::<Todo>().await,
-                Err(Error::Scope(ScopeError::Missing { .. }))
-            ));
-        }))
-        .await??;
-        app.scope(archive().scope(async {
-            assert!(matches!(
-                SHARED.scope(Todo::find("one")).await?,
-                Err(Error::StoreDenied)
-            ));
-            assert!(matches!(
-                db.at(SHARED).make_available::<Todo>().await,
-                Err(Error::StoreDenied)
-            ));
-            Test::Ok(())
-        }))
-        .with(dedicated.clone())
-        .await???;
-
-        // The live default has exactly the table and key a fallback would use.
+        // Absence restores the host default. An explicit choice wins during a session.
+        app.scope(archive().scope(read("plain"))).await???;
+        app.scope(archive().scope(SHARED.scope(read("plain"))))
+            .with(dedicated.clone())
+            .await????;
+        // A selected destination that goes away never restarts inheritance.
         db.retire(PRIVATE)?;
         let refused = app
             .scope(archive().scope(todo("wrong").save()))
@@ -206,15 +196,15 @@ fn one_allocation_routes_two_models_and_their_catalogs() -> Test {
         inspect(&shared, "todo_cold_storage", "event_cold_storage", "plain").await?;
         inspect(
             &shared,
-            "companya_todo_cold_storage",
-            "companya_event_cold_storage",
+            "a1_todo_cold_storage",
+            "a1_event_cold_storage",
             "A",
         )
         .await?;
         inspect(
             &shared,
-            "companyb_todo_cold_storage",
-            "companyb_event_cold_storage",
+            "a2_todo_cold_storage",
+            "a2_event_cold_storage",
             "B",
         )
         .await?;
@@ -258,7 +248,7 @@ fn explicit_tables_and_relational_identifier_limits_survive_composition() -> Tes
                 db.at(SHARED).make_available::<Published>().await,
                 Err(Error::Incompatible)
             ));
-            let room = 63 - "companya_todo_".len();
+            let room = 63 - "a1_todo_".len();
             partition("a".repeat(room))
                 .scope(todo("fits").save())
                 .await??;

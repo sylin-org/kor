@@ -10,7 +10,7 @@ use kor::{CompositionError, Lease, Module, Plan, Readiness, Scope, Shared, manag
 
 use super::{Clock, TLS, TlsVerify};
 
-pub struct Tenant(pub &'static str);
+pub struct Reader(pub &'static str);
 struct Office(&'static str);
 
 #[derive(Clone, Debug)]
@@ -19,7 +19,7 @@ pub struct Entry {
     pub clock: u64,
     pub office: &'static str,
     pub path: Vec<usize>,
-    pub tenant: Option<&'static str>,
+    pub reader: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -37,7 +37,7 @@ fn record(step: &'static str) {
         clock: Scope::get::<Clock>().unwrap().0,
         office: Scope::get::<Office>().unwrap().0,
         path: Scope::current().unwrap().path().to_vec(),
-        tenant: Scope::get::<Tenant>().ok().map(|t| t.0),
+        reader: Scope::get::<Reader>().ok().map(|t| t.0),
     };
     Scope::get::<Journal>()
         .unwrap()

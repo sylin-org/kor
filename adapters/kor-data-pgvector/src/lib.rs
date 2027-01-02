@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-use kor_data_vector::{Error, Index, Tenant, Uuid, Vector};
+use kor_data_vector::{Error, Index, Uuid, Vector};
 use postgres::error::SqlState;
 use postgres::{Client, NoTls, Transaction};
 use std::sync::Arc;
@@ -37,15 +37,15 @@ fn relation<const N: usize>(space: &str) -> Result<String, Error> {
     if !(1..=16_000).contains(&N) {
         return Err(Error::Unsupported);
     }
-    if space.len() > 40
-        || !space.starts_with(|c: char| c.is_ascii_lowercase())
+    if space.len() > 63
+        || !space.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
         || !space
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     {
         return Err(Error::InvalidValue);
     }
-    Ok(format!(r#"public."__kor_vector_{space}""#))
+    Ok(format!(r#"public."{space}""#))
 }
 
 impl PgVector {
@@ -65,8 +65,8 @@ impl PgVector {
                 tx.batch_execute(&format!(
                     "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
                      CREATE TABLE IF NOT EXISTS {table} (
-                         tenant bigint NOT NULL, key uuid NOT NULL,
-                         point public.vector({N}) NOT NULL, PRIMARY KEY (tenant, key)
+                         key uuid NOT NULL,
+                         point public.vector({N}) NOT NULL, PRIMARY KEY (key)
                      )"
                 ))
                 .map_err(driver)?;
@@ -89,7 +89,7 @@ fn verify(tx: &mut Transaction<'_>, table: &str, dimensions: i32) -> Result<(), 
          JOIN pg_catalog.pg_constraint p ON p.conrelid = c.oid AND p.contype = 'p'
          WHERE c.oid = pg_catalog.to_regclass($1::text)
            AND c.relkind = 'r' AND c.relpersistence = 'p'
-           AND NOT p.condeferrable AND p.conkey = ARRAY[1, 2]::smallint[]
+           AND NOT p.condeferrable AND p.conkey = ARRAY[1]::smallint[]
            AND NOT EXISTS (SELECT FROM pg_catalog.pg_index i
                            WHERE i.indrelid = c.oid AND NOT i.indisprimary
                              AND (i.indisunique OR i.indisexclusion))
@@ -97,12 +97,11 @@ fn verify(tx: &mut Transaction<'_>, table: &str, dimensions: i32) -> Result<(), 
                            WHERE inhrelid = c.oid OR inhparent = c.oid)
            AND EXISTS (SELECT FROM pg_catalog.pg_extension
                        WHERE extname = 'vector' AND extnamespace = 'public'::regnamespace)
-           AND (SELECT count(*) = 3 AND bool_and(
+           AND (SELECT count(*) = 2 AND bool_and(
                   a.attnotnull AND a.attgenerated = '' AND a.attidentity = '' AND
                   CASE a.attnum
-                    WHEN 1 THEN a.attname = 'tenant' AND a.atttypid = 'bigint'::regtype
-                    WHEN 2 THEN a.attname = 'key' AND a.atttypid = 'uuid'::regtype
-                    WHEN 3 THEN a.attname = 'point' AND a.atttypid = 'public.vector'::regtype
+                    WHEN 1 THEN a.attname = 'key' AND a.atttypid = 'uuid'::regtype
+                    WHEN 2 THEN a.attname = 'point' AND a.atttypid = 'public.vector'::regtype
                                 AND a.atttypmod = $2
                     ELSE false
                   END)
@@ -120,21 +119,15 @@ impl<const N: usize> Index<N> for PgVector {
         self.run::<N, _>(space, true, |_, _| Ok(())).await
     }
 
-    async fn put(
-        &self,
-        space: &str,
-        tenant: Tenant,
-        key: Uuid,
-        point: Vector<N>,
-    ) -> Result<(), Error> {
+    async fn put(&self, space: &str, key: Uuid, point: Vector<N>) -> Result<(), Error> {
         self.run::<N, _>(space, false, move |tx, table| {
             let key = NativeId::from_u128(key.as_u128());
             let sql = format!(
-                "INSERT INTO {table} (tenant, key, point) VALUES ($1, $2, $3::real[]::public.vector)
-                 ON CONFLICT (tenant, key) DO UPDATE SET point = excluded.point"
+                "INSERT INTO {table} (key, point) VALUES ($1, $2::real[]::public.vector)
+                 ON CONFLICT (key) DO UPDATE SET point = excluded.point"
             );
             let written = tx
-                .execute(&sql, &[&tenant.0, &key, &point.as_slice()])
+                .execute(&sql, &[&key, &point.as_slice()])
                 .map_err(driver)?;
             if written != 1 {
                 return Err(Error::Incompatible);
@@ -147,7 +140,6 @@ impl<const N: usize> Index<N> for PgVector {
     async fn nearest(
         &self,
         space: &str,
-        tenant: Tenant,
         point: Vector<N>,
         allowed: &[Uuid],
         take: usize,
@@ -162,13 +154,13 @@ impl<const N: usize> Index<N> for PgVector {
             // nearest-neighbor index cannot supply a truncated candidate set.
             let sql = format!(
                 "WITH eligible AS MATERIALIZED (
-                     SELECT key, point OPERATOR(public.<->) $3::real[]::public.vector AS distance
-                     FROM {table} WHERE tenant = $1 AND key = ANY($2::uuid[])
+                     SELECT key, point OPERATOR(public.<->) $2::real[]::public.vector AS distance
+                     FROM {table} WHERE key = ANY($1::uuid[])
                  )
-                 SELECT key, distance FROM eligible ORDER BY distance, key LIMIT $4"
+                 SELECT key, distance FROM eligible ORDER BY distance, key LIMIT $3"
             );
             let rows = tx
-                .query(&sql, &[&tenant.0, &keys, &point.as_slice(), &limit])
+                .query(&sql, &[&keys, &point.as_slice(), &limit])
                 .map_err(driver)?;
             rows.into_iter()
                 .map(|row| {

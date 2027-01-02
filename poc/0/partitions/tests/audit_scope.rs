@@ -81,7 +81,7 @@ async fn contract(db: Database) -> Test {
             reporter: None
         })
     };
-    // Neither tenant nor branch is redundant. The parent ID collides in all three.
+    // Neither account nor branch is redundant. The parent ID collides in all three.
     for (account, member, name) in [
         (desk.clone(), east.clone(), "East"),
         (desk.clone(), west.clone(), "West"),

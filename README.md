@@ -237,7 +237,7 @@ Our eighth founding law is [make intent executable](VISION.md#make-intent-execut
 
 Apply the same test to the person writing a storage adapter. If the library can already copy an object by reading and writing it, a new store gets that behavior for free. A store that can copy the same object on the server can supply a faster implementation. [Capability families](docs/architecture/capability-families.md) describe how we want that reuse to work across KoR.
 
-Now suppose a gallery gets its own database. Should the author of Marketing have to change how a poster is saved? Our [ninth founding law](VISION.md#open-decisions-in-practice) says the choice should reach every applicable save through Data. The [placement experiment](poc/0/partitions/README.md) uses explicitly configured stores. Letting the owner add that database while the app runs is a [design requirement](docs/architecture/open-decisions.md#choose-a-provider-and-a-resource).
+A gallery can move to a private database without changing a line of Marketing. The operator adds a destination and selects it at sign-in. Existing records need a separate transfer. See how [a registry](poc/0/registry/README.md) and [training exercises](poc/0/rehearsal/README.md) compose around the same [checklist](poc/0/checklist/README.md). Both use [ordinary configuration](docs/architecture/configuration.md).
 
 ## Six months later, change one decision
 
@@ -257,7 +257,7 @@ The dashboard and report now include older priority-seven tickets. Only tickets 
 
 ## Explore KoR
 
-- [Vision and ten founding laws](VISION.md#ten-founding-laws) explain what belongs to the author, the contributor and the core.
+- [Vision and founding laws](VISION.md#founding-laws) explain what belongs to the author, the contributor and the core.
 - [Documentation](docs/README.md) separates the adopted design, proposed experiments and earlier reviews.
 - [Contributing](CONTRIBUTING.md) explains how to challenge a design with a concrete example. See the [agent guide](AGENTS.md), [Claude entry point](CLAUDE.md) and [compact index](llms.txt) for assisted work.
 

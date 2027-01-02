@@ -68,11 +68,8 @@ fn require(check: Option<Check>, action: RetentionAction) -> Result<(), Error> {
 // explicit archive or restore always requires that declaration.
 pub(super) fn write<T: 'static>(intent: Intent) -> Result<(Intent, bool), Error> {
     let check = check::<T>()?;
-    let intent = match intent {
-        Intent::Delete if check.is_some() => Intent::Archive,
-        other => other,
-    };
     match intent {
+        Intent::Delete if check.is_some() => require(check, RetentionAction::Retain)?,
         Intent::Archive => require(check, RetentionAction::Retain)?,
         Intent::Restore => require(check, RetentionAction::Release)?,
         _ => {}

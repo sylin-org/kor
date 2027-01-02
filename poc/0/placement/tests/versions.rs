@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, RetryIds, prelude::*};
-use kor_data::{Blob, Error, Manage, Record, Tenant};
+use kor_data::{Blob, Error, Manage, Record};
 use kor_data_relational::{Database, Table};
 use p2_placement::{Document, DocumentId};
 
@@ -15,15 +15,13 @@ fn equal_version_numbers_are_not_proof_of_identity_or_success() -> Test {
     block_on(async {
         #[cfg(feature = "sqlite")]
         exercise(
-            p1_relational::sqlite(home.path()).with_legacy_tenants(),
+            p1_relational::sqlite(home.path()),
             &home.path().join("files"),
         )
         .await?;
         #[cfg(feature = "postgres")]
         exercise(
-            p1_relational::isolated_postgres("placement_versions")
-                .await?
-                .with_legacy_tenants(),
+            p1_relational::isolated_postgres("placement_versions").await?,
             &home.path().join("pg_files"),
         )
         .await?;
@@ -33,9 +31,9 @@ fn equal_version_numbers_are_not_proof_of_identity_or_success() -> Test {
 
 async fn exercise(db: Database, _root: &std::path::Path) -> Test {
     let inline = db.named_table::<Document>("versions")?;
-    collision(inline).await?;
+    collision(&db, inline).await?;
     #[cfg(feature = "storage")]
-    collision(p2_placement::archive(&db, _root).await?).await?;
+    collision(&db, p2_placement::archive(&db, _root).await?).await?;
     let result = db.handoff_to(&db).include(p2_placement::documents(&db)?);
     assert!(matches!(
         result,
@@ -44,7 +42,7 @@ async fn exercise(db: Database, _root: &std::path::Path) -> Test {
     Ok(())
 }
 
-async fn collision(table: Table<Document>) -> Test {
+async fn collision(db: &Database, table: Table<Document>) -> Test {
     table.ensure().await?;
     let app = App::builder().store(table).build()?;
     let ids = RetryIds::default();
@@ -95,7 +93,10 @@ async fn collision(table: Table<Document>) -> Test {
             Ok::<_, Box<dyn std::error::Error>>(observed.content)
         })
         .await??;
-    let refused = app
+    let destination = db.named_table::<Document>("copy_target")?;
+    destination.ensure().await?;
+    let other = App::builder().store(destination).build()?;
+    let refused = other
         .scope(async {
             Document {
                 id: DocumentId::fresh(),
@@ -105,7 +106,6 @@ async fn collision(table: Table<Document>) -> Test {
             .save()
             .await
         })
-        .with(Tenant(3))
         .await?
         .err()
         .unwrap();

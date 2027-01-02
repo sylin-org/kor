@@ -85,9 +85,12 @@ jobs:
       - name: Check rules and compile queries without a driver
         working-directory: poc/0
         run: |
-          for package in p1-completion p1-staffing p1-records p1-questions; do
+          cargo +1.89.0 check --locked -p p1-staffing
+          for package in p1-completion p1-records p1-questions; do
             cargo +1.89.0 test --locked -p "$package"
             cargo test --locked -p "$package"
+          done
+          for package in p1-completion p1-staffing p1-records p1-questions; do
             cargo clippy --locked -p "$package" --all-targets -- -D warnings
             tree=$(cargo tree --locked -p "$package" --prefix none)
             if grep -Eq '^(kor-data-sqlite|kor-data-postgres|rusqlite|postgres|tokio-postgres) ' <<< "$tree"; then exit 1; fi

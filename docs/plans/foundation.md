@@ -1,6 +1,8 @@
 # Prelude · Application foundation epic
 
-[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Ten founding laws](../../VISION.md#ten-founding-laws) · [Capability graph](../architecture/capability-graph.md) · [Prototype](prototype.md) · [Delivery plan](delivery.md)
+[Current realignment sequence](realignment.md) · Keep independent roots and ordinary assembly available to contributors. Core carries the decisions an owner made. It has no fixed vocabulary for the layers of a solution.
+
+[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Founding laws](../../VISION.md#founding-laws) · [Capability graph](../architecture/capability-graph.md) · [Prototype](prototype.md) · [Delivery plan](delivery.md)
 
 What can an independent contributor offer to a host? Start with an ordinary Rust value or function. Let a host install the same definition twice, use it inside a larger module and remove it again. The interesting decisions are who chooses the inputs, what starts work and who can finish it.
 

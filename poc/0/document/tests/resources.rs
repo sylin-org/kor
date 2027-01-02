@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use futures_executor::block_on;
-use kor::{ScopeError, prelude::*};
+use kor::prelude::*;
 use kor_data::{Database, Databases, Error, Manage, Record, Store, manage, partition};
 use mongodb::{
     bson::{Document, doc},
@@ -44,12 +44,9 @@ fn inspect(client: &Client, database: &str, expected: &[(&str, &str)]) -> Test {
         assert!(names.iter().any(|n| n == name), "{names:?}");
         let records = db.collection::<Document>(name);
         assert_eq!(records.count_documents(doc! {}).run()?, 1);
-        let saved = records.find_one(doc! {}).run()?.unwrap();
-        assert!(saved.get_document("left")?.is_empty());
-        assert_eq!(
-            saved.get_document("right")?,
-            &doc! {"id": 1_i64, "title": title}
-        );
+        let mut saved = records.find_one(doc! {}).run()?.unwrap();
+        assert!(saved.remove("_id").is_some());
+        assert_eq!(&saved, &doc! {"id": 1_i64, "title": title});
         let mut unique = vec![];
         for index in records.list_indexes().run()? {
             let index = index?;
@@ -57,7 +54,7 @@ fn inspect(client: &Client, database: &str, expected: &[(&str, &str)]) -> Test {
                 unique.push(index.keys);
             }
         }
-        assert_eq!(unique, [doc! {"right.id": 1}]);
+        assert_eq!(unique, [doc! {"id": 1}]);
     }
     Ok(())
 }
@@ -121,31 +118,11 @@ fn allocation_and_partition_select_the_same_collection_for_owners_and_writers() 
         );
 
         app.scope(archive().scope(async {
-            assert!(matches!(
-                Todo::find(1).await,
-                Err(Error::Scope(ScopeError::Missing { .. }))
-            ));
-            assert!(matches!(
-                db.at(SHARED).make_available::<Todo>().await,
-                Err(Error::Scope(ScopeError::Missing { .. }))
-            ));
-        }))
-        .await??;
-        app.scope(archive().scope(async {
-            assert!(matches!(
-                db.at(SHARED).make_available::<Todo>().await,
-                Err(Error::StoreDenied)
-            ));
-            assert!(matches!(
-                SHARED.scope(Todo::find(1)).await?,
-                Err(Error::StoreDenied)
-            ));
+            assert_eq!(Todo::require(1).await?.title, "Ordinary");
             Test::Ok(())
         }))
-        .with(dedicated.clone())
         .await???;
-
-        // A live default with the very same collection name cannot take over.
+        // A selected destination that goes away never restarts inheritance.
         db.retire(PRIVATE)?;
         let refused = app
             .scope(archive().scope(todo("Wrong").save()))
@@ -162,8 +139,8 @@ fn allocation_and_partition_select_the_same_collection_for_owners_and_writers() 
         &native,
         "resources_shared",
         &[
-            ("companya#data.schedule.todo#cold_storage", "A"),
-            ("companyb#data.schedule.todo#cold_storage", "B"),
+            ("a1#data.schedule.todo#cold_storage", "A"),
+            ("a2#data.schedule.todo#cold_storage", "B"),
             ("data.schedule.todo#cold_storage", "Ordinary"),
         ],
     )?;

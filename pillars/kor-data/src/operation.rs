@@ -2,8 +2,6 @@
 use crate::{Error, PartitionScope, Record, Refused, Store, provider::Intent, record};
 use kor::Scope;
 use linqr::BoxFuture;
-use std::pin::Pin;
-use std::task::{Context, Poll};
 
 /// Choose a named store. An existing [`Store`] works directly in `.with(...)`.
 pub fn store(name: impl Into<String>) -> Store {
@@ -12,6 +10,7 @@ pub fn store(name: impl Into<String>) -> Store {
 
 /// A local refinement of an operation's destination or source.
 #[non_exhaustive]
+#[derive(Clone)]
 pub enum Choice {
     Store(Store),
     Partition(PartitionScope),
@@ -29,7 +28,7 @@ impl From<PartitionScope> for Choice {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Choices(Vec<Choice>);
 
 impl Choices {
@@ -47,6 +46,10 @@ impl Choices {
     }
 
     pub(crate) fn scoped<F: Future>(self, work: F) -> Result<kor::Scoped<F>, Error> {
+        Ok(self.scope()?.carry(work))
+    }
+
+    pub(crate) fn scope(self) -> Result<Scope, Error> {
         let scope = Scope::current().map_err(Error::Scope)?;
         let mut store = None;
         let mut path = None;
@@ -60,7 +63,7 @@ impl Choices {
                 }
             }
         }
-        let mut scoped = scope.carry(work);
+        let mut scoped = scope;
         if let Some(store) = store {
             scoped = scoped.with(store);
         }
@@ -71,46 +74,65 @@ impl Choices {
     }
 }
 
-/// An owned proposal. Polling it for the first time fixes the write choices.
-#[must_use = "a write starts when polled"]
+/// An owned write proposal. Awaiting it consumes the choices.
+///
+/// ```compile_fail,E0382
+/// use std::future::IntoFuture;
+/// use kor_data::{Record, Save, partition};
+/// fn redirect<T: Record>(write: Save<T>) {
+///     let _running = write.into_future();
+///     let _ = write.with(partition("archive"));
+/// }
+/// ```
+#[must_use = "a write starts when awaited"]
 pub struct Save<T: Record> {
-    pending: Option<(T, Intent, Choices)>,
-    running: Option<BoxFuture<'static, Result<T, Refused<T>>>>,
+    value: T,
+    intent: Intent,
+    choices: Choices,
 }
 
 impl<T: Record> Save<T> {
     pub(crate) fn new(value: T, intent: Intent) -> Self {
         Self {
-            pending: Some((value, intent, Choices::default())),
-            running: None,
+            value,
+            intent,
+            choices: Choices::default(),
         }
     }
 
+    /// Inspect the binding and validate this proposal without submitting it.
+    /// Awaiting the write checks the then-current scope again.
+    pub fn explain(&self) -> Result<crate::Explanation, Error> {
+        self.choices.clone().scope()?.enter(|| {
+            let policy = crate::rules::<T>().map_err(Error::Access)?;
+            let selected = record::current::<T>()?;
+            let supplier = selected.supplier;
+            let (source, proposal) =
+                record::prepare(selected, &self.value, self.intent, &policy, None)?;
+            crate::explain::describe(
+                &source,
+                &proposal.partition,
+                supplier,
+                crate::Action::Write {
+                    intent: proposal.intent,
+                    retained: proposal.retained,
+                },
+            )
+        })
+    }
+
     /// Choose one store and apply partition changes in order for this write.
-    ///
-    /// # Panics
-    /// Panics if the future has already been polled.
     pub fn with(mut self, choice: impl Into<Choice>) -> Self {
-        let (value, intent, choices) = self.pending.expect("choose a destination before polling");
-        self.pending = Some((value, intent, choices.with(choice)));
+        self.choices = self.choices.with(choice);
         self
     }
 }
 
-// The proposal is ordinary data. Only the boxed running future is pinned.
-impl<T: Record> Unpin for Save<T> {}
-
-impl<T: Record> Future for Save<T> {
+impl<T: Record> IntoFuture for Save<T> {
     type Output = Result<T, Refused<T>>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if let Some((value, intent, choices)) = self.pending.take() {
-            self.running = Some(Box::pin(record::persist_with(value, intent, choices)));
-        }
-        self.running
-            .as_mut()
-            .expect("write started")
-            .as_mut()
-            .poll(cx)
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(record::persist_with(self.value, self.intent, self.choices))
     }
 }

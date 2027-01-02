@@ -250,7 +250,7 @@ The table preserves the API names in the interview packet. Refer to the [current
 | [`provider::StagedWrite`](#grouped-writes) | trait | `commit` |
 | [`provider::Stored`](../../../pillars/kor-data/src/provider.rs#L74) | type | See declaration |
 | [`provider::Visible`](../../../pillars/kor-data/src/provider.rs#L95) | struct | See declaration |
-| [`provider::Write`](../../../pillars/kor-data/src/provider.rs#L258) | trait | [`stage`](#grouped-writes), `destination`, `write` |
+| [`provider::Write`](../../../pillars/kor-data/src/provider.rs) | trait | [`stage`](#grouped-writes), `destination`, `write` |
 | [`provider::any_key`](../../../pillars/kor-data/src/provider.rs#L125) | function | See declaration |
 | `provider::content_fields` | alias | `blob::fields` |
 | [`provider::installed_rules`](../../../pillars/kor-data/src/provider.rs#L47) | function | See declaration |

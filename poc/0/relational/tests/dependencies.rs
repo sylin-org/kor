@@ -2,9 +2,10 @@
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
-use kor::{App, new, prelude::Queryable};
-use kor_data::{Manage, Record, Tenant, transaction};
+use kor::{new, prelude::Queryable};
+use kor_data::{Manage, Record, transaction};
 use kor_data_relational::{Column, Database, Dialect, Error, Session, Value};
+use p1_records::{Account, account, accounts};
 use p1_staffing::{Agent, AgentId, Ticket, staffing};
 use std::sync::mpsc;
 
@@ -14,9 +15,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(contract(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -24,7 +23,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres()))
 }
 
 struct Observed {
@@ -36,7 +35,7 @@ impl Session for Observed {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, Error> {
         let rows = self.real.query(sql, params)?;
         if sql.contains("COUNT(") {
-            assert!(sql.contains(r#"AND "__kor_tenant" = "#));
+            assert!(sql.contains(r#"AND "__kor_scope_account" = "#));
             assert!(sql.contains(r#"AND "assignee" = "#));
             self.counts.send(params.to_vec()).unwrap();
         }
@@ -65,10 +64,16 @@ async fn contract(db: Database) -> Test {
     let roster = db
         .named_table::<Agent>("dependency_agents")?
         .related(db.named_table::<Ticket>("dependency_tickets")?, staffing()?)?;
-    roster.ensure().await?;
     let (agents, tickets) = roster.into_tables();
-    let app = App::builder().store(agents).store(tickets).build()?;
-    let tenant = Tenant(37);
+    let agents = std::sync::Arc::new(agents);
+    let tickets = std::sync::Arc::new(tickets);
+    let app = accounts::<Agent>()
+        .with(account::<Ticket>())
+        .store_shared(agents.clone())
+        .store_shared(tickets.clone())
+        .build()?;
+    app.scope(agents.ensure_related(&tickets)).await??;
+    let account = Account("desk");
     let one_count = |owner: AgentId| {
         let key = match db.dialect() {
             Dialect::Postgres => Value::Uuid(owner.0.as_u128()),
@@ -77,7 +82,7 @@ async fn contract(db: Database) -> Test {
         };
         assert_eq!(
             counts.try_iter().collect::<Vec<_>>(),
-            [vec![Value::I64(tenant.0), key]]
+            [vec![Value::Bytes(account.0.as_bytes().to_vec()), key]]
         );
     };
     app.scope(async {
@@ -194,6 +199,6 @@ async fn contract(db: Database) -> Test {
         assert_eq!(Agent::require(member.id).await?.capacity, 1);
         Test::Ok(())
     })
-    .with(tenant)
+    .with(account)
     .await?
 }

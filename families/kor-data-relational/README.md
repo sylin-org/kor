@@ -4,7 +4,7 @@ The same [application](../../poc/0/relational/README.md) can use a [SQLite file]
 
 In the [design](../../docs/architecture/ownership.md#follow-the-same-choice-all-the-way-down), applications and contributors choose the rules. The framework resolves table and index names from contributions. The family translates the requested operations to SQL. Each adapter owns execution on its engine, native transactions and engine limits.
 
-**Prelude status.** Provider changes still need verification. The prototype shares transaction SQL in the family and derives some companion names locally. The naming path is incomplete.
+**Prelude scope.** SQLite and PostgreSQL run the same [record and transaction cases](../../poc/0/relational/README.md). The family shares transaction SQL and still derives companion names from the resolved table.
 
 ## Choose a table
 
@@ -17,11 +17,13 @@ In the [design](../../docs/architecture/ownership.md#follow-the-same-choice-all-
 
 The [writer contract](src/contract.rs) stores the schema fingerprint, compiled passing predicate and exact typed parameters in `__kor_writers`. A rule literal is data in this table. Treat it accordingly. An older managed writer must still match the installed requirement inside its write transaction. Even equivalent recompilations can require an explicit change. An application with direct SQL access owns its own writes.
 
+Only a table with [durable work](src/reaction.rs) needs `__kor_revision`. On that table, deleting a key advances a high-water mark so that work for a later record with the same key stays distinguishable. A plain table keeps its writer contract and skips the sequence, counter updates and exclusive counter lock.
+
 ## Delete and reuse a key
 
-[Deleting a value](../../pillars/kor-data/README.md#delete-the-record-i-read) uses the current partition. With no retention contribution the SQL prototype removes the row. Its current statement compares the supplied fields, including nullable values. A mismatch can return the proposal with `Error::UnsavedChanges`. A missing key yields a conflict.
+[Deleting a value](../../pillars/kor-data/README.md#delete-the-record-i-read) addresses the full key in the active partition. A missing key yields a conflict. Retention preserves the stored row, including any changes since the caller read it. Explicit archive and restore compare the supplied fields and can return `Error::UnsavedChanges`.
 
-[An earlier value](../../poc/0/relational/tests/lifetimes.rs) can replace a new row under the same key. Equal fields cannot tell the caller whether the row was removed and recreated. The prototype still maintains private counters in its writer catalog, [offline handoff](../../poc/0/relational/tests/lifetime_handoff.rs) and [pending work](../../poc/0/relational/tests/ongoing.rs). Callers supply no counter. The public save makes no promise about intervening edits.
+[Durable reactions](../../poc/0/relational/tests/lifetimes.rs) distinguish work created before and after key reuse. A job that must act on a specific generation [checks its own condition](../../poc/0/databases/tests/removal.rs) inside a transaction. [Offline handoff](../../poc/0/relational/tests/lifetime_handoff.rs) preserves sequencing where durable work requires it.
 
 ## Commit changes together
 
@@ -39,9 +41,11 @@ The family captures each affected parent before changing a row. It checks the [c
 
 ## Scope a table
 
-Use `app.scope(table.ensure_managed()).await??` after the host builds to check the assembled Data mapping and policy. This checks the schema without requiring membership in a specific branch. [Two related tables](../../poc/0/partitions/tests/staffing.rs) use `app.scope(parent.ensure_related(&children)).await??`. They share a bound rule. Their discriminators must match unless the contributor [declares a shared parent](../../pillars/kor-data/README.md#refer-to-a-shared-catalogue). That choice requires an unscoped parent on the same transaction owner. The prototype excludes its compatibility layout and separate child containers from this combination.
+Use `app.scope(table.ensure_managed()).await??` after the host builds to check the assembled Data mapping and policy. This checks the schema without requiring membership in a specific branch. [Two related tables](../../poc/0/partitions/tests/staffing.rs) use `app.scope(parent.ensure_related(&children)).await??`. They share a bound rule. Their discriminators must match unless the contributor [declares a shared parent](../../pillars/kor-data/README.md#refer-to-a-shared-catalogue). That choice requires an unscoped parent on the same transaction owner. The prototype excludes separate child containers from this combination.
 
-The [mapping](src/mapping.rs) adds a private binary column for each remaining coordinate. The primary key starts with those coordinates, followed by the business key. An ordinary table has only the business key as its primary key. The optional `with_legacy_tenants()` compatibility mode retains a numeric prefix for older catalogs. Bind exact bytes at the source of each [SQL read](src/execute.rs), before any user stage. A scoped input also constrains writes and both sides of an owner check. Removing a required declaration changes the expected layout. Both a read and a write fail on that mismatch, even if the host skipped provisioning.
+The [mapping](src/mapping.rs) adds a private binary column for each remaining coordinate. The primary key starts with those coordinates, followed by the business key. An ordinary table has only the business key as its primary key. The old numeric tenant prefix is no longer supported. Existing tables with that prefix need an explicit migration.
+
+The family binds exact bytes at the source of each [SQL read](src/execute.rs), before any user stage. A scoped input also constrains writes and both sides of an owner check. Removing a required declaration changes the expected layout. Both a read and a write fail on that mismatch, even if the host skipped provisioning.
 
 [Verification and rule changes](../../poc/0/partitions/tests/archive_bindings.rs) use the active partition, declared fields and retention. An owner can [address a configured location](../../pillars/kor-data/README.md#make-storage-available) without a member session. A conditional placement needs all its coordinates. In a shared table, changing the contract affects every row. [Relationship audits](../../poc/0/partitions/tests/audit_scope.rs) group live records by every shared coordinate and parent key. Adoption repeats that check inside the transaction.
 
@@ -57,15 +61,13 @@ The two ends of a relationship can opt in separately. A change to either end mar
 
 Use `ensure_managed` or `ensure_related` on fresh tables. Neither migrates existing rows. Tables with content or durable work refuse retention until those operations can account for it. [Archive cases](../../poc/0/partitions/tests/archive.rs) · [Related writers](../../poc/0/partitions/tests/archive_capacity.rs)
 
-## Assign an empty database
+## Choose a database
 
-The [placement experiment](../../poc/0/databases/tests/containers.rs) assigns an empty SQLite file or PostgreSQL database to one allocation. A solution contributor selects that resource, and the [session opener](src/ownership.rs) checks the stored assignment. An ordinary alias cannot bypass the check. Native database access remains under the operator’s control.
-
-This is a provisioning experiment. It cannot move existing rows or reassign a live database. Its sample allocation comes from the host. In the [Tenancy design](../../docs/architecture/tenancy.md) an optional contributor reads the owner’s control plane and supplies the choices for a session.
+The [host](../../poc/0/databases/tests/containers.rs) chooses a configured database through ordinary settings. The relational family receives a binding and the declared layout. A separate database can use ordinary names. A declared row filter still applies there. The [registry](../../poc/0/registry/README.md) owns assignments. Operators control native access.
 
 ## Keep one value unique
 
-A `#[unique]` declaration asks the database to enforce uniqueness for that field across writers. The prototype accepts required fields, uses exact case-sensitive text comparison and checks each declaration independently. It currently supports uniqueness in a table or across branches of one account when the example’s `tenant` discriminator is present. That special case is a limit of the [business key experiment](../../poc/0/partitions/tests/unique.rs). A split across dynamic tables is refused when it could weaken the declaration.
+A `#[unique]` declaration asks the database to enforce uniqueness across the mapping. Name a scope key to narrow that requirement. In the [business key experiment](../../poc/0/partitions/tests/unique.rs), `#[unique("tenant")]` makes an email unique across branches of one account. The contributor supplies the key. The family refuses a missing key or a split across dynamic tables that could weaken the declaration. It accepts required fields, uses exact case-sensitive text comparison and checks each declaration independently.
 
 The [customer check](../../poc/0/relational/tests/unique.rs) runs the same race against both engines. `verify` compares each non-primary unique index with the expected columns. A missing or incompatible constraint requires an explicit schema change. The stored writer contract also records each unique field.
 
@@ -92,6 +94,10 @@ For existing, independently managed tables, `roster.audit().await?` counts missi
 
 ## Commit work with the record
 
+On a [configured database](../../pillars/kor-data/README.md#request-work-when-a-record-changes), contribute a `Reaction<T>` with `Module::with`. Data assembles the visible declarations at build and the family compiles them into each selected SQL binding. The owner can inspect work with `db.at(HOME).pending::<Todo>().await?` in the app scope. [The SQLite host](../../poc/0/databases/tests/reactions.rs) checks preparation, reopening, rollback and removal of a required declaration.
+
+A prebuilt `Table<T>` keeps its own declarations. Module reactions do not change it. Attach each reaction before provisioning the table and retain its reader if the host needs to inspect work.
+
 ```rust,ignore
 let todos = db.table::<Todo>()?
     .with(on_enter("reminder", Todo::pending()))?
@@ -103,7 +109,7 @@ let app = App::builder().store(todos).build()?;
 
 Ordinary saves now record required work in the same transaction, even with zero listeners. [The family](src/reaction.rs) compares membership before and after the write. A create begins outside every condition. An upsert checks for an existing row. The predicates share a scoped statement for each image. If enqueueing fails the record stays unchanged.
 
-[`work.pending().await?`](src/outbox.rs) lists pending requests across the entire binding. Keep this administrative reader at the host. It never claims, executes or acknowledges a request. A table without reactions creates no work table and issues no membership reads.
+Both hosts use [the same reader](src/outbox.rs). For the prebuilt table above, call `work.pending().await?`. Each request carries the recipient name, business key and revision within the binding. Keep this administrative reader at the host. It never claims, executes or acknowledges a request. A table without reactions creates no work table and issues no membership reads. The family refuses outbox layouts with additional row keys, partition names or retention.
 
 This version installs reactions on a fresh table. Changing the required names, transitions or bound arguments calls for an explicit migration. Registration order is immaterial. The family reserves the `__kor_work_` prefix. The combined name must fit 63 bytes. Preserve the existing requests when moving a table.
 

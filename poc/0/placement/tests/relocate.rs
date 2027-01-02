@@ -4,7 +4,7 @@
 
 use futures_executor::block_on;
 use kor::App;
-use kor_data::{Error as SaveError, Manage, Pending, Record, Tenant, on_enter};
+use kor_data::{Error as SaveError, Manage, Pending, Record, on_enter};
 use kor_data_relational::{Column, Database, Error, Session, Table, Value};
 use kor_storage::{Library, Version};
 use linqr::{Queryable, Uuid};
@@ -132,7 +132,8 @@ async fn run(db: Database, root: &Path, phase: &str) -> Test {
             fs::write(version_log, versions)?;
         }
         "compete" => {
-            assert_eq!(inline.relocate_to(&external).await, Err(Error::Conflict));
+            // A title-only edit changes neither the reference nor its bytes.
+            assert_eq!(inline.relocate_to(&external).await?, 2);
         }
         "before-files" | "partial-files" | "after-files" => {
             inline.relocate_to(&external).await?;
@@ -142,7 +143,14 @@ async fn run(db: Database, root: &Path, phase: &str) -> Test {
             external.relocate_to(&inline).await?;
             panic!("the inline switch was not interrupted");
         }
-        "recover-before-files" | "recover-edit" | "recover-inline" => {
+        "recover-edit" => {
+            let reopened = documents(&db)?.external(|d| d.content, files.clone())?;
+            check(&db, reopened, &version_log, true).await?;
+            assert_eq!(external.relocate_to(&inline).await?, 2);
+            cleanup(&inline, &files).await?;
+            check(&db, inline, &version_log, true).await?;
+        }
+        "recover-before-files" | "recover-inline" => {
             assert_eq!(external.ensure().await, Err(Error::Incompatible));
             cleanup(&inline, &files).await?;
             check(&db, inline, &version_log, phase != "recover-before-files").await?;
@@ -205,7 +213,6 @@ async fn check(db: &Database, table: Table<Document>, version_log: &Path, edited
     assert_eq!(
         table.outbox()?.pending().await?,
         [Pending {
-            tenant: Tenant::default(),
             key: READY,
             revision: 1,
             name: "publish".into(),

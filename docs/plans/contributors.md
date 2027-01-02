@@ -6,7 +6,7 @@
 
 | Author | What to supply | Where the decision is made |
 |---|---|---|
-| Solution integration | `source(Allocation::source)` and `prefix(999, Allocation::prefix)` | The solution checks an assignment at sign-in. Data checks the request against that assignment. |
+| Solution integration | `DATABASE.from(…)` and `prefix(Allocation::prefix)` | The solution checks the assignment at sign-in and supplies ordinary configuration for that session. |
 | Outside family | A base name, separator and native constraints | The family uses the ordered parts and reports the physical identifier. |
 | Codec author | `Encoder { format, encode }` | Media selects one eligible encoder. |
 | Display integration | `limit(Display::preview_size)` | Media reads the current display and intersects the applicable ceilings. |
@@ -25,13 +25,13 @@
 
 ## 2. Resolve names through independent contributions
 
-The [outside crate](../../poc/0/allocation/README.md) depends on Core and Data. It resolves each setting through tenant, tier and solution, verifies the resulting assignment and offers two readers. A shared assignment contributes a canonical slug. A dedicated assignment contributes only a destination. An absent required fact fails. Branch remains an application query filter.
+The [outside crate](../../poc/0/allocation/README.md) depends on Core and Data. It resolves each setting through tenant, tier and solution, verifies the resulting assignment and offers two readers. A shared assignment contributes a stable owner-issued handle. A dedicated assignment contributes only a destination. Without a session the host keeps its ordinary settings. Invalid sign-in ends before product work. Branch remains an application query filter.
 
 With the model name `data.schedule.todo` and partition `cold_storage`, the real [SQLite](../../poc/0/databases/tests/resources.rs) and [MongoDB](../../poc/0/document/tests/resources.rs) hosts observed these identifiers.
 
 | Assignment | SQLite | MongoDB |
 |---|---|---|
-| Company A, shared | `companya_todo_cold_storage` | `companya#data.schedule.todo#cold_storage` |
+| Company A, shared | `a1_todo_cold_storage` | `a1#data.schedule.todo#cold_storage` |
 | Company C, dedicated | `todo_cold_storage` | `data.schedule.todo#cold_storage` |
 | Integration removed, shared location | `todo_cold_storage` | `data.schedule.todo#cold_storage` |
 
@@ -39,7 +39,7 @@ Both hosts prepared, verified, saved and read the same key in different allocati
 
 An independent SQLite index inspector uses only `kor_data::resource::<Todo>()?` and an owner's store inventory. It looks up the actual table in `sqlite_schema` without rebuilding its name. The resource carries no connection string. Its name, path and contributed values can identify customers. Withhold them from logs unless the owner explicitly permits disclosure.
 
-[Name tests](../../poc/0/databases/tests/particles.rs) reverse registration order, reject equal priorities on one side, hide a local offer, exercise another family separator and check ambiguous names, nested paths, case folding and short-name collisions. The [Data guide](../../pillars/kor-data/README.md#contribute-a-destination-or-a-name) describes tagged fallback, fixed overrides and the relational family's length check.
+[Name tests](../../poc/0/databases/tests/particles.rs) reverse registration order, reject two contributions to the same position, hide a local offer, exercise another family separator and check ambiguous names, nested paths, case folding and short-name collisions. The [Data guide](../../pillars/kor-data/README.md#contribute-a-destination-or-a-name) describes tagged fallback, fixed overrides and the relational family's length check.
 
 ## 3. Compose previews outside Data
 
@@ -49,7 +49,7 @@ An independent SQLite index inspector uses only `kor_data::resource::<Todo>()?` 
 
 ## 4. Explain, measure and subtract
 
-A graph lists installed offers. A decision identifies the contributors used in this operation. Join their IDs to this host's inventory. Two different contributors can yield the same physical name. The [reuse test](../../poc/0/databases/tests/particles.rs) checks that the binding is shared while the explanation changes. A language change leaves the binding intact. A changed prefix or host gets a different binding. Media reads each ceiling afresh, including after leaving a nested display scope.
+A graph lists installed offers. A decision identifies the contributors used in this operation. Join their IDs to this host's inventory. Two different contributors can yield the same physical name. The [explanation test](../../poc/0/databases/tests/particles.rs) checks that each operation credits the contributor that supplied the prefix. Without that contributor the same call reaches the ordinary collection. The [layout probe](../../scripts/layout.rs) measures reads and renders separately. Media reads each ceiling afresh, including after leaving a nested display scope.
 
 | Local release observation, 100,000 decisions | Time | Counted reads |
 |---|---:|---:|
@@ -63,9 +63,9 @@ After removing the examples, Data retains four public naming and inspection type
 
 ### Limits and next decisions
 
-- The sample starts with a verified owner assignment and configured stores. The full [unchanged application and control plane](../architecture/tenancy.md#the-acceptance-test-is-an-unchanged-application) remain a separate milestone. Legacy tenant paths still exist.
+- The sample starts with a verified owner assignment and configured stores. The full [unchanged application and control plane](../architecture/tenancy.md#the-acceptance-test-is-an-unchanged-application) remain a separate milestone.
 - A configured instance retains bindings and collision claims for encountered names, including inspection. There is no eviction while that inventory entry lives. Check cardinality before using unbounded coordinates. Independent aliases, processes and prior deployments need their own ownership check. Removing a contribution never migrates rows.
-- The model's portable name is a schema note. Prefix and suffix are the independently ranked positions. Native index conventions remain with their owners. [Vector](../../families/kor-data-vector/src/lib.rs) still refuses dynamic placement. Reuse the resolved resource in a future vector adapter and test it on a real provider before promising common index placement.
+- A schema note gives the portable model name. The [vector family](../../families/kor-data-vector/src/lib.rs) names the physical index from a resolved resource. Fixed spaces reject dynamic placement. The [search contributor](../../poc/0/search/README.md) uses Data’s effective resource.
 - The reusable opportunity is preflight. The same visible descriptions can populate an encoder menu, explain a choice or inspect a real resource. Keep demand, authorization and current eligibility separate. Hidden reads inside a Rust function do not become graph edges.
 
 ### Reproduce the focused checks

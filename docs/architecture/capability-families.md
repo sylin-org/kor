@@ -1,6 +1,6 @@
 # What should an adapter author have to write?
 
-[Ten founding laws](../../VISION.md#ten-founding-laws) · [Open decisions](open-decisions.md) · [Who decides?](ownership.md) · [PoC 0](../plans/prototype.md)
+[Founding laws](../../VISION.md#founding-laws) · [Open decisions](open-decisions.md) · [Who decides?](ownership.md) · [PoC 0](../plans/prototype.md)
 
 ```rust
 #[entity]
@@ -20,7 +20,7 @@ The [eighth law](../../VISION.md#make-intent-executable-in-practice) also applie
 
 Under the [ninth law](../../VISION.md#open-decisions-in-practice), a family owns the choices that depend on its shared concepts. It offers a meaningful default and a public way to contribute another choice. An adapter author inherits those choices. A contributor using that adapter can offer the combination to the next author without asking them to reconstruct it.
 
-These are design goals. The [customer test](../../poc/0/relational/tests/unique.rs) supplies a case to run on both relational adapters. The current changes to entity writes and contributor decisions still need provider verification.
+The [customer test](../../poc/0/relational/tests/unique.rs) exercises that boundary on SQLite and PostgreSQL using the same declarations.
 
 ## One declaration through the rings
 
@@ -35,7 +35,7 @@ Suppose the shop already owns a table called `buyers`. Its explicit mapping wins
 
 In the current code, `#[unique]` marks one required field. [Data](../../pillars/kor-data/src/provider.rs) exposes it through the LinqR column. [Relational](../../families/kor-data-relational/src/mapping.rs) derives the constraint and checks the actual catalog. The [document family](../../families/kor-data-document/README.md) maps field paths, and the [MongoDB adapter](../../adapters/kor-data-mongodb/README.md) checks native indexes and validators.
 
-The [branch test](../../poc/0/partitions/tests/unique.rs) asks for uniqueness across branches within an account. A global constraint would reject unrelated accounts. Separate per-branch constraints would allow duplicates. That requirement belongs to the example. The [entity macro](../../core/kor-macros/src/entity.rs) still hard-codes a tenant dimension in the uniqueness note. This is a gap in the design for ordinary applications.
+The [branch test](../../poc/0/partitions/tests/unique.rs) asks for uniqueness across branches within an account. A global constraint would reject unrelated accounts. Separate per-branch constraints would allow duplicates. That requirement belongs to the example. The [entity macro](../../core/kor-macros/src/entity.rs) takes the dimension from the declaration. The example explicitly names the account coordinate with `#[unique("tenant")]`.
 
 A uniqueness requirement and an index suggestion can lead to similar SQL. A suggestion can remain unapplied. Uniqueness needs an enforcement path that survives competing writers. A preflight lookup followed by an unguarded insert fails that test. If the requested equality or scope cannot be enforced, explain the mismatch before accepting writes that rely on it.
 
@@ -53,7 +53,7 @@ Selecting another store leaves existing data where it is. Moving an existing dep
 
 ## Who chooses the destination?
 
-An application should need no configuration when conventions can supply the whole answer. The [MongoDB example](../../poc/0/document/tests/discovery.rs) shows the intended discovery of a direct adapter dependency. Its host explicitly declares the model, supplies connection and database settings and permits creation. The example still contains an obsolete assertion about the saved value and needs updating. An application can also supply [named stores](../../pillars/kor-data/src/route.rs) directly.
+An application should need no configuration when conventions can supply the whole answer. The [MongoDB example](../../poc/0/document/tests/discovery.rs) shows the intended discovery of a direct adapter dependency. Its host explicitly declares the model, supplies connection and database settings and permits creation. The test saves and reopens a record. A [separate test](../../poc/0/document/tests/resources.rs) inspects the BSON and native indexes in the selected database. An application can also supply [named stores](../../pillars/kor-data/src/route.rs) directly.
 
 The following tests apply to the target design.
 
@@ -71,7 +71,7 @@ An explicit choice that cannot satisfy the operation gets a refusal. A new provi
 
 A fresh application should need only a destination and ordinary names. A History contributor could choose an [archive partition](open-decisions.md#partitioning-belongs-with-data). [Tenancy](tenancy.md) could supply both a database allocation and an object path. Core carries the environment. Each operation consumes the applicable decisions through public contracts.
 
-In the [attachment example](../../poc/0/branches/src/lib.rs), two ordinary functions supply the same account and membership to Data and to the attachment directory. [SQL mapping](../../families/kor-data-relational/src/mapping.rs) can leave a discriminator out when the binding already provides the required separation. Legacy tenant support still exists in the code and remains a migration gap.
+In the [attachment example](../../poc/0/branches/src/lib.rs), two ordinary functions supply the same account and membership to Data and to the attachment directory. [SQL mapping](../../families/kor-data-relational/src/mapping.rs) moves a discriminator into a table name only when the contributor explicitly requests this. Choosing a database leaves the declared layout intact. Existing layouts that used an implicit tenant require migration.
 
 For each dimension, the host or its contributor chooses the required separation. The family maps it on the selected binding. The adapter verifies what the provider can enforce.
 
@@ -79,7 +79,7 @@ For each dimension, the host or its contributor chooses the required separation.
 | --- | --- |
 | Logical | Shared table or collection with a required row or document key. Apply it before the first caller stage and on every write. |
 | Container | A dedicated table or collection for that value within its parent scope. Provisioning, queries, writes and audits use the same resolved container. |
-| Physical | A dedicated database or store for that value. Verify the allocation before relying on exclusivity. Two store names can lead to the same database. |
+| Physical | A dedicated database or store for that value. The operator provisions and authorizes the allocation. Two store names can lead to the same database. |
 
 A customer can have a dedicated database with separate live and archive tables. Conversely, the [routing test](../../poc/0/partitions/tests/routes.rs) puts both branches in every database with the same ticket ID. That contributor requires separation within each store. A simple [business filter](scope-and-destinations.md#a-branch-is-part-of-the-business) on a shared ticket makes a different request.
 
@@ -130,7 +130,7 @@ pgvector search adapter    →  Vector      →  Data
 
 The [gallery](../../poc/0/colors/README.md) uses these bindings independently. A PostgreSQL record application should work without vector dependencies or provisioning. Losing vector search should affect only the operations that need it.
 
-**Current gap.** [Vector](../../families/kor-data-vector/src/lib.rs) still requires a legacy tenant value and rejects several placement choices. [pgvector](../../adapters/kor-data-pgvector/src/lib.rs) constructs a table name from the space itself. The same public naming decisions must reach vector setup, indexing and search. The adapter should implement native operations and validate identifiers and dimensions.
+[Vector](../../families/kor-data-vector/src/lib.rs) supplies the physical index name. [Search](../../poc/0/search/src/index.rs) starts from the effective Data resource. [pgvector](../../adapters/kor-data-pgvector/src/lib.rs) validates the supplied identifier and native shape. A fixed space still refuses an ambiguous binding. Full per-coordinate execution is an [R2 question](../plans/realignment.md).
 
 A shared server, pool or credential says nothing about whether two operations commit together. An indivisible operation needs one actual transaction owner. Otherwise the application can choose an explicit workflow with its own recovery rules. See [transaction outcomes](work-and-outcomes.md#a-transaction-adds-one-promise).
 

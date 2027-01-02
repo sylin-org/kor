@@ -8,9 +8,7 @@ use linqr::{HasKey, policy::Policy};
 use linqr_store::sql::{ChunkList, SqlChunk};
 
 pub(crate) struct Compiled<T: HasKey> {
-    when: linqr::Rule<T>,
-    name: String,
-    pub(crate) transition: Transition,
+    pub(crate) reaction: Reaction<T>,
     predicate: ChunkList,
     args: Vec<Value>,
 }
@@ -19,21 +17,33 @@ impl<T: HasKey> Table<T> {
     /// Require durable work for a change in membership or a current match.
     /// A name identifies exactly one reaction within the table.
     pub fn with(mut self, reaction: Reaction<T>) -> Result<Self, Error> {
-        if reaction.name.trim().is_empty() || reaction.name.contains('\0') {
+        if !Reaction::<T>::valid_name(&reaction.name) {
             return Err(Error::InvalidValue);
         }
         let at = self
             .reactions
-            .binary_search_by(|c| c.name.cmp(&reaction.name))
+            .binary_search_by(|c| c.reaction.name.cmp(&reaction.name))
             .err()
             .ok_or(Error::Incompatible)?;
         let (predicate, args) = contract::predicate(&reaction.when, self.db.dialect)?;
+        if self.reactions.is_empty() {
+            if self.layout.retained() {
+                return Err(Error::Unsupported);
+            }
+            let column = crate::Column {
+                name: REVISION.into(),
+                declared: crate::mapping::native(linqr::entity::ColType::I64, self.db.dialect)?,
+                nullable: false,
+                primary: 0,
+            };
+            std::sync::Arc::make_mut(&mut self.layout)
+                .columns
+                .push(column);
+        }
         self.reactions.insert(
             at,
             Compiled {
-                when: reaction.when,
-                name: reaction.name,
-                transition: reaction.transition,
+                reaction,
                 predicate,
                 args,
             },
@@ -53,11 +63,7 @@ impl<T: HasKey> Table<T> {
             destination.table::<T>()?
         };
         for r in &self.reactions {
-            next = next.with(Reaction {
-                name: r.name.clone(),
-                when: r.when.clone(),
-                transition: r.transition,
-            })?;
+            next = next.with(r.reaction.clone())?;
         }
         Ok(next)
     }
@@ -83,13 +89,13 @@ impl<T: HasKey> Table<T> {
         let dialect = self.db.dialect;
         for r in &self.reactions {
             // The original entry and exit tags are part of the durable writer contract.
-            let mode = match r.transition {
+            let mode = match r.reaction.transition {
                 Transition::Exit => 0,
                 Transition::Enter => 1,
                 Transition::WhileMatching => 2,
             };
             bytes.extend([0xfd, 1, mode]);
-            contract::segment(bytes, r.name.as_bytes());
+            contract::segment(bytes, r.reaction.name.as_bytes());
             let sql = r.predicate.render(dialect.capabilities().placeholder_style);
             contract::segment(bytes, sql.as_bytes());
             contract::encode(bytes, r.args.clone())?;
@@ -119,7 +125,7 @@ impl<T: HasKey> Table<T> {
             tests.push(format!(
                 "CAST(CASE WHEN {condition} THEN 1 ELSE 0 END AS BIGINT)"
             ));
-            jobs.push((r.name.clone(), r.transition));
+            jobs.push((r.reaction.name.clone(), r.reaction.transition));
         }
         let select = format!(
             "SELECT {} FROM {} WHERE ",
@@ -207,8 +213,13 @@ impl Changes {
     ) -> Result<Before, Error> {
         self.work.verify(session)?;
         let start = self.args.len();
-        self.select
-            .push_str(&layout.key_filter(dialect, params, &mut self.args));
+        if intent == Intent::Delete {
+            self.select.push_str(&layout.key_predicate(dialect, start));
+            self.args.extend_from_slice(params);
+        } else {
+            self.select
+                .push_str(&layout.key_filter(dialect, params, &mut self.args));
+        }
         let was = match intent {
             Intent::Create => vec![false; self.jobs.len()],
             _ => match self.membership(session)? {
@@ -262,11 +273,9 @@ impl Before {
                 }
                 _ => continue,
             };
-            let (prefix, key) = identity.split_at(usize::from(changes.work.has_tenant()));
             let mut args = Vec::with_capacity(identity.len() + 2);
-            args.extend_from_slice(prefix);
             args.extend([Value::Text(name.clone()), Value::I64(stamp)]);
-            args.extend_from_slice(key);
+            args.extend_from_slice(identity);
             if session.execute(sql, &args)? != 1 {
                 return Err(Error::Incompatible);
             }

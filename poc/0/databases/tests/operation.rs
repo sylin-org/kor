@@ -2,9 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{ScopeError, prelude::*};
-use kor_data::{
-    Database, Error, Placement, Record, Store, manage, partition, store, unpartitioned,
-};
+use kor_data::{Database, Error, Record, Store, manage, partition, store, unpartitioned};
 use kor_data_relational::Value;
 use std::path::Path;
 
@@ -125,20 +123,24 @@ fn partition_choices_follow_block_order_and_end_with_the_write() -> Test {
 }
 
 #[test]
-fn invalid_or_denied_choices_return_the_proposal_without_fallback() -> Test {
+fn invalid_store_choices_return_the_proposal_without_fallback() -> Test {
     let dir = p1_relational::scratch()?;
     let home = dir.path().join("home.sqlite");
     let cold = dir.path().join("cold.sqlite");
-    let app = kor::app!(using = [manage::<Todo>().place(|_| Placement::Require(HOME))])?
+    let app = kor::app!(using = [manage::<Todo>().prefer(HOME)])?
         .with(sqlite(&home, HOME))
         .with(sqlite(&cold, COLD))
         .build()?;
-    let refused = block_on(todo("draft").save().with(HOME)).err().unwrap();
+    let refused = block_on(todo("draft").save().with(HOME).into_future())
+        .err()
+        .unwrap();
     assert!(matches!(refused.reason, Error::Scope(ScopeError::Outside)));
     let draft = refused.proposal;
-    let denied = block_on(app.scope(draft.save().with(COLD)))?.err().unwrap();
-    assert!(matches!(denied.reason, Error::StoreDenied));
-    assert_eq!(denied.proposal.id, 7);
+    let unknown = block_on(app.scope(draft.save().with(Store::named("unknown"))))?
+        .err()
+        .unwrap();
+    assert!(matches!(unknown.reason, Error::UnknownStore(_)));
+    assert_eq!(unknown.proposal.id, 7);
     let ambiguous = block_on(app.scope(draft.insert().with(COLD).with(HOME)))?
         .err()
         .unwrap();

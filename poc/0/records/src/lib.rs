@@ -5,13 +5,68 @@
 #[cfg(feature = "completion")]
 pub use p1_completion::rules as completion;
 
-use kor::App;
 use kor::prelude::*;
-use kor_data::{Error, Record, Refused, Tenant};
+use kor::{App, AppBuilder, Scope};
+use kor_data::{Container, Error, Record, Refused};
 use p1_domain::{Todo, TodoId};
 use std::sync::Barrier;
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// An explicit account contribution shared by the provider contracts.
+#[derive(Clone, Copy)]
+pub struct Account(pub &'static str);
+
+pub fn account<T>() -> Container<T> {
+    Container::discriminator("account", || Ok(Scope::get::<Account>()?.0.to_owned()))
+}
+
+pub fn accounts<T: 'static>() -> AppBuilder {
+    App::builder().with(account::<T>()).context(Account("home"))
+}
+
+#[entity]
+pub struct Translation {
+    #[key]
+    pub article: i64,
+    pub title: String,
+    #[key]
+    pub language: String,
+    pub published: bool,
+}
+
+pub fn translation(article: i64, language: &str, title: &str, published: bool) -> Translation {
+    Translation {
+        article,
+        language: language.into(),
+        title: title.into(),
+        published,
+    }
+}
+
+/// A partial key or a missing account filter would also delete a neighbor.
+pub async fn delete_translation(app: &App) -> Test {
+    app.scope(translation(7, "fr", "Other", true).save())
+        .with(Account("other"))
+        .await??;
+    app.scope(async {
+        let french = translation(7, "fr", "Bonjour", true).save().await?;
+        translation(7, "en", "Hello", true).save().await?;
+        translation(8, "fr", "Salut", true).save().await?;
+        french.delete().await?;
+        assert!(Translation::find((7, "fr")).await?.is_none());
+        assert_eq!(Translation::require((7, "en")).await?.title, "Hello");
+        assert_eq!(Translation::require((8, "fr")).await?.title, "Salut");
+        Test::Ok(())
+    })
+    .await??;
+    let other = app
+        .scope(Translation::require((7, "fr")))
+        .with(Account("other"))
+        .await??;
+    assert_eq!(other.title, "Other");
+    Ok(())
+}
 
 pub fn task(title: &str, done: bool) -> Todo {
     new!(Todo {
@@ -40,7 +95,7 @@ pub async fn todos(app: &App, other: &App) -> Test<(TodoId, TodoId)> {
             .insert()
             .await
             .err()
-            .unwrap();
+            .expect("insert replaced an occupied key");
             assert!(matches!(collision.reason, Error::Conflict));
             assert_eq!(collision.proposal.title, "Another");
             assert_eq!(Todo::require(id).await?.title, "Blue");
@@ -61,18 +116,23 @@ pub async fn todos(app: &App, other: &App) -> Test<(TodoId, TodoId)> {
             collision.proposal.upsert().await?;
             assert_eq!(Todo::require(id).await?.title, "Another");
 
-            // A different key creates a separate row in the chosen tenant.
+            // A different key creates a separate row in the chosen account.
             first.id = TodoId::fresh();
-            app.scope(first.save()).with(Tenant(8)).await??;
+            app.scope(first.save()).with(Account("south")).await??;
             assert!(Todo::find(first.id).await?.is_none());
             assert_eq!(
                 app.scope(Todo::require(first.id))
-                    .with(Tenant(8))
+                    .with(Account("south"))
                     .await??
                     .title,
                 "Changed"
             );
-            assert!(app.scope(Todo::find(id)).with(Tenant(8)).await??.is_none());
+            assert!(
+                app.scope(Todo::find(id))
+                    .with(Account("south"))
+                    .await??
+                    .is_none()
+            );
             assert_eq!(Todo::require(id).await?.title, "Another");
             Test::Ok((id, untitled))
         })
@@ -110,7 +170,7 @@ pub async fn todos(app: &App, other: &App) -> Test<(TodoId, TodoId)> {
         assert_eq!(titles, ["Z"]);
         Test::Ok(())
     })
-    .with(Tenant(9))
+    .with(Account("west"))
     .await??;
 
     Ok((id, untitled))
@@ -118,7 +178,7 @@ pub async fn todos(app: &App, other: &App) -> Test<(TodoId, TodoId)> {
 
 #[entity]
 pub struct Customer {
-    #[unique]
+    #[unique("account")]
     pub email: String,
 }
 
@@ -128,7 +188,7 @@ const EMAIL: &str = "buyer@example.org";
 pub fn race(
     first: &App,
     second: &App,
-    save: impl Fn(&App, Tenant, Customer) -> Result<Customer, Refused<Customer>> + Sync,
+    save: impl Fn(&App, Account, Customer) -> Result<Customer, Refused<Customer>> + Sync,
 ) -> (CustomerId, Customer) {
     let start = Barrier::new(2);
     let create = |app: &App| {
@@ -137,7 +197,7 @@ pub fn race(
         });
         let id = draft.id;
         start.wait();
-        match save(app, Tenant(1), draft) {
+        match save(app, Account("east"), draft) {
             Ok(saved) => {
                 assert_eq!(saved.id, id);
                 Ok(id)
@@ -163,7 +223,7 @@ pub fn race(
     })
 }
 
-/// Reopen the winning store and check updates, replacements and reuse in a second tenant.
+/// Reopen the winning store and check updates, replacements and reuse in a second account.
 pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
     app.scope(async {
         let customers = Customer::query(|c| c.email == EMAIL).all().await?;
@@ -195,7 +255,7 @@ pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
         assert_eq!(Customer::require(winner).await?.email, EMAIL);
         Test::Ok(())
     })
-    .with(Tenant(1))
+    .with(Account("east"))
     .await??;
 
     app.scope(async {
@@ -204,7 +264,7 @@ pub async fn unique(app: &App, winner: CustomerId, draft: Customer) -> Test {
         assert!(Customer::find(winner).await?.is_none());
         Test::Ok(())
     })
-    .with(Tenant(2))
+    .with(Account("west"))
     .await??;
     Ok(())
 }

@@ -1,6 +1,6 @@
 # KOR-ADR-019 · Compose decisions from ordinary Rust
 
-**Accepted by the maintainer on 2027-01-01.** This is the architectural direction for the [contributor epic](../plans/contributors.md). Apply it under the [ten founding laws](../../VISION.md#ten-founding-laws). The examples describe the desired author experience. See the [capability graph](capability-graph.md#from-availability-to-an-operation) for the implemented bridge and the epic for its evidence and limits.
+**Accepted by the maintainer on 2027-01-01.** This is the architectural direction for the [contributor epic](../plans/contributors.md). Apply it under the [founding laws](../../VISION.md#founding-laws). The examples describe the desired author experience. See the [capability graph](capability-graph.md#from-availability-to-an-operation) for the implemented bridge and the epic for its evidence and limits.
 
 [KOR-ADR-020](operations.md) extends this decision to scoped operations, the lifetime of derived answers and ownership of assets. See the [implementation mandates](../plans/operations.md) for the next experiments.
 
@@ -31,8 +31,8 @@ An independent integration can project two decisions from one verified allocatio
 
 ```rust
 Module::new()
-    .with(data::source(Allocation::source))
-    .with(data::prefix(999, Allocation::prefix))
+    .with(data::DATABASE.from(|a: &Allocation| Some(a.store.clone())))
+    .with(data::prefix(Allocation::prefix))
 ```
 
 ```rust
@@ -43,24 +43,24 @@ impl Allocation {
 }
 ```
 
-At sign-in, [Tenancy](tenancy.md) resolves each authorized setting independently through tenant, tier and solution defaults. Requests inherit the result. A dedicated database can supply a destination and deliberately omit a prefix. A missing required allocation fails. An unavailable selected destination cannot resume the configuration cascade. Keep the control plane independently reachable.
+At sign-in, [Tenancy](tenancy.md) resolves each authorized setting independently through tenant, tier and solution defaults. Requests inherit the result. A dedicated database can supply a destination and deliberately omit a prefix. A rejected assignment ends sign-in. Without a session ordinary host choices apply. An unavailable selected destination cannot resume the configuration cascade. Keep the control plane independently reachable.
 
-Data can infer the fact type from the method. A helper such as `prefix<T>(priority, read: fn(&T) -> Option<&str>)` can build a common Data declaration containing a reader. At build, `assemble` validates and orders these declarations without reading the session. When the operation executes, the reader obtains `Scope::get::<T>()?` and projects its part. No per-model tenancy registration is necessary.
+Data can infer the fact type from the method. A helper such as `prefix<T>(read: fn(&T) -> Option<&str>)` can build a common Data declaration containing a reader. At build, `assemble` validates and orders these declarations without reading the session. When the operation executes, the reader projects its part if the input exists. No per-model tenancy registration is necessary.
 
 | Author | Decision in this example |
 |---|---|
-| Model and Data conventions | Namespace `data.schedule` at priority 50 and storage name `todo`, subject to explicit mapping |
-| Tenancy integration | Prefix `CompanyA` at priority 999 when the allocation calls for it |
-| Partition | Suffix `cold_storage` at priority 999, preserving nesting within its path |
+| Model and Data conventions | Namespace `data.schedule` and storage name `todo`, subject to explicit mapping |
+| Tenancy integration | Stable prefix `a1` when the allocation calls for it |
+| Partition | Path `cold_storage`, preserving nesting within its path |
 | Relational family and SQLite adapter | Short form with `_` between present parts |
 | Document family and MongoDB adapter | Qualified form with `.` within the name and `#` around it |
 
-Priorities compare contributions to the same position. Data must define ties or reject ambiguity. Families share rendering conventions. The selected adapter supplies native constraints, escaping and validation. The examples use lowercase normalization and omit separators for absent parts. These conventions make no claim about provider limits.
+An outer prefix or suffix surrounds the ordinary positions. Assembly rejects two declarations for one position. Families share rendering conventions. The selected adapter supplies native constraints, escaping and validation. The examples use lowercase normalization and omit separators for absent parts. These conventions make no claim about provider limits.
 
 | Allocation and adapter | Example identifier |
 |---|---|
-| Shared database, SQLite | `companya_todo_cold_storage` |
-| Shared database, MongoDB | `companya#data.schedule.todo#cold_storage` |
+| Shared database, SQLite | `a1_todo_cold_storage` |
+| Shared database, MongoDB | `a1#data.schedule.todo#cold_storage` |
 | Dedicated database, MongoDB | `data.schedule.todo#cold_storage` |
 | No tenancy integration, MongoDB | `data.schedule.todo#cold_storage` |
 

@@ -5,7 +5,6 @@ mod group;
 use crate::mapping::{ARCHIVED, Layout, REVISION, quote};
 use crate::transaction::Operation;
 use crate::{Dialect, Error, Session, Table, Value, contract};
-use kor_data::Tenant;
 use kor_data::provider::{Group, Intent, Partition, Proposal, Write};
 use linqr::ir::Scalar;
 use linqr::policy::Policy;
@@ -45,7 +44,7 @@ impl<T: HasKey> Write<T> for Table<T> {
             .downcast_ref::<Self>()
             .ok_or(kor_data::Error::SplitTransaction)?;
         let db = self.db.clone();
-        if !Arc::ptr_eq(&db.open, &source.db.open) || db.owner != source.db.owner {
+        if !Arc::ptr_eq(&db.open, &source.db.open) {
             return Err(kor_data::Error::SplitTransaction);
         }
         if self.has_auxiliary() || source.has_auxiliary() || remove.retained() || create.retained()
@@ -60,7 +59,7 @@ impl<T: HasKey> Write<T> for Table<T> {
         let mut retire = source.prepare_write(from, false, stored, delete, old_policy)?;
         let mut save = self.prepare_write(to, false, proposed, insert, new_policy)?;
         // Both statements share one savepoint. A caller can handle a
-        // collision or a stale source and still commit unrelated work.
+        // collision or a missing source and still commit unrelated work.
         Ok(Box::pin(async move {
             let dialect = db.dialect();
             db.managed(Operation::Write, move |session, parents| {
@@ -80,8 +79,6 @@ impl<T: HasKey> Write<T> for Table<T> {
         let retained = proposal.retained();
         let (partition, values, intent, policy) = proposal.into_parts();
         #[cfg(feature = "blob")]
-        let tenant = partition.tenant.unwrap_or_default();
-        #[cfg(feature = "blob")]
         let content = self.content(record, intent);
         let db = self.db.clone();
         let dialect = db.dialect();
@@ -95,18 +92,30 @@ impl<T: HasKey> Write<T> for Table<T> {
             let mut write = prepared?;
             let changes = changes?;
             #[cfg(feature = "blob")]
-            let content = crate::content::prepare(content?, tenant, &db).await?;
+            let content = crate::content::prepare(content?, &db).await?;
             db.managed(Operation::Write, move |session, parents| {
-                write.verify(session, dialect, parents)?;
+                let (seed, required) = write.verify(session, dialect, parents)?;
                 let prior = changes
                     .map(|work| work.before(session, &write.layout, dialect, &write.params, intent))
                     .transpose()?;
                 let stamp = write.execute(session, dialect)?;
                 #[cfg(feature = "blob")]
                 if let Some(content) = &content {
-                    content.commit(session, dialect, tenant)?;
+                    content.commit(session, dialect)?;
                 }
                 if let Some(prior) = prior {
+                    let mut stamp = stamp.ok_or(Error::Incompatible)?;
+                    if intent == Intent::Delete {
+                        contract::retire(
+                            session,
+                            dialect,
+                            &write.layout.name,
+                            seed,
+                            required,
+                            stamp,
+                        )?;
+                        stamp = stamp.checked_add(1).ok_or(Error::InvalidValue)?;
+                    }
                     prior.reconcile(session, stamp)?;
                 }
                 // Keep private storage access on this worker until COMMIT,
@@ -142,14 +151,26 @@ impl<T: HasKey> Table<T> {
         intent: Intent,
         policy: &Policy<T>,
     ) -> Result<Prepared, kor_data::Error> {
-        if matches!(intent, Intent::Delete)
-            && (retained || !kor_data::provider::content_fields::<T>().is_empty())
+        if matches!(intent, Intent::Delete) && !kor_data::provider::content_fields::<T>().is_empty()
         {
             return Err(kor_data::Error::Incompatible);
         }
         let layout = self.partition_layout(&partition, retained)?;
         let description = self.requirements(policy)?;
-        let params = self.parameters(&layout, &partition, values)?;
+        let params = if intent == Intent::Delete {
+            // Scope coordinates lead the native key, followed by the model's key.
+            let mut keys: Vec<_> = partition
+                .keys
+                .iter()
+                .map(|(_, v)| Value::Bytes(v.as_bytes().to_vec()))
+                .collect();
+            for value in &values {
+                keys.push(parameter(value, self.db.dialect(), keys.len())?);
+            }
+            keys
+        } else {
+            self.parameters(&partition, values)?
+        };
         Ok(Prepared {
             relation: self.limit.clone().map(|bound| (bound, partition)),
             sql: statement(&layout, intent, self.db.dialect(), 1),
@@ -160,16 +181,8 @@ impl<T: HasKey> Table<T> {
         })
     }
 
-    fn parameters(
-        &self,
-        layout: &Layout,
-        partition: &Partition,
-        values: Vec<Scalar>,
-    ) -> Result<Vec<Value>, Error> {
-        let tenant = layout
-            .has_tenant()
-            .then_some(partition.tenant.unwrap_or_default());
-        let mut params = bind::<T>(tenant, values, self.db.dialect())?;
+    fn parameters(&self, partition: &Partition, values: Vec<Scalar>) -> Result<Vec<Value>, Error> {
+        let mut params = bind::<T>(values, self.db.dialect())?;
         params.extend(
             partition
                 .keys
@@ -215,10 +228,10 @@ impl Prepared {
         session: &mut dyn Session,
         dialect: Dialect,
         parents: &mut Vec<Parent>,
-    ) -> Result<(), Error> {
+    ) -> Result<(i64, Vec<u8>), Error> {
         let layout = &self.layout;
         layout.verify(session)?;
-        let deleting = matches!(self.intent, Intent::Delete);
+        let deleting = self.intent == Intent::Delete && layout.sequenced();
         let (seed, actual) = contract::locked(session, dialect, &layout.name, deleting)?;
         let affected = match self.relation.take() {
             Some((bound, partition)) => {
@@ -235,80 +248,63 @@ impl Prepared {
             None if actual == self.description => None,
             None => return Err(Error::Incompatible),
         };
-        if matches!(self.intent, Intent::Create | Intent::Replace) {
-            self.params[layout.offset() - 1] = Value::I64(seed);
+        if layout.sequenced() && matches!(self.intent, Intent::Create | Intent::Replace) {
+            self.params.push(Value::I64(seed));
         }
         if let Some(parent) = affected
             && !parents.iter().any(|other| parent.same_as(other))
         {
             parents.push(parent);
         }
-        Ok(())
+        Ok((seed, actual))
     }
 
-    fn execute(&self, session: &mut dyn Session, dialect: Dialect) -> Result<i64, Error> {
-        let mut payload;
-        let params = if matches!(self.intent, Intent::Create | Intent::Replace) {
-            &self.params
-        } else {
-            // Archive and delete carry only the model and scope fields.
-            payload = self.params.clone();
-            payload.remove(self.layout.offset() - 1);
-            &payload
-        };
-        let rows = session.query(&self.sql, params)?;
-        if rows.is_empty() && !matches!(self.intent, Intent::Create | Intent::Replace) {
-            let mut args = Vec::new();
-            let key = self.layout.key_filter(dialect, &self.params, &mut args);
-            let sql = format!(
-                "SELECT CAST(1 AS BIGINT) FROM {} WHERE {key}",
-                quote(&self.layout.name)
-            );
-            return if session.query(&sql, &args)?.is_empty() {
-                Err(Error::Conflict)
-            } else {
-                Err(Error::UnsavedChanges)
+    fn execute(&self, session: &mut dyn Session, dialect: Dialect) -> Result<Option<i64>, Error> {
+        if !self.layout.sequenced() {
+            return match session.execute(&self.sql, &self.params)? {
+                1 => Ok(None),
+                0 if matches!(self.intent, Intent::Archive | Intent::Restore) => {
+                    let mut args = Vec::new();
+                    let key = self.layout.key_filter(dialect, &self.params, &mut args);
+                    let sql = format!(
+                        "SELECT CAST(1 AS BIGINT) FROM {} WHERE {key}",
+                        quote(&self.layout.name)
+                    );
+                    if session.query(&sql, &args)?.is_empty() {
+                        Err(Error::Conflict)
+                    } else {
+                        Err(Error::UnsavedChanges)
+                    }
+                }
+                0 => Err(Error::Conflict),
+                _ => Err(Error::InvalidValue),
             };
         }
-        if rows.is_empty() && self.intent == Intent::Replace && self.layout.retained() {
-            return Err(Error::Conflict);
+        let rows = session.query(&self.sql, &self.params)?;
+        match rows.as_slice() {
+            [] if self.intent == Intent::Delete => Err(Error::Conflict),
+            [row] => revision(row).map(Some),
+            _ => Err(Error::InvalidValue),
         }
-        let [row] = rows.as_slice() else {
-            return Err(Error::InvalidValue);
-        };
-        let stamp = revision(row)?;
-        if self.intent == Intent::Delete {
-            // Retire the sequence the database actually removed. The caller supplies no version.
-            let (seed, required) = contract::locked(session, dialect, &self.layout.name, true)?;
-            contract::retire(session, dialect, &self.layout.name, seed, required, stamp)?;
-            return stamp.checked_add(1).ok_or(Error::InvalidValue);
-        }
-        Ok(stamp)
     }
 }
 
-fn bind<T: HasKey>(
-    tenant: Option<Tenant>,
-    values: Vec<Scalar>,
-    dialect: Dialect,
-) -> Result<Vec<Value>, Error> {
+fn parameter(value: &Scalar, dialect: Dialect, index: usize) -> Result<Value, Error> {
+    check_relational_scalar(value, index).map_err(|_| Error::InvalidValue)?;
+    scalar_to_relational(value, dialect.capabilities()).map_err(|_| Error::InvalidValue)
+}
+
+fn bind<T: HasKey>(values: Vec<Scalar>, dialect: Dialect) -> Result<Vec<Value>, Error> {
     let fields = &T::schema().columns;
     if values.len() != fields.len() {
         return Err(Error::InvalidValue);
     }
-    let mut params = Vec::with_capacity(fields.len() + 1 + usize::from(tenant.is_some()));
-    if let Some(tenant) = tenant {
-        params.push(Value::I64(tenant.0));
-    }
-    params.push(Value::I64(1));
+    let mut params = Vec::with_capacity(fields.len());
     for (field, value) in fields.iter().zip(&values) {
         if !(field.domain.contains(value) || (field.nullable && matches!(value, Scalar::Null))) {
             return Err(Error::InvalidValue);
         }
-        check_relational_scalar(value, params.len()).map_err(|_| Error::InvalidValue)?;
-        params.push(
-            scalar_to_relational(value, dialect.capabilities()).map_err(|_| Error::InvalidValue)?,
-        );
+        params.push(parameter(value, dialect, params.len())?);
     }
     Ok(params)
 }
@@ -318,11 +314,6 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect, count: usize) ->
     let table = quote(&layout.name);
     let revision = quote(REVISION);
     let archived = quote(ARCHIVED);
-    let live = if layout.retained() {
-        format!(" AND NOT _old.{archived}")
-    } else {
-        String::new()
-    };
     let changes = || {
         layout
             .columns
@@ -340,7 +331,15 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect, count: usize) ->
             .join(", ")
     };
     let mut sql = match intent {
-        Intent::Archive | Intent::Restore | Intent::Delete => {
+        Intent::Delete => {
+            let key = layout.key_predicate(dialect, 0);
+            if layout.retained() {
+                format!("UPDATE {table} SET {archived} = TRUE WHERE {key} AND NOT {archived}")
+            } else {
+                format!("DELETE FROM {table} WHERE {key}")
+            }
+        }
+        Intent::Archive | Intent::Restore => {
             // Compare the complete proposal, including nullable fields. A dirty
             // handle must neither smuggle in edits nor discard them on success.
             let comparison = if dialect == Dialect::Postgres {
@@ -351,22 +350,18 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect, count: usize) ->
             let guards = layout
                 .columns
                 .iter()
+                .filter(|c| c.name != ARCHIVED && c.name != REVISION)
                 .enumerate()
-                .filter(|(_, c)| c.name != ARCHIVED && c.name != REVISION)
-                .enumerate()
-                .map(|(i, (_, c))| format!("{} {comparison} {}", quote(&c.name), slot(i)))
+                .map(|(i, c)| format!("{} {comparison} {}", quote(&c.name), slot(i)))
                 .collect::<Vec<_>>()
                 .join(" AND ");
-            if matches!(intent, Intent::Delete) {
-                return format!("DELETE FROM {table} WHERE {guards} RETURNING {revision}");
-            }
             let prior = if matches!(intent, Intent::Restore) {
                 "TRUE"
             } else {
                 "FALSE"
             };
             format!(
-                "UPDATE {table} SET {archived} = NOT {archived}, {revision} = {revision} + 1 WHERE {guards} AND {archived} = {prior}"
+                "UPDATE {table} SET {archived} = NOT {archived} WHERE {guards} AND {archived} = {prior}"
             )
         }
         Intent::Create | Intent::Replace => {
@@ -396,17 +391,28 @@ fn statement(layout: &Layout, intent: Intent, dialect: Dialect, count: usize) ->
                     .map(|c| quote(&c.name))
                     .collect::<Vec<_>>()
                     .join(", ");
-                // Guard before incrementing. SQLite can promote an overflowing
-                // integer to REAL while PostgreSQL fails the statement.
-                insert.push_str(&format!(
-                    " ON CONFLICT ({keys}) DO UPDATE SET {} WHERE _old.{revision} > 0 AND _old.{revision} < {}{live}",
-                    changes(), i64::MAX
-                ));
+                let mut updates = changes();
+                if updates.is_empty() {
+                    // A key-only model still needs an upsert that reports a matched row.
+                    let name = quote(&layout.keys()[0].name);
+                    updates = format!("{name} = excluded.{name}");
+                }
+                insert.push_str(&format!(" ON CONFLICT ({keys}) DO UPDATE SET {updates}"));
+                if layout.retained() {
+                    insert.push_str(&format!(" WHERE NOT _old.{archived}"));
+                } else if layout.sequenced() {
+                    insert.push_str(&format!(
+                        " WHERE _old.{revision} > 0 AND _old.{revision} < {}",
+                        i64::MAX
+                    ));
+                }
             }
             insert
         }
     };
-    sql.push_str(&format!(" RETURNING {revision}"));
+    if layout.sequenced() {
+        sql.push_str(&format!(" RETURNING {revision}"));
+    }
     sql
 }
 
@@ -433,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn parameters_keep_declaration_order_without_a_caller_revision() {
+    fn interleaved_keys_keep_booleans_and_nulls_in_their_native_slots() {
         let entry = Entry {
             shelf: "B".into(),
             available: true,
@@ -445,19 +451,10 @@ mod tests {
             (Dialect::SqliteHeadless, Value::I64(1)),
         ] {
             let values = entry.try_leaf_scalars().unwrap();
-            let params = bind::<Entry>(Some(Tenant(42)), values.clone(), dialect).unwrap();
-            let fresh = bind::<Entry>(None, values, dialect).unwrap();
-            assert_eq!(fresh, params[1..]);
+            let params = bind::<Entry>(values, dialect).unwrap();
             assert_eq!(
                 params,
-                [
-                    Value::I64(42),
-                    Value::I64(1),
-                    Value::Text("B".into()),
-                    flag,
-                    Value::I64(12),
-                    Value::Null,
-                ]
+                [Value::Text("B".into()), flag, Value::I64(12), Value::Null,]
             );
         }
     }
@@ -472,7 +469,7 @@ mod tests {
         };
         entry.number = i64::MAX as u64 + 1;
         assert_eq!(
-            bind::<Entry>(None, entry.try_leaf_scalars().unwrap(), Dialect::Postgres),
+            bind::<Entry>(entry.try_leaf_scalars().unwrap(), Dialect::Postgres),
             Err(Error::InvalidValue)
         );
     }

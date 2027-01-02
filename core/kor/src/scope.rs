@@ -10,6 +10,9 @@ use std::task::{Context, Poll, Waker};
 
 use crate::{App, AppBuilder, Module};
 
+mod input;
+pub use input::ScopeInput;
+
 pub(crate) type Fact = Arc<dyn Any + Send + Sync>;
 
 /// An operation could not enter or remain in its requested scope.
@@ -240,13 +243,43 @@ pub struct Scope {
     frame: Arc<Frame>,
 }
 
-// Polling only borrows a snapshot. Copy its facts when narrowing a scope.
-#[derive(Clone)]
+// Narrowing shares the enclosing facts and their first-use results.
 struct Frame {
     #[cfg(feature = "watch")]
     observation: Arc<std::sync::atomic::AtomicUsize>,
     path: Vec<usize>,
-    facts: Vec<Fact>,
+    parent: Parent,
+    local: Option<Fact>,
+    values: std::sync::OnceLock<Box<input::Values>>,
+}
+
+enum Parent {
+    Host(Option<Arc<Vec<Fact>>>),
+    Scope(Arc<Frame>),
+}
+
+impl Frame {
+    fn find(&self, ty: TypeId) -> Option<(&Self, &Fact)> {
+        let mut frame = self;
+        loop {
+            if let Some(value) = &frame.local
+                && value.as_ref().type_id() == ty
+            {
+                return Some((frame, value));
+            }
+            match &frame.parent {
+                Parent::Host(facts) => {
+                    return facts
+                        .as_ref()?
+                        .iter()
+                        .rev()
+                        .find(|v| v.as_ref().type_id() == ty)
+                        .map(|v| (frame, v));
+                }
+                Parent::Scope(parent) => frame = parent,
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -254,6 +287,33 @@ thread_local! {
 }
 
 impl Scope {
+    /// Narrow this scope without mutating the host or any sibling.
+    pub fn with(mut self, fact: impl Any + Send + Sync) -> Self {
+        self.push(fact);
+        self
+    }
+
+    fn push(&mut self, fact: impl Any + Send + Sync) {
+        // While constructing an operation its root is normally unique.
+        // No snapshots exist yet, so avoid allocating a child frame.
+        if let Some(frame) = Arc::get_mut(&mut self.frame)
+            && frame.values.get().is_none()
+            && frame.local.is_none()
+        {
+            frame.local = Some(Arc::new(fact));
+            return;
+        }
+        let parent = self.frame.clone();
+        self.frame = Arc::new(Frame {
+            #[cfg(feature = "watch")]
+            observation: parent.observation.clone(),
+            path: parent.path.clone(),
+            parent: Parent::Scope(parent),
+            local: Some(Arc::new(fact)),
+            values: Default::default(),
+        });
+    }
+
     /// Capture the running scope, for example before handing work to an executor.
     pub fn current() -> Result<Self, ScopeError> {
         CURRENT.with(|slot| slot.borrow().clone().ok_or(ScopeError::Outside))
@@ -266,14 +326,22 @@ impl Scope {
             let scope = active.as_ref().ok_or(ScopeError::Outside)?;
             scope
                 .frame
-                .facts
-                .iter()
-                .rev()
-                .find_map(|v| v.is::<T>().then(|| v.clone().downcast::<T>().unwrap()))
+                .find(TypeId::of::<T>())
+                .map(|(_, value)| value.clone().downcast::<T>().unwrap())
                 .ok_or(ScopeError::Missing {
                     input: type_name::<T>(),
                 })
         })
+    }
+
+    pub(crate) fn root_facts(&self) -> &[Fact] {
+        let mut frame = self.frame.as_ref();
+        loop {
+            match &frame.parent {
+                Parent::Host(facts) => return facts.as_deref().map_or(&[], Vec::as_slice),
+                Parent::Scope(parent) => frame = parent,
+            }
+        }
     }
 
     /// Installation coordinates in the owning application. The root path is empty.
@@ -287,12 +355,12 @@ impl Scope {
     }
 
     /// Hand the current facts to work that may move between executor threads.
-    pub fn carry<F: Future>(&self, future: F) -> Scoped<F> {
+    pub fn carry<F: IntoFuture>(&self, future: F) -> Scoped<F::IntoFuture> {
         let (scope, work) = self.clone().owned();
         Scoped {
             scope,
             work: Some(work),
-            future: Some(Box::pin(future)),
+            future: Some(Box::pin(future.into_future())),
             required: Vec::new(),
             deadline: None,
             id: None,
@@ -359,9 +427,17 @@ impl Scope {
 }
 
 impl Module {
+    pub(crate) fn add_fact(&mut self, fact: Fact) {
+        Arc::make_mut(self.facts.get_or_insert_with(Default::default)).push(fact);
+    }
+
+    pub(crate) fn facts(&self) -> &[Fact] {
+        self.facts.as_deref().map_or(&[], Vec::as_slice)
+    }
+
     /// Supply a typed fact for resources owned by this module and its children.
     pub fn context(mut self, fact: impl Any + Send + Sync) -> Self {
-        self.facts.push(Arc::new(fact));
+        self.add_fact(Arc::new(fact));
         self
     }
 }
@@ -392,6 +468,15 @@ impl AppBuilder {
     }
 
     pub(crate) fn scope_at(&self, path: &[usize], parents: &[usize]) -> Scope {
+        // The host is immutable after assembly. An operation can borrow the whole
+        // set with one Arc. Only a module adding its own facts needs a new list.
+        let mut facts = self.root.facts.clone();
+        for module in self.root.ancestors(parents).skip(1) {
+            if !module.facts().is_empty() {
+                Arc::make_mut(facts.get_or_insert_with(Default::default))
+                    .extend_from_slice(module.facts());
+            }
+        }
         Scope {
             work: Arc::downgrade(&self.host.work),
             host: self.host.activity.clone(),
@@ -400,12 +485,10 @@ impl AppBuilder {
             frame: Arc::new(Frame {
                 #[cfg(feature = "watch")]
                 observation: Arc::default(),
-                path: path.to_vec(),
-                facts: self
-                    .root
-                    .ancestors(parents)
-                    .flat_map(|m| m.facts.iter().cloned())
-                    .collect(),
+                path: path.into(),
+                values: Default::default(),
+                parent: Parent::Host(facts),
+                local: None,
             }),
         }
     }
@@ -421,7 +504,7 @@ impl AppBuilder {
 
     /// Run a future in this host, inheriting only facts from the same host.
     pub fn scope<F: IntoFuture>(&self, future: F) -> Scoped<F::IntoFuture> {
-        self.operation().carry(future.into_future())
+        self.operation().carry(future)
     }
 }
 
@@ -446,9 +529,7 @@ pub struct Scoped<F> {
 impl<F> Scoped<F> {
     /// Narrow this operation without mutating the host or any sibling.
     pub fn with(mut self, fact: impl Any + Send + Sync) -> Self {
-        Arc::make_mut(&mut self.scope.frame)
-            .facts
-            .push(Arc::new(fact));
+        self.scope.push(fact);
         self
     }
 
@@ -501,13 +582,7 @@ impl<F: Future> Future for Scoped<F> {
             |()| {
                 let result = this.scope.enter(|| {
                     for &(ty, input) in &this.required {
-                        if !this
-                            .scope
-                            .frame
-                            .facts
-                            .iter()
-                            .any(|v| v.as_ref().type_id() == ty)
-                        {
+                        if this.scope.frame.find(ty).is_none() {
                             return Poll::Ready(Err(ScopeError::Missing { input }));
                         }
                     }

@@ -3,7 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Pending, Record, Tenant, on_enter};
+use kor_data::{Error, Manage, Pending, Record, on_enter};
 use kor_data_relational::{
     Database, Error as RelationalError, Handoff, Outbox, Related, SchemaChange,
 };
@@ -21,9 +21,10 @@ struct Customer {
     caption: Option<String>,
 }
 
-const CUSTOMERS: &str = "move_customers";
-const EAST: Tenant = Tenant(7);
-const WEST: Tenant = Tenant(12);
+// Work is identified within one binding. The same domain keys and
+// reactions must survive a handoff of two independent sets of tables.
+const EAST: usize = 0;
+const WEST: usize = 1;
 
 #[derive(Clone, Copy)]
 struct Keys {
@@ -37,18 +38,25 @@ struct Host {
     jobs: Outbox<Ticket>,
 }
 
-fn roster(db: &Database) -> Test<Related<Agent, Ticket>> {
+fn roster(db: &Database, site: usize) -> Test<Related<Agent, Ticket>> {
     let tickets = db
-        .named_table::<Ticket>("move_tickets")?
+        .named_table::<Ticket>(format!("move_tickets_{site}"))?
         .with(on_enter("notify", Ticket::assigned()))?;
     Ok(db
-        .named_table::<Agent>("move_agents")?
+        .named_table::<Agent>(format!("move_agents_{site}"))?
         .related(tickets, staffing()?)?)
 }
 
-async fn host(db: &Database, expected: SchemaChange) -> Test<Host> {
-    let customers = db.named_table::<Customer>(CUSTOMERS)?;
-    let roster = roster(db)?;
+async fn host(db: &Database, expected: SchemaChange) -> Test<[Host; 2]> {
+    Ok([
+        open(db, expected, EAST).await?,
+        open(db, expected, WEST).await?,
+    ])
+}
+
+async fn open(db: &Database, expected: SchemaChange, site: usize) -> Test<Host> {
+    let customers = db.named_table::<Customer>(format!("move_customers_{site}"))?;
+    let roster = roster(db, site)?;
     assert_eq!(customers.ensure().await?, expected);
     assert_eq!(roster.ensure().await?, expected);
     assert_eq!(roster.audit().await?, Default::default());
@@ -63,46 +71,44 @@ async fn host(db: &Database, expected: SchemaChange) -> Test<Host> {
 }
 
 fn handoff(source: &Database, destination: &Database) -> Test<Handoff> {
-    Ok(source
-        .handoff_to(destination)
-        .include(source.named_table::<Customer>(CUSTOMERS)?)?
-        .include_related(roster(source)?)?)
+    let mut plan = source.handoff_to(destination);
+    for site in [EAST, WEST] {
+        plan = plan
+            .include(source.named_table::<Customer>(format!("move_customers_{site}"))?)?
+            .include_related(roster(source, site)?)?;
+    }
+    Ok(plan)
 }
 
 #[test]
 fn sqlite_to_postgres_and_back() -> Test {
     let dir = p1_relational::scratch()?;
     block_on(async {
-        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
-        let server = p1_relational::isolated_postgres("round_trip")
-            .await?
-            .with_legacy_tenants();
-        let destination =
-            kor_data_sqlite::sqlite(dir.path().join("returned.sqlite")).with_legacy_tenants();
+        let source = p1_relational::sqlite(dir.path());
+        let server = p1_relational::isolated_postgres("round_trip").await?;
+        let destination = kor_data_sqlite::sqlite(dir.path().join("returned.sqlite"));
         let ids = Keys {
             owner: AgentId::fresh(),
             first: TicketId::fresh(),
             second: TicketId::fresh(),
         };
         let initial = host(&source, SchemaChange::Created).await?;
-        for tenant in [EAST, WEST] {
-            initial.app.scope(seed(ids, tenant)).with(tenant).await??;
+        for site in [EAST, WEST] {
+            initial[site].app.scope(seed(ids, site)).await??;
         }
         check(&initial, ids, false).await?;
-        let mut original = initial.app.scope(Customer::require(1)).with(EAST).await??;
-        let pending = initial
+        let mut original = initial[EAST].app.scope(Customer::require(1)).await??;
+        let pending = initial[EAST]
             .app
-            .scope(customer(9, "late", Vec::new()).save())
-            .with(EAST);
+            .scope(customer(9, "late", Vec::new()).save());
 
         handoff(&source, &server)?.transfer().await?;
         let refused = pending.await?.err().unwrap();
         assert!(matches!(refused.reason, Error::Incompatible));
         assert!(matches!(
-            initial
+            initial[EAST]
                 .app
                 .scope(original.save())
-                .with(EAST)
                 .await?
                 .err()
                 .unwrap()
@@ -111,7 +117,7 @@ fn sqlite_to_postgres_and_back() -> Test {
         ));
         let pg = host(&server, SchemaChange::Unchanged).await?;
         check(&pg, ids, false).await?;
-        pg.app.scope(revise(ids)).with(EAST).await??;
+        pg[EAST].app.scope(revise(ids)).await??;
         // Repeating a completed transfer cannot overwrite later edits or replay jobs.
         assert!(matches!(
             handoff(&source, &server)?.transfer().await,
@@ -121,7 +127,8 @@ fn sqlite_to_postgres_and_back() -> Test {
 
         handoff(&server, &destination)?.transfer().await?;
         for old in [&initial, &pg] {
-            old.app
+            old[EAST]
+                .app
                 .scope(async {
                     let mut agent = Agent::require(ids.owner).await?;
                     agent.capacity = 3;
@@ -140,7 +147,6 @@ fn sqlite_to_postgres_and_back() -> Test {
                     assert!(matches!(refused.reason, Error::Incompatible));
                     Test::Ok(())
                 })
-                .with(EAST)
                 .await??;
         }
         let returned = host(&destination, SchemaChange::Unchanged).await?;
@@ -148,38 +154,35 @@ fn sqlite_to_postgres_and_back() -> Test {
         // The retired writer stays fenced. An edit from the original reader
         // can be submitted to the new writer in the current scope.
         original.caption = Some("Returned".into());
-        returned.app.scope(original.save()).with(EAST).await??;
+        returned[EAST].app.scope(original.save()).await??;
         assert_eq!(
-            returned
+            returned[EAST]
                 .app
                 .scope(Customer::require(1))
-                .with(EAST)
                 .await??
                 .caption
                 .as_deref(),
             Some("Returned")
         );
         assert!(
-            initial
+            initial[EAST]
                 .app
                 .scope(Customer::require(1))
-                .with(EAST)
                 .await??
                 .caption
                 .is_none()
         );
         assert!(
-            returned
+            returned[WEST]
                 .app
                 .scope(Customer::require(1))
-                .with(WEST)
                 .await??
                 .caption
                 .is_none()
         );
 
-        // The next entry starts from PostgreSQL's latest revision.
-        returned
+        // The next notification continues the committed work sequence.
+        returned[EAST]
             .app
             .scope(async {
                 let mut ticket = Ticket::require(ids.first).await?;
@@ -189,13 +192,12 @@ fn sqlite_to_postgres_and_back() -> Test {
                 ticket.save().await?;
                 Test::Ok(())
             })
-            .with(EAST)
             .await??;
-        let jobs = returned.jobs.pending().await?;
-        assert_eq!(jobs.len(), 5);
+        let jobs = returned[EAST].jobs.pending().await?;
+        assert_eq!(jobs.len(), 4);
+        assert_eq!(returned[WEST].jobs.pending().await?.len(), 1);
         assert!(jobs.contains(&Pending {
             name: "notify".into(),
-            tenant: EAST,
             key: ids.first,
             revision: 7,
         }));
@@ -214,14 +216,14 @@ fn customer(id: i64, email: &str, attachment: Vec<u8>) -> Customer {
     }
 }
 
-async fn seed(ids: Keys, tenant: Tenant) -> Test {
-    customer(2, "z@example.org", vec![0, 255, tenant.0 as u8])
+async fn seed(ids: Keys, site: usize) -> Test {
+    customer(2, "z@example.org", vec![0, 255, site as u8])
         .save()
         .await?;
     customer(1, "a@example.org", Vec::new()).save().await?;
     Agent {
         id: ids.owner,
-        name: if tenant == EAST { "Léa" } else { "李" }.into(),
+        name: if site == EAST { "Léa" } else { "李" }.into(),
         capacity: 1,
     }
     .save()
@@ -285,10 +287,10 @@ async fn revise(ids: Keys) -> Test {
 }
 
 // Expected values are independent of the source's database reads.
-async fn check(host: &Host, ids: Keys, revised: bool) -> Test {
-    let mut expected = Vec::new();
-    for tenant in [EAST, WEST] {
-        let edited = revised && tenant == EAST;
+async fn check(hosts: &[Host; 2], ids: Keys, revised: bool) -> Test {
+    for (site, host) in hosts.iter().enumerate() {
+        let mut expected = Vec::new();
+        let edited = revised && site == EAST;
         host.app
             .scope(async {
                 let customers = Customer::records().order_by(|c| c.email).all().await?;
@@ -302,7 +304,7 @@ async fn check(host: &Host, ids: Keys, revised: bool) -> Test {
                     assert_eq!(z.attachment, [255, 0, 128, 1]);
                     assert_eq!(z.caption.as_deref(), Some(""));
                 } else {
-                    assert_eq!(z.attachment, [0, 255, tenant.0 as u8]);
+                    assert_eq!(z.attachment, [0, 255, site as u8]);
                     assert!(z.caption.is_none());
                 }
 
@@ -311,7 +313,7 @@ async fn check(host: &Host, ids: Keys, revised: bool) -> Test {
                     panic!("expected one owner")
                 };
                 assert_eq!(owner.id, ids.owner);
-                assert_eq!(owner.name, if tenant == EAST { "Léa" } else { "李" });
+                assert_eq!(owner.name, if site == EAST { "Léa" } else { "李" });
                 assert_eq!(owner.capacity, if edited { 2 } else { 1 });
 
                 let rows = Ticket::records().order_by(|t| t.subject).all().await?;
@@ -339,12 +341,10 @@ async fn check(host: &Host, ids: Keys, revised: bool) -> Test {
                 }
                 Test::Ok(())
             })
-            .with(tenant)
             .await??;
 
         let notify = |key, revision| Pending {
             name: "notify".into(),
-            tenant,
             key,
             revision,
         };
@@ -353,8 +353,8 @@ async fn check(host: &Host, ids: Keys, revised: bool) -> Test {
             expected.push(notify(ids.second, 2));
             expected.push(notify(ids.first, 5));
         }
+        expected.sort_by_key(|job| (job.revision, job.key));
+        assert_eq!(host.jobs.pending().await?, expected);
     }
-    expected.sort_by_key(|job| (job.tenant.0, job.revision, job.key));
-    assert_eq!(host.jobs.pending().await?, expected);
     Ok(())
 }

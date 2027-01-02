@@ -12,6 +12,7 @@ pub enum SettingOrigin {
     Convention,
     Deployment,
     Application,
+    Contributor,
 }
 
 /// One declared input, even when no offer matches or a collection needs many.
@@ -26,6 +27,8 @@ pub struct RequirementInfo {
     pub position: usize,
     pub origin: String,
     pub input: String,
+    /// The caller supplies this fact at execution. There are no static candidates.
+    pub scoped: bool,
     pub optional: bool,
     pub all: bool,
     /// Visible offers, including ones whose own inputs have not been checked.
@@ -50,6 +53,7 @@ impl Catalog {
             Some(SettingSource::Convention) => (Some(SettingOrigin::Convention), None),
             Some(SettingSource::Application) => (Some(SettingOrigin::Application), None),
             Some(SettingSource::Deployment { line }) => (Some(SettingOrigin::Deployment), line),
+            Some(SettingSource::Contributor { .. }) => (Some(SettingOrigin::Contributor), None),
             None => (None, None),
         };
         Capability {
@@ -60,7 +64,11 @@ impl Catalog {
             address: self.address(app, id),
             visibility: item.visibility(),
             visible_within: self.path(slot.boundary).to_vec(),
-            setting_key: setting.map(|s| s.key.to_owned()),
+            setting_key: setting.map(|s| s.key.to_owned()).or_else(|| {
+                item.value::<crate::SettingOverride>()
+                    .map(|v| v.key.to_owned())
+            }),
+            setting_supplier: setting.and_then(|s| s.supplier.as_ref().map(|(id, _)| *id)),
             setting_source,
             setting_line,
             pinned_at: setting
@@ -118,6 +126,7 @@ impl Catalog {
             visibility: Visibility::Exported,
             visible_within: Vec::new(),
             setting_key: None,
+            setting_supplier: None,
             setting_source: None,
             setting_line: None,
             pinned_at: None,
@@ -216,7 +225,8 @@ impl App {
                           position,
                           origin: String,
                           input: Input,
-                          answer: Option<&Resolution>| {
+                          answer: Option<&Resolution>,
+                          scoped: bool| {
             if requested.is_some_and(|ty| ty != input.id) {
                 return;
             }
@@ -236,9 +246,14 @@ impl App {
                 position,
                 origin,
                 input: input.name.to_owned(),
+                scoped,
                 optional: input.need.optional(),
                 all: input.need.all(),
-                candidates: catalog.visible_inputs(&self.app, scope, input).collect(),
+                candidates: if scoped {
+                    Vec::new()
+                } else {
+                    catalog.visible_inputs(&self.app, scope, input).collect()
+                },
                 resolved: answer.is_some(),
                 selection: answer.map_or(Selection::Unselected, |r| r.selection),
                 providers: answer.map(|r| r.providers.clone()).unwrap_or_default(),
@@ -261,8 +276,20 @@ impl App {
                         item.origin().to_string(),
                         input,
                         slot.inputs.get(position),
+                        false,
                     );
                 }
+            }
+            for (position, &input) in slot.scoped.iter().enumerate() {
+                record(
+                    Some(id),
+                    slot.parent,
+                    position,
+                    item.origin().to_string(),
+                    input,
+                    None,
+                    true,
+                );
             }
         }
         if output.is_none() {
@@ -274,6 +301,7 @@ impl App {
                     req.origin.to_string(),
                     req.input,
                     Some(&req.answer),
+                    false,
                 );
             }
         }

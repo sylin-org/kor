@@ -8,7 +8,7 @@ let icon = p6_illustrator::draw(&artist, "a vivid red circle").await?;
 
 The [catalog](src/main.rs) encodes the original and uses [one decode](../assets/recipe.md) for a preview and a 224-pixel sample. A separate model call gets that sample and a question. It never sees the requested design or title. The application saves the original inline, stores the returned description and embeds only the color and shape. The background stays in the catalog.
 
-A fresh reader asks Data for eligible IDs and searches [pgvector](../../../adapters/kor-data-pgvector/README.md) within that set. This prototype uses a single catalog because the index still bypasses contributed names and partitions. It checks permission again when opening the winning ID. A search for each indexed caption must recover the exact original bytes. Two independently worded queries also report their first result. A miss there measures retrieval quality.
+A fresh reader asks Data for eligible IDs and searches [pgvector](../../../adapters/kor-data-pgvector/README.md) within that set. The exhibit uses a single catalog with a fixed vector space. The [search contributor](../search/src/index.rs) also exercises a resource-dependent space. It checks permission again when opening the winning ID. A search for each indexed caption must recover the exact original bytes. Two independently worded queries also report their first result. A miss there measures retrieval quality.
 
 ## Run locally
 

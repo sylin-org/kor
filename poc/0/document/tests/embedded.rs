@@ -311,7 +311,7 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
         .collection::<Document>("articles");
     let inspect = || -> Test<Document> {
         Ok(native
-            .find_one(doc! { "right.id": 7_i64 })
+            .find_one(doc! { "id": 7_i64 })
             .run()?
             .expect("saved article"))
     };
@@ -334,11 +334,8 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
         };
         let mut saved = block_on(app.scope(article.save()))??;
         let before = inspect()?;
-        assert!(before.get_document("left")?.is_empty());
-        assert_eq!(
-            before.get_document("right")?.get_str("title")?,
-            "First title"
-        );
+        assert!(!before.keys().any(|k| k.starts_with("__kor_")));
+        assert_eq!(before.get_str("title")?, "First title");
         saved.title = "Second title".into();
         block_on(app.scope(saved.save()))??;
         before.get_object_id("_id")?
@@ -353,41 +350,61 @@ fn a_title_edit_keeps_the_draft_and_missing_and_null_both_read_as_none() -> Test
     assert_eq!(draft.note.as_deref(), Some(""));
     let after = inspect()?;
     assert_eq!(after.get_object_id("_id")?, original_id);
-    assert!(after.get_document("left")?.is_empty());
-    let right = after.get_document("right")?;
-    assert_eq!(right.get_i64("id")?, 7);
-    assert_eq!(right.get_str("title")?, "Second title");
-    let stored = right.get_document("draft")?;
+    assert!(!after.keys().any(|k| k.starts_with("__kor_")));
+    assert_eq!(after.get_i64("id")?, 7);
+    assert_eq!(after.get_str("title")?, "Second title");
+    let stored = after.get_document("draft")?;
     assert_eq!(stored.get_str("summary")?, "Keep the summary");
     assert_eq!(stored.get_str("note")?, "");
 
     // Seed native BSON representations independently of the managed encoder.
     let update = |change: Document| native.update_one(doc! { "_id": original_id }, change).run();
-    let invalid = update(doc! { "$set": { "right.draft": {} } }).unwrap_err();
+    let invalid = update(doc! { "$set": { "draft": {} } }).unwrap_err();
     assert!(matches!(
         invalid.kind.as_ref(),
         ErrorKind::Write(WriteFailure::WriteError(error)) if error.code == 121
     ));
     assert_eq!(inspect()?, after);
 
-    update(doc! { "$set": { "right.draft.note": Bson::Null } })?;
+    update(doc! { "$set": { "draft.note": Bson::Null } })?;
     let with_null = inspect()?;
-    let stored = with_null.get_document("right")?.get_document("draft")?;
+    let stored = with_null.get_document("draft")?;
     assert_eq!(stored.get("note"), Some(&Bson::Null));
     let article = read()??;
     let draft = article.draft.as_ref().unwrap();
     assert_eq!(draft.summary, "Keep the summary");
     assert_eq!(draft.note, None);
 
-    update(doc! { "$unset": { "right.draft": "" } })?;
-    assert!(!inspect()?.get_document("right")?.contains_key("draft"));
+    update(doc! { "$unset": { "draft": "" } })?;
+    assert!(!inspect()?.contains_key("draft"));
     assert!(read()??.draft.is_none());
 
-    update(doc! { "$set": { "right.draft": Bson::Null } })?;
-    assert_eq!(
-        inspect()?.get_document("right")?.get("draft"),
-        Some(&Bson::Null)
-    );
+    update(doc! { "$set": { "draft": Bson::Null } })?;
+    assert_eq!(inspect()?.get("draft"), Some(&Bson::Null));
     assert!(read()??.draft.is_none());
+    Ok(())
+}
+
+#[test]
+fn physical_document_paths_cannot_hide_an_authored_field() -> Test {
+    #[entity]
+    struct Shadow {
+        id: i64,
+        _id: String,
+    }
+    #[entity]
+    struct Coordinate {
+        id: i64,
+        __kor_scope_project: String,
+    }
+    let db = mongodb(std::env::var("KOR_TEST_MONGODB")?, "embedded");
+    assert!(matches!(
+        db.named_collection::<Shadow>("shadow"),
+        Err(Error::Schema)
+    ));
+    assert!(matches!(
+        db.named_collection::<Coordinate>("coordinates"),
+        Err(Error::Schema)
+    ));
     Ok(())
 }

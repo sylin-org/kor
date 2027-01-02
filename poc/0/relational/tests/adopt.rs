@@ -3,9 +3,10 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Error, Manage, Record, Tenant};
+use kor_data::{Error, Manage, Record};
 use kor_data_relational::{Database, Error as RelationalError, SchemaChange};
 use linqr::policy::Policy;
+use p1_records::{Account, account, accounts};
 use p1_staffing::{Agent, AgentId, Ticket, staffing};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -14,7 +15,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    let open = || p1_relational::sqlite(dir.path()).with_legacy_tenants();
+    let open = || p1_relational::sqlite(dir.path());
     block_on(contract(open(), open()))?;
     dir.close()?;
     Ok(())
@@ -24,8 +25,8 @@ fn sqlite() -> Test {
 #[test]
 fn postgres() -> Test {
     block_on(contract(
-        p1_relational::postgres().with_legacy_tenants(),
-        p1_relational::postgres().with_legacy_tenants(),
+        p1_relational::postgres(),
+        p1_relational::postgres(),
     ))
 }
 
@@ -61,104 +62,121 @@ async fn contract(db: Database, independent: Database) -> Test {
         db.clone().named_table::<Ticket>("legacy_tickets")?,
         staffing()?,
     )?;
-    agents()?.ensure().await?;
-    tickets()?.ensure().await?;
-    let parents = App::builder().store(agents()?).build()?;
-    let children = App::builder().store(tickets()?).build()?;
+    let parents = accounts::<Agent>().store(agents()?).build()?;
+    let children = accounts::<Ticket>().store(tickets()?).build()?;
+    let admin = accounts::<Agent>()
+        .with(account::<Ticket>())
+        .store(agents()?)
+        .store(tickets()?)
+        .build()?;
+    admin.scope(agents()?.ensure()).await??;
+    admin.scope(tickets()?.ensure()).await??;
     let unchanged = || async {
         // Each bare ensure compares the original writer requirements byte for byte.
-        assert_eq!(agents()?.ensure().await?, SchemaChange::Unchanged);
-        assert_eq!(tickets()?.ensure().await?, SchemaChange::Unchanged);
+        assert_eq!(
+            admin.scope(agents()?.ensure()).await??,
+            SchemaChange::Unchanged
+        );
+        assert_eq!(
+            admin.scope(tickets()?.ensure()).await??,
+            SchemaChange::Unchanged
+        );
         Test::Ok(())
     };
 
     let full = AgentId::fresh();
     let missing = AgentId::fresh();
-    let tenants = [Tenant(7), Tenant(9)];
+    let customers = [Account("north"), Account("west")];
     parents.scope(agent(missing, 10).save()).await??;
-    for tenant in tenants {
-        parents.scope(agent(full, 1).save()).with(tenant).await??;
+    for account in customers {
+        parents.scope(agent(full, 1).save()).with(account).await??;
         children
             .scope(async {
                 for _ in 0..3 {
                     ticket(full, true).save().await?;
                 }
                 // Resolved tickets retain their references. An agent in the
-                // default tenant cannot satisfy either tenant's references.
+                // default account cannot satisfy either account's references.
                 ticket(missing, false).save().await?;
                 ticket(missing, false).save().await?;
                 Test::Ok(())
             })
-            .with(tenant)
+            .with(account)
             .await??;
     }
 
-    let audit = roster.audit().await?;
+    let audit = admin.scope(roster.audit()).await??;
     assert_eq!((audit.missing_parents, audit.over_limit), (2, 2));
     assert!(matches!(
-        roster.adopt().await,
+        admin.scope(roster.adopt()).await?,
         Err(RelationalError::MissingParent)
     ));
     unchanged().await?;
-    for tenant in tenants {
+    for account in customers {
         parents
             .scope(agent(missing, 0).save())
-            .with(tenant)
+            .with(account)
             .await??;
         children
             .scope(ticket(missing, false).save())
-            .with(tenant)
+            .with(account)
             .await??;
     }
 
-    let audit = roster.audit().await?;
+    let audit = admin.scope(roster.audit()).await??;
     assert_eq!((audit.missing_parents, audit.over_limit), (0, 2));
     assert!(matches!(
-        roster.adopt().await,
+        admin.scope(roster.adopt()).await?,
         Err(RelationalError::OverLimit)
     ));
     unchanged().await?;
-    for tenant in tenants {
+    for account in customers {
         parents
             .scope(agent(full, 3).upsert())
-            .with(tenant)
+            .with(account)
             .await??;
         children
             .scope(ticket(full, false).save())
-            .with(tenant)
+            .with(account)
             .await??;
     }
 
-    let audit = roster.audit().await?;
+    let audit = admin.scope(roster.audit()).await??;
     assert_eq!((audit.missing_parents, audit.over_limit), (0, 0));
     // An ordinary startup cannot silently upgrade even a clean pair.
     assert!(matches!(
-        roster.ensure().await,
+        admin.scope(roster.ensure()).await?,
         Err(RelationalError::Incompatible)
     ));
     unchanged().await?;
-    roster.adopt().await?;
+    admin.scope(roster.adopt()).await??;
 
     // These writes would both be valid under the new rule. Only the old
     // writer contract prevents them from committing.
     let parent = parents
         .scope(agent(full, 4).upsert())
-        .with(tenants[0])
+        .with(customers[0])
         .await?
         .err()
         .unwrap();
     assert!(matches!(parent.reason, Error::Incompatible));
     let child = children
         .scope(ticket(full, false).save())
-        .with(tenants[0])
+        .with(customers[0])
         .await?
         .err()
         .unwrap();
     assert!(matches!(child.reason, Error::Incompatible));
 
-    agents()?.related(tickets()?, staffing()?)?.ensure().await?;
+    admin
+        .scope(agents()?.related(tickets()?, staffing()?)?.ensure())
+        .await??;
     let (agents, tickets) = roster.into_tables();
-    let app = App::builder().store(agents).store(tickets).build()?;
+    let app = accounts::<Agent>()
+        .with(account::<Ticket>())
+        .store(agents)
+        .store(tickets)
+        .build()?;
     app.scope(async {
         let mut owner = Agent::require(full).await?;
         assert_eq!(owner.capacity, 3);
@@ -169,7 +187,7 @@ async fn contract(db: Database, independent: Database) -> Test {
         refused.proposal.save().await?;
         Test::Ok(())
     })
-    .with(tenants[0])
+    .with(customers[0])
     .await??;
     mismatched_requirements(&db).await?;
     local_rules(&db).await

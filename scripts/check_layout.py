@@ -58,7 +58,7 @@ def run(work):
 if __name__ == "__main__":
     if "KOR_TEST_MONGODB" not in os.environ:
         raise SystemExit("Run under python -B scripts/check_mongodb.py")
-    target = ROOT / "target"
+    target = Path(os.environ.get("KOR_CHECK_ROOT", ROOT / "target")).resolve()
     target.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="layout-", dir=target) as scratch:
         raise SystemExit(run(Path(scratch)))

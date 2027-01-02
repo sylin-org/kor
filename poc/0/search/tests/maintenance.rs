@@ -103,12 +103,17 @@ async fn resume(dir: &Path) -> Test {
     // Removing the worker is fine. Removing the installed writer obligation
     // requires a migration even if the application uses the same model.
     let plain = db.table::<Todo>()?;
-    assert_eq!(plain.ensure().await, Err(SqlError::Incompatible));
+    assert_eq!(plain.ensure().await, Err(SqlError::Schema));
     let without = App::builder().store(plain).build()?;
-    let mut edit = without.scope(Todo::require(id)).await??;
-    edit.title = "Untracked".into();
+    let edit = Todo {
+        id,
+        title: "Unpublished".into(),
+        done: true,
+    };
     let refused = without.scope(edit.save()).await?.err().unwrap();
-    assert!(matches!(refused.reason, kor_data::Error::Incompatible));
+    assert!(
+        matches!(refused.reason, kor_data::Error::Provider(e) if e.downcast_ref() == Some(&SqlError::Schema))
+    );
     assert_eq!(queue.pending().await?, first);
 
     let app = App::builder().store(table).build()?;

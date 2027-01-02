@@ -5,7 +5,7 @@ use futures_executor::block_on;
 use kor_data_pgvector::pgvector;
 use kor_data_postgres::postgres;
 use kor_data_relational::Value;
-use kor_data_vector::{Error, Index, Tenant, Uuid, Vector};
+use kor_data_vector::{Error, Index, Uuid, Vector};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -22,11 +22,11 @@ fn only_ensure_installs_pgvector_and_every_call_checks_the_native_shape() -> Tes
         );
         let db = postgres(config.clone());
         let index = pgvector(config);
-        let tenant = Tenant(7);
+        let name = kor_data_vector::index_name("probe");
         let origin = Vector::new([0., 0., 0.]);
         let key = Uuid::from_u128(65);
 
-        for invalid in ["", "Alias", "9name", "a.b", "two words", &"x".repeat(41)] {
+        for invalid in ["", "Alias", "9name", "a.b", "two words", &"x".repeat(64)] {
             assert!(matches!(
                 Index::<3>::ensure(&index, invalid).await,
                 Err(Error::InvalidValue)
@@ -37,11 +37,11 @@ fn only_ensure_installs_pgvector_and_every_call_checks_the_native_shape() -> Tes
             Err(Error::Unsupported)
         ));
         assert!(matches!(
-            index.put("probe", tenant, key, origin).await,
+            index.put(&name, key, origin).await,
             Err(Error::Incompatible)
         ));
         assert!(matches!(
-            index.nearest("probe", tenant, origin, &[key], 1).await,
+            index.nearest(&name, origin, &[key], 1).await,
             Err(Error::Incompatible)
         ));
         let extensions = db
@@ -54,18 +54,16 @@ fn only_ensure_installs_pgvector_and_every_call_checks_the_native_shape() -> Tes
             .await?;
         assert_eq!(extensions, [vec![Value::Bool(false)]]);
 
-        Index::<3>::ensure(&index, "probe").await?;
+        Index::<3>::ensure(&index, &name).await?;
         assert!(matches!(
-            Index::<2>::ensure(&index, "probe").await,
+            Index::<2>::ensure(&index, &name).await,
             Err(Error::Incompatible)
         ));
-        index
-            .put("probe", tenant, key, Vector::new([65., 0., 0.]))
-            .await?;
+        index.put(&name, key, Vector::new([65., 0., 0.])).await?;
         db.run(|s| {
             s.execute(
-                "INSERT INTO public.__kor_vector_probe (tenant, key, point)
-                 SELECT 7, lpad(to_hex(n), 32, '0')::uuid, ARRAY[n,0,0]::real[]::vector
+                "INSERT INTO public.__kor_vector_probe (key, point)
+                 SELECT lpad(to_hex(n), 32, '0')::uuid, ARRAY[n,0,0]::real[]::vector
                  FROM generate_series(1,64) AS n",
                 &[],
             )?;
@@ -77,7 +75,7 @@ fn only_ensure_installs_pgvector_and_every_call_checks_the_native_shape() -> Tes
         .await?;
         // The presence of an approximate index must not truncate exact results.
         let allowed: Vec<_> = (1..=65).rev().map(Uuid::from_u128).collect();
-        let hits = index.nearest("probe", tenant, origin, &allowed, 65).await?;
+        let hits = index.nearest(&name, origin, &allowed, 65).await?;
         let expected: Vec<_> = (1..=65_u32)
             .map(|n| (Uuid::from_u128(n.into()), f64::from(n)))
             .collect();
@@ -91,15 +89,15 @@ fn only_ensure_installs_pgvector_and_every_call_checks_the_native_shape() -> Tes
         })
         .await?;
         assert!(matches!(
-            Index::<3>::ensure(&index, "probe").await,
+            Index::<3>::ensure(&index, &name).await,
             Err(Error::Incompatible)
         ));
         assert!(matches!(
-            index.put("probe", tenant, key, origin).await,
+            index.put(&name, key, origin).await,
             Err(Error::Incompatible)
         ));
         assert!(matches!(
-            index.nearest("probe", tenant, origin, &[key], 1).await,
+            index.nearest(&name, origin, &[key], 1).await,
             Err(Error::Incompatible)
         ));
         Ok(())

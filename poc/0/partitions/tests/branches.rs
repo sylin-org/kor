@@ -4,7 +4,7 @@
 use futures_executor::block_on;
 use futures_lite::future::{poll_once, zip};
 use kor::{App, Scope, ScopeError, prelude::*};
-use kor_data::{Container, Error, Manage, Record, Tenant};
+use kor_data::{Container, Error, Manage, Record};
 mod observe;
 use kor_data_relational::{Database, SchemaChange};
 use observe::Observed;
@@ -119,8 +119,7 @@ async fn contract(db: Database) -> Test {
     ));
     let missing = app
         .scope(ticket("Missing account").save())
-        .with(east.clone())
-        .with(Tenant(0));
+        .with(east.clone());
     assert!(matches!(
         missing.await?,
         Err(refused) if matches!(refused.reason, Error::Scope(ScopeError::Missing { .. }))
@@ -177,10 +176,10 @@ async fn contract(db: Database) -> Test {
         );
         assert_eq!(Ticket::records().count().await?, 1, "scoped count");
 
-        let outer = Scope::get::<Membership>()?;
+        assert_eq!(Scope::get::<Membership>()?.branch(), "East");
         let canceled = app
             .scope(async {
-                assert!(!Arc::ptr_eq(&outer, &Scope::get::<Membership>().unwrap()));
+                assert_eq!(Scope::get::<Membership>().unwrap().branch(), "West");
                 std::future::pending::<()>().await;
             })
             .with(west.clone());
@@ -211,7 +210,7 @@ async fn contract(db: Database) -> Test {
             p1_branches::branch,
         ))
         .with(Container::<Ticket>::discriminator(
-            "tenant",
+            "account",
             p1_branches::account,
         ))
         .store_shared(table.clone())

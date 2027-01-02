@@ -21,7 +21,7 @@ fn now<F: Future>(future: F) -> F::Output {
     result
 }
 
-struct Tenant(&'static str);
+struct Workspace(&'static str);
 struct Region(&'static str);
 
 #[test]
@@ -34,7 +34,7 @@ fn assembled_facts_follow_the_host_snapshot_and_restore_after_cancellation() {
     }
 
     let host = App::builder()
-        .with(kor::assemble(|_: &[kor::Contribution<'_, Tenant>]| {
+        .with(kor::assemble(|_: &[kor::Contribution<'_, Workspace>]| {
             Ok::<_, std::convert::Infallible>(Region("east"))
         }))
         .context_from::<Region>();
@@ -67,7 +67,7 @@ fn assembled_facts_follow_the_host_snapshot_and_restore_after_cancellation() {
 fn location() -> (&'static str, &'static str) {
     (
         Scope::get::<Region>().unwrap().0,
-        Scope::get::<Tenant>().unwrap().0,
+        Scope::get::<Workspace>().unwrap().0,
     )
 }
 
@@ -95,30 +95,30 @@ fn interleaved_roots_and_nested_overrides_restore_the_previous_caller() {
                     assert_eq!(location(), ("east", "B"));
                     Err::<(), _>("declined")
                 })
-                .with(Tenant("B"));
+                .with(Workspace("B"));
             assert_eq!(now(nested).unwrap(), Err("declined"));
             assert_eq!(location(), ("east", "A"));
             now(west.scope(async {
                 assert!(matches!(
-                    Scope::get::<Tenant>(),
+                    Scope::get::<Workspace>(),
                     Err(ScopeError::Missing { .. })
                 ));
                 assert_eq!(Scope::get::<Region>().unwrap().0, "west");
                 assert!(matches!(
-                    east.run(Scope::get::<Tenant>).unwrap(),
+                    east.run(Scope::get::<Workspace>).unwrap(),
                     Err(ScopeError::Missing { .. })
                 ));
             }))
             .unwrap();
             Poll::Ready(location())
         }))
-        .with(Tenant("A")),
+        .with(Workspace("A")),
     );
 
     assert!(poll(call.as_mut(), Waker::noop()).is_pending());
     assert!(matches!(Scope::current(), Err(ScopeError::Outside)));
     assert_eq!(
-        now(west.scope(async { location() }).with(Tenant("C"))).unwrap(),
+        now(west.scope(async { location() }).with(Workspace("C"))).unwrap(),
         ("west", "C")
     );
     assert_eq!(now(call).unwrap(), ("east", "A"));
@@ -152,7 +152,7 @@ fn task_handoff_is_explicit_and_uses_the_same_clock_and_sequence_as_startup() {
             let here = Scope::current().unwrap();
             assert!(here.path().is_empty());
             let child = here.carry(async {
-                assert_eq!(Scope::get::<Tenant>().unwrap().0, "A");
+                assert_eq!(Scope::get::<Workspace>().unwrap().0, "A");
                 stamp()
             });
             let received = thread::spawn(move || {
@@ -166,7 +166,7 @@ fn task_handoff_is_explicit_and_uses_the_same_clock_and_sequence_as_startup() {
             assert_eq!(received, Stamp(410, 71));
             assert_eq!(stamp(), Stamp(410, 72));
         })
-        .with(Tenant("A")))
+        .with(Workspace("A")))
     .unwrap();
     assert!(Scope::current().is_err());
 }
@@ -175,15 +175,15 @@ fn task_handoff_is_explicit_and_uses_the_same_clock_and_sequence_as_startup() {
 fn missing_requirements_and_expired_deadlines_refuse_before_the_first_effect() {
     let app = App::new();
     let effect = || async { panic!("must not run") };
-    let missing = now(app.scope(effect()).requiring::<Tenant>());
+    let missing = now(app.scope(effect()).requiring::<Workspace>());
     assert!(matches!(missing, Err(ScopeError::Missing { .. })));
-    assert!(missing.unwrap_err().to_string().contains("Tenant"));
+    assert!(missing.unwrap_err().to_string().contains("Workspace"));
     let expired = now(app.scope(effect()).until(ready(())));
     assert!(matches!(expired, Err(ScopeError::Deadline)));
     let supplied = app
-        .scope(async { Scope::get::<Tenant>().unwrap().0 })
-        .requiring::<Tenant>()
-        .with(Tenant("A"));
+        .scope(async { Scope::get::<Workspace>().unwrap().0 })
+        .requiring::<Workspace>()
+        .with(Workspace("A"));
     assert_eq!(now(supplied).unwrap(), "A");
     assert!(Scope::current().is_err());
 }
@@ -194,7 +194,7 @@ fn cancellation_timeout_and_unwind_leave_the_outer_operation_intact() {
     impl Drop for Record<'_> {
         fn drop(&mut self) {
             self.0
-                .set(Scope::get::<Tenant>().ok().map(|tenant| tenant.0));
+                .set(Scope::get::<Workspace>().ok().map(|workspace| workspace.0));
         }
     }
 
@@ -206,11 +206,11 @@ fn cancellation_timeout_and_unwind_leave_the_outer_operation_intact() {
                 let _record = Record(&observed);
                 pending::<()>().await;
             };
-            let mut abandoned = Box::pin(app.scope(work()).with(Tenant("canceled")));
+            let mut abandoned = Box::pin(app.scope(work()).with(Workspace("canceled")));
             assert!(poll(abandoned.as_mut(), Waker::noop()).is_pending());
             drop(abandoned);
             assert_eq!(observed.take(), Some("canceled"));
-            assert_eq!(Scope::get::<Tenant>().unwrap().0, "outer");
+            assert_eq!(Scope::get::<Workspace>().unwrap().0, "outer");
 
             let mut elapsed = false;
             let deadline = poll_fn(move |cx| {
@@ -220,21 +220,21 @@ fn cancellation_timeout_and_unwind_leave_the_outer_operation_intact() {
                 cx.waker().wake_by_ref();
                 Poll::Pending
             });
-            let mut timed = Box::pin(app.scope(work()).with(Tenant("timed")).until(deadline));
+            let mut timed = Box::pin(app.scope(work()).with(Workspace("timed")).until(deadline));
             assert!(poll(timed.as_mut(), Waker::noop()).is_pending());
             assert!(matches!(now(timed), Err(ScopeError::Deadline)));
             assert_eq!(observed.take(), Some("timed"));
-            assert_eq!(Scope::get::<Tenant>().unwrap().0, "outer");
+            assert_eq!(Scope::get::<Workspace>().unwrap().0, "outer");
 
             let panic = catch_unwind(AssertUnwindSafe(|| {
                 now(app
                     .scope(async { panic!("halt") })
-                    .with(Tenant("panicking")))
+                    .with(Workspace("panicking")))
             }));
             assert!(panic.is_err());
-            assert_eq!(Scope::get::<Tenant>().unwrap().0, "outer");
+            assert_eq!(Scope::get::<Workspace>().unwrap().0, "outer");
         })
-        .with(Tenant("outer")))
+        .with(Workspace("outer")))
     .unwrap();
     assert!(Scope::current().is_err());
 }
@@ -303,4 +303,197 @@ fn a_panicking_destructor_cannot_strand_a_canceled_operation() {
     assert!(catch_unwind(AssertUnwindSafe(|| drop(active))).is_err());
     assert!(Scope::current().is_err());
     now(plan.shutdown());
+}
+
+#[test]
+fn two_settings_share_a_session_without_sharing_values_or_authority() {
+    use kor::{Deployment, Module, Setting, SettingSource};
+    use std::collections::BTreeMap;
+    struct Dpi(u16);
+    struct Ink(String);
+    struct PrintJob(Option<u16>, &'static str);
+    struct Language;
+    const DPI: Setting<Dpi> = Setting::parse("print.dpi", Dpi(72), |s| s.parse().ok().map(Dpi));
+    const INK: Setting<Ink> =
+        Setting::parse("print.ink", Ink(String::new()), |s| Some(Ink(s.into())));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let baseline = || {
+        App::builder()
+            .with(DPI.offer())
+            .with(INK.offer())
+            .deployment(Deployment::from(BTreeMap::from([(
+                "print.dpi".into(),
+                "96".into(),
+            )])))
+    };
+    let proof = {
+        let calls = calls.clone();
+        Module::new()
+            .with(DPI.from(move |job: &PrintJob| {
+                calls.fetch_add(1, SeqCst);
+                job.0.map(Dpi)
+            }))
+            .with(INK.from(|job: &PrintJob| Some(Ink(job.1.into()))))
+    };
+    let app = baseline()
+        .with_named("proof", proof)
+        .unwrap()
+        .build()
+        .unwrap();
+    let plain = baseline().build().unwrap();
+    let inspect = || app.run(|dpi: &Dpi| dpi.0).unwrap();
+    assert_eq!(inspect(), 96);
+    assert!(plain.edges().is_empty());
+    assert_eq!(app.of::<PrintJob>().consumers().len(), 2);
+    assert_eq!(calls.load(SeqCst), 0);
+    now(app
+        .scope(async {
+            let bound = DPI.current().unwrap();
+            let SettingSource::Contributor { id } = bound.source else {
+                panic!()
+            };
+            let evidence = app
+                .capabilities()
+                .into_iter()
+                .find(|c| c.id == Some(id))
+                .unwrap();
+            assert_eq!(app.of::<Dpi>().providers()[0].setting_supplier, Some(id));
+            assert_eq!(evidence.branch.as_deref(), Some("proof"));
+            assert_eq!(evidence.setting_key.as_deref(), Some("print.dpi"));
+            assert_eq!(bound.value.0, 300);
+            assert_eq!(inspect(), 300);
+            let ink = INK.current().unwrap();
+            assert_eq!(ink.value.0, "secret");
+            assert!(!format!("{ink:?}").contains("secret"));
+            assert_eq!(plain.run(|dpi: &Dpi| dpi.0).unwrap(), 96);
+            plain
+                .scope(async {
+                    assert_eq!(DPI.current().unwrap().value.0, 96);
+                    assert!(INK.current().unwrap().value.0.is_empty());
+                })
+                .await
+                .unwrap();
+            let parent = Scope::current().unwrap();
+            thread::scope(|threads| {
+                for _ in 0..4 {
+                    threads.spawn(|| parent.enter(|| assert_eq!(inspect(), 300)));
+                }
+            });
+            assert_eq!(
+                app.scope(async { inspect() }).with(Language).await.unwrap(),
+                300
+            );
+            assert_eq!(calls.load(SeqCst), 1);
+            let mut unfinished = std::pin::pin!(
+                app.scope(async {
+                    assert_eq!(inspect(), 600);
+                    pending::<()>().await;
+                })
+                .with(PrintJob(Some(600), "matte"))
+            );
+            assert!(poll(unfinished.as_mut(), Waker::noop()).is_pending());
+            assert_eq!(inspect(), 300);
+            assert_eq!(
+                app.scope(async { inspect() })
+                    .with(PrintJob(None, "proof"))
+                    .await
+                    .unwrap(),
+                96
+            );
+            assert_eq!(inspect(), 300);
+        })
+        .with(PrintJob(Some(300), "secret")))
+    .unwrap();
+    assert_eq!(calls.load(SeqCst), 3);
+    assert_eq!(inspect(), 96);
+    assert!(DPI.current().is_err());
+
+    let pinned = baseline()
+        .pin(DPI, Dpi(48))
+        .with(DPI.from(|_: &PrintJob| -> Option<Dpi> { panic!() }))
+        .build()
+        .unwrap();
+    now(pinned
+        .scope(async {
+            assert_eq!(DPI.current().unwrap().source, SettingSource::Application);
+            assert_eq!(pinned.run(|dpi: &Dpi| dpi.0).unwrap(), 48);
+        })
+        .with(PrintJob(Some(300), "black")))
+    .unwrap();
+    let duplicate = baseline()
+        .with(DPI.from(|job: &PrintJob| job.0.map(Dpi)))
+        .with(DPI.from(|_: &Language| Some(Dpi(144))))
+        .build();
+    assert!(matches!(
+        duplicate,
+        Err(kor::CompositionError::Setting {
+            source: kor::SettingError::Conflict { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_public_setting_follows_the_selected_offer_and_ignores_private_ones() {
+    const SIZE: kor::Setting<u16> = kor::Setting::new("drawing.size", 8);
+    let app = App::builder()
+        .with_named("small", SIZE.offer())
+        .unwrap()
+        .with_named("large", SIZE.pin(24).offer())
+        .unwrap()
+        .with(kor::Module::new().local(SIZE.pin(12).offer()))
+        .select::<u16>("large")
+        .build()
+        .unwrap();
+    now(app.scope(async {
+        assert_eq!(*SIZE.current().unwrap().value, 24);
+        assert_eq!(app.run(|size: &u16| *size).unwrap(), 24);
+    }))
+    .unwrap();
+}
+
+#[test]
+fn sibling_reads_share_a_cold_projection_and_canceling_one_leaves_the_parent_intact() {
+    struct Page(usize);
+    struct Color;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let size = {
+        let calls = calls.clone();
+        kor::ScopeInput::new(move |p: &Page| {
+            assert!(matches!(Scope::current(), Err(ScopeError::Outside)));
+            calls.fetch_add(1, SeqCst);
+            p.0
+        })
+    };
+    let app = App::builder().build().unwrap();
+    now(app
+        .scope(async {
+            let parent = Scope::current().unwrap();
+            let start = std::sync::Barrier::new(4);
+            thread::scope(|threads| {
+                for _ in 0..4 {
+                    threads.spawn(|| {
+                        let child = parent.clone().with(Color);
+                        start.wait();
+                        child.enter(|| assert_eq!(*size.read().unwrap(), 12));
+                    });
+                }
+            });
+            assert_eq!(calls.load(SeqCst), 1);
+            {
+                let mut child = std::pin::pin!(
+                    parent
+                        .carry(async {
+                            assert_eq!(*size.read().unwrap(), 8);
+                            pending::<()>().await;
+                        })
+                        .with(Page(8))
+                );
+                assert!(poll(child.as_mut(), Waker::noop()).is_pending());
+            }
+            assert_eq!(*size.read().unwrap(), 12);
+            assert_eq!(calls.load(SeqCst), 2);
+        })
+        .with(Page(12)))
+    .unwrap();
 }

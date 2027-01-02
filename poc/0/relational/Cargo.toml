@@ -17,6 +17,7 @@ kor-data-postgres = { path = "../../../adapters/kor-data-postgres", optional = t
 tempfile = { version = "3", default-features = false }
 
 [dev-dependencies]
+p1-questions = { path = "../questions" }
 p1-records = { path = "../records", default-features = false }
 p1-domain.workspace = true
 linqr = { workspace = true, features = ["policy"] }

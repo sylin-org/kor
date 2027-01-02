@@ -23,4 +23,4 @@ cargo test --locked --no-default-features
 cargo tree --locked --no-default-features
 ```
 
-The in-memory tests check which predicate the host bound. [Shared cases](src/lib.rs) take applications prepared by each provider. These cases cover scoped queries, duplicate inserts and a unique-address race. The [MongoDB fixture](../document/README.md) still needs updates before the three providers can be checked together. The tests also save an older Todo from a second host and check that both fields are replaced. The host supplies its executor and inspection steps. The library depends on no driver.
+The in-memory tests check which predicate the host bound. [Shared cases](src/lib.rs) take applications prepared by each provider. These cases cover scoped queries, duplicate inserts and a unique-address race. The [MongoDB fixture](../document/README.md) exercises document storage with the same plain-value contract. The tests also save an older Todo from a second host and check that both fields are replaced. The host supplies its executor and inspection steps. The library depends on no driver.

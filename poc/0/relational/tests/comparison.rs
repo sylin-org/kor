@@ -10,7 +10,7 @@ use kor::{
     },
     prelude::*,
 };
-use kor_data::{Conflict, Container, Error, Manage, Placement, Record, Store, Stores};
+use kor_data::{Conflict, Container, DATABASE, Error, Manage, Record, Store, Stores};
 use kor_data_relational::{Column, Database, Error as SqlError, Session, Value};
 use std::sync::{
     Arc,
@@ -105,14 +105,12 @@ async fn contract(db: Database) -> Test {
             Stores::new()
                 .at(HOME, home.clone())
                 .at(AWAY, other.clone())
-                .prefer(HOME)
-                .place(move |_| {
-                    if place.away.load(SeqCst) {
-                        Placement::Prefer(AWAY)
-                    } else {
-                        Placement::Default
-                    }
-                }),
+                .prefer(HOME),
+        )
+        .with(
+            DATABASE
+                .from(move |_: &Branch| place.away.load(SeqCst).then_some(AWAY))
+                .live(),
         )
         .with(Container::<Issue>::discriminator("branch", || {
             Ok(Scope::get::<Branch>()?.0.into())

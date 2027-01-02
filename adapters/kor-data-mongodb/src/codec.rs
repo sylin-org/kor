@@ -176,15 +176,15 @@ mod tests {
                 field(
                     "$and",
                     Arr(vec![
-                        field("right.title", field("$regex", PrefixRegex(pattern))),
-                        field("right.note", field("$regex", SuffixRegex(pattern))),
-                        field("right.id", field("$in", Param(ParamId(2)))),
+                        field("title", field("$regex", PrefixRegex(pattern))),
+                        field("note", field("$regex", SuffixRegex(pattern))),
+                        field("id", field("$in", Param(ParamId(2)))),
                     ]),
                 ),
             ),
             field(
                 "$sort",
-                Doc(vec![("right.z".into(), I32(-1)), ("_id".into(), I32(1))]),
+                Doc(vec![("z".into(), I32(-1)), ("_id".into(), I32(1))]),
             ),
             field("$limit", Param(ParamId(0))),
         ];
@@ -197,13 +197,13 @@ mod tests {
         assert_eq!(
             bound[0],
             doc! { "$match": { "$and": [
-                { "right.title": { "$regex": r"^a\.\$" } },
-                { "right.note": { "$regex": r"a\.\$\z" } },
-                { "right.id": { "$in": [8_i64] } }
+                { "title": { "$regex": r"^a\.\$" } },
+                { "note": { "$regex": r"a\.\$\z" } },
+                { "id": { "$in": [8_i64] } }
             ] } }
         );
         let sort = bound[1].get_document("$sort").unwrap();
-        assert!(sort.keys().map(String::as_str).eq(["right.z", "_id"]));
+        assert!(sort.keys().map(String::as_str).eq(["z", "_id"]));
         assert_eq!(bound[2], doc! { "$limit": 3_i64 });
     }
 

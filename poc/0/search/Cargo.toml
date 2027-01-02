@@ -13,7 +13,7 @@ vector = ["dep:kor-data-vector", "dep:sha2"]
 
 [dependencies]
 kor.workspace = true
-kor-data = { workspace = true, features = ["store"] }
+kor-data = { workspace = true, features = ["store", "guard"] }
 kor-ai = { path = "../../../pillars/kor-ai" }
 linqr.workspace = true
 kor-data-vector = { path = "../../../families/kor-data-vector", optional = true }
@@ -21,7 +21,6 @@ sha2 = { version = "0.11.3", optional = true }
 
 [dev-dependencies]
 kor = { workspace = true, features = ["entity"] }
-kor-data = { workspace = true, features = ["guard"] }
 p1-domain.workspace = true
 p1-relational = { path = "../relational", features = ["postgres"] }
 kor-data-pgvector = { path = "../../../adapters/kor-data-pgvector" }

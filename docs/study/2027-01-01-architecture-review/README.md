@@ -4,7 +4,7 @@ Use the existing KoR checkout, including uncommitted files. This is a design rev
 
 ## First, form an independent view
 
-Read [AGENTS.md](../../../AGENTS.md) and the [ten founding laws](../../../VISION.md#ten-founding-laws). Save the roadmap, ADRs, prior reviews and handoff for the second pass.
+Read [AGENTS.md](../../../AGENTS.md) and the [founding laws](../../../VISION.md#founding-laws). Save the roadmap, ADRs, prior reviews and handoff for the second pass.
 
 1. Start with an application author, then an author offering a capability to someone else. What would each try to write before learning KoR? Use a simple save and a workload with no database. What would they predict happens on success and on failure?
 2. Inspect primary sources in the sibling repositories if available. Record revisions. In `../koan-framework/src` trace bootstrap in `Koan.Core`, scope in `Koan.Data.Core/Scope/DataScopePlan.cs`, a contributor in `Koan.Tenancy/Initialization/TenancyModule.cs` and a request in `Koan.Web/Controllers/EntityController.cs` or `Koan.Mcp`. Trace another combination through Media and Storage. In `../LinqR/core/linqr/src` trace a predicate and a subscription. Look for uses outside storage in `../s2` or `../koi`. State gaps in the evidence.

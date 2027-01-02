@@ -2,10 +2,11 @@
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
 use futures_executor::block_on;
-use kor::{App, prelude::*};
-use kor_data::{Manage, Record, Tenant};
+use kor::prelude::*;
+use kor_data::{Manage, Record};
 use kor_data_relational::{Column, Database, Error, Session, Value};
 use linqr::Under;
+use p1_records::{Account, accounts};
 use std::sync::mpsc;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
@@ -14,9 +15,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(contract(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -24,7 +23,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres()))
 }
 
 #[entity]
@@ -38,9 +37,10 @@ async fn contract(db: Database) -> Test {
     let (send, reads) = mpsc::channel();
     let db = db.wrap_sessions(move |session| Observed(session, send.clone()));
     let table = db.named_table::<Item>("counted_items")?;
-    table.ensure().await?;
-    let app = App::builder().store(table).build()?;
-    for (tenant, quantity) in [(1, 5), (2, 2)] {
+    let table = std::sync::Arc::new(table);
+    let app = accounts::<Item>().store_shared(table.clone()).build()?;
+    app.scope(table.ensure()).await??;
+    for (account, quantity) in [("east", 5), ("west", 2)] {
         app.scope(async {
             for id in 1..=quantity {
                 Item {
@@ -53,7 +53,7 @@ async fn contract(db: Database) -> Test {
             }
             Test::Ok(())
         })
-        .with(Tenant(tenant))
+        .with(Account(account))
         .await??;
     }
     reads.try_iter().for_each(drop);
@@ -62,10 +62,10 @@ async fn contract(db: Database) -> Test {
     let available = Item::rule(|item| item.available);
     let total = Item::query(|item| item.available).count();
     let question = available.count();
-    assert_eq!(app.scope(total).with(Tenant(1)).await??, 4);
+    assert_eq!(app.scope(total).with(Account("east")).await??, 4);
     assert_eq!(
         app.scope(Item::records().ask(&question))
-            .with(Tenant(2))
+            .with(Account("west"))
             .await??,
         1
     );
@@ -90,7 +90,7 @@ async fn contract(db: Database) -> Test {
         );
         Test::Ok(())
     })
-    .with(Tenant(1))
+    .with(Account("east"))
     .await??;
     assert_eq!(reads.try_iter().collect::<Vec<_>>(), [4, 1, 0, 2, 2]);
     Ok(())

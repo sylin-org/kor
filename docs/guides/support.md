@@ -4,7 +4,7 @@ Follow an ordinary save, a support team's rule and two ways to use the same ques
 
 ## Save a Todo
 
-The goal is a working first save with zero configuration when the environment supplies enough information. In Prelude, run this code inside an application scope with a writable binding. The [database example](../../poc/0/databases/tests/transaction.rs) explicitly names a model, supplies a database and allows creation. [Core](../../core/kor/README.md) can run independently of Data.
+With the [SQLite adapter](../../poc/0/databases/README.md) in the host’s direct dependencies and no configured location, `TenancyApp.exe` creates `TenancyApp.sqlite` on first use. The host lists the models it manages. Your application code uses those models inside its scope. [Core](../../core/kor/README.md) also runs independently of Data.
 
 ```rust
 use kor::prelude::*;
@@ -17,7 +17,7 @@ pub struct Todo {
 }
 ```
 
-In an application with a configured store, create your first item.
+Inside that scope, create your first item.
 
 ```rust
 let todo = new!(Todo {

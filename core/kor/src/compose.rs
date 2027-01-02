@@ -490,7 +490,12 @@ impl<'app, 'index> Graph<'app, 'index> {
             constructing: self.constructing,
         });
         if let Some(setting) = &self.catalog.slots[id].setting {
-            return Ok(Source::Configured(setting.value.clone()));
+            let value = if self.dispatch && self.app.built && setting.supplier.is_some() {
+                setting.in_scope(&self.app.operation()).0
+            } else {
+                setting.value.clone()
+            };
+            return Ok(Source::Configured(value));
         }
         let provider = if let Some(managed) = value.downcast_ref::<crate::Managed>() {
             let Some(constructor) = managed.constructor.as_deref() else {

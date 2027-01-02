@@ -20,7 +20,7 @@ In KoR, a method on a subscription can say who qualifies for renewal. As the app
 4. **Inherit rigorous engineering.** Honor the operation the author chose. If it fails, explain which work failed, why and what is known about its outcome.
 5. **Understand what you built.** A human or coding agent should be able to explain what will happen, what changed, who can observe it and where the evidence ends.
 
-These are product promises. The [ten founding laws](#ten-founding-laws) guide how we design for them. The [application experience study](docs/guides/application-experience.md) proposes ways to tell whether we are succeeding.
+These are product promises. The [eleven founding laws](#founding-laws) guide how we design for them. The [application experience study](docs/guides/application-experience.md) proposes ways to tell whether we are succeeding.
 
 ## Why a meta-framework?
 
@@ -37,6 +37,8 @@ The same principle works in reverse. A team that adds a rule to an application w
 The [.NET Koan experience](docs/study/2026-12-29-preliminary/Koan-2.0-design-reference.md) shows the value of Active Record backed by composable services. [LinqR](docs/study/2026-12-29-preliminary/LinqR-0.4.0-design-reference.md) lets a supported predicate keep its meaning across different sources and makes its structure available to other consumers. Rust brings ordinary functions, ownership, type checking and explicit asynchronous work. KoR should use each where it fits. A command can contain ordinary Rust that remains opaque to static analysis. Tools must report that limit.
 
 ## What a contributor should be able to do
+
+A contributor can be an application author too. For example, a solution owner can administer membership through a small KoR application before the first customer signs in. Tenancy uses ordinary Data for its registry and supplies the resulting settings to another application. That application still calls `todo.save().await?`. [Recursive composition](docs/architecture/capability-graph.md#when-a-contributor-hosts-an-application) keeps these responsibilities separate even when both applications share a process.
 
 [KOR-ADR-019](docs/architecture/contribution.md) applies these promises to contribution. Start with an ordinary value or function. Give independent authors a public way to supply their part of a decision, then let the receiving capability interpret it.
 
@@ -67,8 +69,9 @@ A small diff that silently disables manual renewal fails. A convenient macro tha
 
 <a id="eight-founding-laws"></a>
 <a id="nine-founding-laws"></a>
+<a id="ten-founding-laws"></a>
 
-## Ten founding laws
+## Founding laws
 
 1. **Irreducible declaration.** Application authors and contributors need only state the decisions that Rust types, signatures, active scope and existing capabilities leave open. This applies recursively. Each layer supplies the defaults it can derive so the next author only has to implement what their contribution adds.
 2. **Guarantee-driven composition.** The chosen operation states the promise. A transaction asks for one commit. Contributors and adapters supply the mechanisms. Check each requirement where its owner has the facts. If a participant cannot join a transaction, explain why and roll back the unfinished work.
@@ -80,6 +83,15 @@ A small diff that silently disables manual renewal fails. A convenient macro tha
 8. **Make intent executable.** Start with the Rust a person or coding agent would write from the purpose alone. Use their vocabulary. Inherit choices they leave open. Each extra word should express a decision, clarify an effect or carry meaning that Rust requires. Apply this test to applications, contributors, families and adapters.
 9. **Open decisions, inherited composition.** Give each decision that admits legitimate variation a natural owner, a useful default and a public way for independent contributors to participate. A capability that uses another inherits the choices that apply to that use. With no contributions, the ordinary operation stands on its own.
 10. **Operational competence and honest failure.** Make ordinary work succeed under normal operating conditions. Honor the promises of the operation the developer chose. On failure, contain the consequences, explain the cause and distinguish a known outcome from an uncertain one. Require no extra declarations to predict hypothetical failures.
+11. **Minimize the distance between intent and effect.** Low cognitive load is the golden rule. A person or coding agent should be able to predict what an operation does and use what they learned in one capability to work with another. Prefer the fewest independent concepts that preserve correctness, authority and honest failure. Every extra guarantee must serve an identifiable interest. Apply this to the implementation and to every author who builds on it.
+
+### Low cognitive load in practice
+
+Law eight asks what the author would write. Law eleven asks what they must know to predict the result, change one decision and recover when it fails. A short call can still conceal surprising work. A longer call can be easier to understand when an extra word expresses a choice the author cares about.
+
+For example, `.take(10)` means up to ten. If a search result becomes private, the author expects it to stay private. They have given no instruction to keep searching until ten results survive, or to fail because a record outside the top ten changed.
+
+For each proposed mechanism, ask who asked for its effect, whose interest it protects and what would surprise that person if it disappeared. Try existing capabilities. Count the new concepts, repeated decisions and exceptional cases each author must learn. Make the common path predictable and give stronger guarantees to the owner who needs them.
 
 ### Operational competence and honest failure in practice
 
@@ -90,6 +102,8 @@ A shop can render a proof without opening a catalog. When someone asks to save t
 ### Open decisions in practice
 
 A developer writes `todo.save().await?`. A database contributor can supply the default destination. Partitioning can change the collection name. A solution owner can [offer that application to several customers](docs/architecture/tenancy.md) with shared or dedicated resources. The Tenancy contributor connects the owner's control plane to each session. The entire application stays unchanged, from its Cargo manifest and startup to its entities, endpoints and jobs.
+
+A [control plane](docs/architecture/configuration.md) can present an orthogonal view of a capability’s configuration. The owner sees a subscription plan. Data sees a store. The same store can come from deployment settings or the scope of a job. Remove the contributor and the original settings are still there. No records move.
 
 [Any contributor can supply a setting](docs/architecture/open-decisions.md#supply-an-ordinary-setting-in-scope) for the work it handles. Most never need to. Even in a single-user application, a CQRS contributor can select a read model for a query and a load balancer can choose one of its endpoints. Data reads the resulting connection setting. The query stays the same.
 

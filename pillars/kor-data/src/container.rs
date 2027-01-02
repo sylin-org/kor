@@ -1,5 +1,5 @@
 //! Resolve the identity of one use before asking a family to choose a layout.
-use crate::{Error, NamePart, Position, Tenant, resource};
+use crate::{Error, NamePart, Position, resource};
 use kor::{AppBuilder, Contribution, Scope, ScopeError, assemble};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -10,6 +10,7 @@ pub(super) struct Path(Vec<String>);
 
 /// A change to the current partition. Other scope facts are inherited.
 #[must_use]
+#[derive(Clone)]
 pub struct PartitionScope {
     part: Option<String>,
     replace: bool,
@@ -38,10 +39,7 @@ pub async fn with<T>(
     selection: PartitionScope,
     work: impl IntoFuture<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
-    selection
-        .scope(work.into_future())
-        .await
-        .map_err(Error::Scope)?
+    selection.scope(work).await.map_err(Error::Scope)?
 }
 
 impl PartitionScope {
@@ -51,7 +49,7 @@ impl PartitionScope {
         self
     }
 
-    pub async fn scope<F: Future>(self, work: F) -> Result<F::Output, ScopeError> {
+    pub async fn scope<F: IntoFuture>(self, work: F) -> Result<F::Output, ScopeError> {
         let scope = Scope::current()?;
         scope.carry(work).with(self.resolve(None)).await
     }
@@ -184,30 +182,24 @@ type Keys = Arc<[(&'static str, String)]>;
 /// original coordinate. `keys` contains only the fields still owed by the family.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Partition {
-    pub tenant: Option<Tenant>,
     pub keys: Keys,
     pub(crate) facts: Keys,
     suffix: String,
     resource: Option<Arc<resource::ResolvedName>>,
     path: Option<Arc<Path>>,
     path_start: Option<usize>,
-    dedicated: Option<&'static str>,
-    owner: Option<String>,
 }
 
 impl Partition {
-    pub(crate) fn new(tenant: Option<Tenant>, keys: Vec<(&'static str, String)>) -> Self {
+    pub(crate) fn new(keys: Vec<(&'static str, String)>) -> Self {
         let facts: Keys = keys.into();
         Self {
-            tenant,
             keys: facts.clone(),
             facts,
             suffix: String::new(),
             resource: None,
             path: None,
             path_start: None,
-            dedicated: None,
-            owner: None,
         }
     }
 
@@ -222,12 +214,11 @@ impl Partition {
         };
         if !mapping.names.is_empty() {
             if mapping.fields.is_empty() {
-                return mapping.resolve(Self::new(None, vec![])).map(Some);
+                return mapping.resolve(Self::new(vec![])).map(Some);
             }
             return Err(Error::IncompleteCoverage);
         }
         let mut shape = Self::new(
-            None,
             mapping
                 .fields
                 .keys()
@@ -271,15 +262,10 @@ impl Partition {
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value.as_str())
     }
-    pub fn has_tenant(&self) -> bool {
-        self.tenant.is_some()
-    }
     /// Does this operation need the same physical layout? Values of row
     /// predicates and the provenance of a name belong to the current operation.
     pub fn same_layout(&self, other: &Self) -> bool {
         self.suffix == other.suffix
-            && self.owner == other.owner
-            && self.has_tenant() == other.has_tenant()
             && self
                 .keys
                 .iter()
@@ -289,14 +275,9 @@ impl Partition {
     pub fn has_name(&self) -> bool {
         !self.suffix.is_empty()
     }
-    pub fn owner(&self) -> Option<&str> {
-        self.owner.as_deref()
-    }
-    /// A conditional name can vary within one value of the unique axis,
-    /// even if the component itself contains that value. Only an independently
-    /// assigned resource can currently prove that all rows stay together.
+    /// A named claim requires its discriminator on each row.
     pub fn is_split(&self, axis: &str) -> bool {
-        self.has_name() || self.dedicated.is_some_and(|key| key != axis)
+        self.has_name() || (!axis.is_empty() && !self.keys.iter().any(|(key, _)| *key == axis))
     }
 
     /// Return a distinct name even on a provider with case-insensitive identifiers.
@@ -347,20 +328,6 @@ impl Partition {
         Ok(())
     }
 
-    pub(super) fn dedicate(&mut self, axis: &'static str, value: &str) -> Result<(), Error> {
-        if self.get(axis) != Some(value) {
-            return Err(Error::StoreDenied);
-        }
-        self.assign(axis, value)
-    }
-
-    pub(super) fn assign(&mut self, axis: &'static str, value: &str) -> Result<(), Error> {
-        self.discharge(axis)?;
-        self.dedicated = Some(axis);
-        self.owner = Some(ownership(axis, value)?);
-        Ok(())
-    }
-
     fn component(&mut self, tag: &str, name: Option<&str>, value: &str) -> Result<(), Error> {
         if value.is_empty() {
             return Err(Error::InvalidValue);
@@ -405,14 +372,6 @@ fn encode(target: &mut String, value: &str) {
     }
 }
 
-/// A stable, unambiguous ownership value for the family's allocation check.
-pub fn ownership(axis: &str, value: &str) -> Result<String, Error> {
-    if axis.is_empty() || value.is_empty() || axis.contains('\0') || value.contains('\0') {
-        return Err(Error::InvalidValue);
-    }
-    Ok(format!("{}:{axis}{value}", axis.len()))
-}
-
 fn mapping<T: 'static>() -> Result<Arc<Mapping<T>>, Error> {
     crate::assembled::<T, _>(Error::NoSource)
 }
@@ -424,8 +383,7 @@ pub(super) fn current<T: 'static>() -> Result<Partition, Error> {
         .iter()
         .map(|(&name, value)| Ok((name, value().map_err(Error::Scope)?)))
         .collect::<Result<_, Error>>()?;
-    let tenant = Scope::get::<Tenant>().ok().map(|t| *t);
-    mapping.resolve(Partition::new(tenant, keys))
+    mapping.resolve(Partition::new(keys))
 }
 
 /// An administrator supplies published coordinates without impersonating a member.
@@ -439,7 +397,7 @@ pub(super) fn explicit<T: 'static>(keys: Vec<(&'static str, String)>) -> Result<
     {
         return Err(Error::IncompleteCoverage);
     }
-    mapping.resolve(Partition::new(None, keys))
+    mapping.resolve(Partition::new(keys))
 }
 
 impl<T> Mapping<T> {
@@ -459,11 +417,11 @@ impl<T> Mapping<T> {
         }
         let mut resolved = resource::resolve()?;
         resolved.name = self.name;
-        resolved.legacy = !partition.suffix.is_empty();
+        resolved.requires_tagged_name = !partition.suffix.is_empty();
         for part in &resolved.names {
             let tag = match part.position {
-                Position::Prefix => "b",
-                Position::Suffix => "a",
+                Position::Prefix | Position::OuterPrefix => "b",
+                Position::Suffix | Position::OuterSuffix => "a",
             };
             partition.component(tag, None, &part.value)?;
         }
@@ -475,7 +433,7 @@ impl<T> Mapping<T> {
     }
 }
 
-/// Does the managed mapping need identity beyond the legacy tenant and ID?
+/// Does the managed mapping need identity beyond the model key?
 /// An external index must also refuse an unbound or closed host.
 pub fn uses_containers<T: 'static>() -> Result<bool, Error> {
     let mapping = mapping::<T>()?;
@@ -492,11 +450,10 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     fn here(account: &str, market: &str) -> Result<Partition, Error> {
-        let mut place = Partition::new(
-            Some(Tenant(7)),
-            vec![("tenant", account.into()), ("region", "north".into())],
-        );
-        place.dedicate("tenant", account)?;
+        let mut place = Partition::new(vec![
+            ("account", account.into()),
+            ("region", "north".into()),
+        ]);
         place.component("n", Some("market"), market)?;
         place.add_path()?;
         Ok(place)
@@ -513,9 +470,6 @@ mod tests {
                 assert!(!ordinary.different_path_only(&here("b", "home")?));
                 assert!(!ordinary.different_path_only(&here("a", "other")?));
 
-                let mut tenant = archive.clone();
-                tenant.tenant = None;
-                assert!(!ordinary.different_path_only(&tenant));
                 let mut fields = archive.clone();
                 fields.keys = Arc::default();
                 assert!(!ordinary.different_path_only(&fields));

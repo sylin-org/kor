@@ -2,18 +2,22 @@
 #![doc = include_str!("../README.md")]
 
 use kor::Module;
-use kor_data::{Store, prefix, source};
+use kor_data::{DATABASE, Store, prefix};
 
 pub fn tenancy() -> Module {
     Module::new()
-        .with(source(Allocation::source))
-        .with(prefix(999, Allocation::prefix))
+        .with(DATABASE.from(|a: &Allocation| Some(a.store.clone())))
+        .with(prefix(Allocation::prefix))
 }
+
+/// Issued once by the owner. Never derive this from a display name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AllocationId(pub u64);
 
 #[derive(Clone)]
 pub struct Allocation {
     store: Store,
-    slug: Option<String>,
+    prefix: Option<String>,
     origins: Origins,
 }
 
@@ -53,15 +57,14 @@ impl Allocation {
     }
 
     pub fn prefix(&self) -> Option<&str> {
-        self.slug.as_deref()
+        self.prefix.as_deref()
     }
 
     pub fn origins(&self) -> Origins {
         self.origins
     }
 
-    /// Compare two successful sign-ins. Layout means shared or dedicated.
-    /// The company code used to render a shared prefix is a separate input.
+    /// Compare two successful sign-ins. Layout includes the shared storage handle.
     pub fn changes_since(&self, previous: &Self) -> impl Iterator<Item = Change> + use<> {
         [
             Change {
@@ -74,7 +77,7 @@ impl Allocation {
                 setting: Setting::Layout,
                 from: previous.origins.layout,
                 to: self.origins.layout,
-                value_changed: previous.slug.is_some() != self.slug.is_some(),
+                value_changed: previous.prefix != self.prefix,
             },
         ]
         .into_iter()
@@ -105,38 +108,56 @@ fn resolve<T>(tenant: Option<T>, tier: Option<T>, solution: Option<T>) -> Option
         .or_else(|| solution.map(|value| (value, Origin::Solution)))
 }
 
-/// Resolve the settings once and check the resulting assignment with the owner.
+/// Resolve each setting once. The owner can now look up just the selected
+/// resource before issuing an allocation.
+pub struct Choice {
+    pub store: Store,
+    pub layout: Layout,
+    origins: Origins,
+}
+
+impl Settings {
+    pub fn resolve(self, tier: Settings, defaults: Settings) -> Result<Choice, &'static str> {
+        let (store, store_origin) =
+            resolve(self.store, tier.store, defaults.store).ok_or("missing store")?;
+        let (layout, layout_origin) =
+            resolve(self.layout, tier.layout, defaults.layout).ok_or("missing layout")?;
+        Ok(Choice {
+            store,
+            layout,
+            origins: Origins {
+                store: store_origin,
+                layout: layout_origin,
+            },
+        })
+    }
+}
+
+impl Choice {
+    pub fn grant(self, AllocationId(id): AllocationId) -> Allocation {
+        let prefix = match self.layout {
+            Layout::Dedicated => None,
+            Layout::Shared => Some(format!("a{id:x}")),
+        };
+        Allocation {
+            store: self.store,
+            prefix,
+            origins: self.origins,
+        }
+    }
+}
+
+/// A directory can authorize the choice synchronously.
 pub fn sign_in(
     company: &str,
     tenant: Settings,
     tier: Settings,
     defaults: Settings,
-    authorized: impl FnOnce(&str, &Store, Layout) -> bool,
+    authorized: impl FnOnce(&str, &Store, Layout) -> Option<AllocationId>,
 ) -> Result<Allocation, &'static str> {
-    let (store, store_origin) =
-        resolve(tenant.store, tier.store, defaults.store).ok_or("missing store")?;
-    let (layout, layout_origin) =
-        resolve(tenant.layout, tier.layout, defaults.layout).ok_or("missing layout")?;
-    if !authorized(company, &store, layout) {
-        return Err("unauthorized assignment");
-    }
-    let slug = match layout {
-        Layout::Dedicated => None,
-        Layout::Shared => {
-            if company.is_empty() || !company.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                return Err("invalid company code");
-            }
-            Some(company.to_ascii_lowercase())
-        }
-    };
-    Ok(Allocation {
-        store,
-        slug,
-        origins: Origins {
-            store: store_origin,
-            layout: layout_origin,
-        },
-    })
+    let choice = tenant.resolve(tier, defaults)?;
+    let id = authorized(company, &choice.store, choice.layout).ok_or("unauthorized assignment")?;
+    Ok(choice.grant(id))
 }
 
 /// Authorized settings used by both example hosts.
@@ -158,10 +179,12 @@ pub mod example {
         ..INHERIT
     };
 
-    pub fn authorized(company: &str, store: &Store, layout: Layout) -> bool {
-        match layout {
-            Layout::Shared => matches!(company, "CompanyA" | "CompanyB") && store == &SHARED,
-            Layout::Dedicated => company == "CompanyC" && store == &PRIVATE,
+    pub fn authorized(company: &str, store: &Store, layout: Layout) -> Option<AllocationId> {
+        match (layout, company, store) {
+            (Layout::Shared, "CompanyA", s) if s == &SHARED => Some(AllocationId(1)),
+            (Layout::Shared, "CompanyB", s) if s == &SHARED => Some(AllocationId(2)),
+            (Layout::Dedicated, "CompanyC", s) if s == &PRIVATE => Some(AllocationId(3)),
+            _ => None,
         }
     }
 }
@@ -178,7 +201,7 @@ mod tests {
         };
         let shared = sign_in("CompanyA", INHERIT, INHERIT, BASELINE, authorized).unwrap();
         assert_eq!(shared.source(), &SHARED);
-        assert_eq!(shared.prefix(), Some("companya"));
+        assert_eq!(shared.prefix(), Some("a1"));
 
         let private = sign_in("CompanyC", COMPANY_C, REGIONAL, BASELINE, authorized).unwrap();
         assert_eq!(private.source(), &PRIVATE);
@@ -188,23 +211,38 @@ mod tests {
             layout: Some(Layout::Shared),
             ..INHERIT
         };
-        let regional = sign_in("Region1", tenant, REGIONAL, BASELINE, |_, _, _| true).unwrap();
+        let regional = sign_in("Region1", tenant, REGIONAL, BASELINE, |_, _, _| {
+            Some(AllocationId(4))
+        })
+        .unwrap();
         assert_eq!(regional.source().name(), "regional");
-        assert_eq!(regional.prefix(), Some("region1"));
+        assert_eq!(regional.prefix(), Some("a4"));
     }
 
     #[test]
-    fn incomplete_settings_or_invalid_shared_names_stop_sign_in() {
-        assert!(sign_in("CompanyA", INHERIT, PREMIUM, INHERIT, |_, _, _| true).is_err());
-        assert!(sign_in("CompanyC", COMPANY_C, INHERIT, INHERIT, |_, _, _| true).is_err());
-        for invalid in ["", "Company A", "company_a", "München", "a#b"] {
-            assert!(sign_in(invalid, INHERIT, INHERIT, BASELINE, |_, _, _| true).is_err());
+    fn incomplete_assignments_never_reach_the_grant_callback() {
+        for (tenant, tier, reason) in [
+            (INHERIT, PREMIUM, "missing store"),
+            (COMPANY_C, INHERIT, "missing layout"),
+        ] {
+            let result = sign_in("CompanyC", tenant, tier, INHERIT, |_, _, _| {
+                panic!("requested a grant for an incomplete assignment")
+            });
+            assert_eq!(result.err(), Some(reason));
         }
     }
 
     #[test]
-    fn the_owner_can_deny_the_effective_assignment() {
-        assert!(sign_in("CompanyA", INHERIT, PREMIUM, BASELINE, authorized).is_err());
-        assert!(sign_in("CompanyA", COMPANY_C, PREMIUM, BASELINE, authorized).is_err());
+    fn renaming_a_company_does_not_relocate_its_records() {
+        let login = |name| {
+            sign_in(name, INHERIT, INHERIT, BASELINE, |_, _, _| {
+                Some(AllocationId(42))
+            })
+            .unwrap()
+        };
+        let original = login("Company A");
+        let renamed = login("München #1");
+        assert_eq!(original.prefix(), renamed.prefix());
+        assert!(renamed.changes_since(&original).next().is_none());
     }
 }

@@ -50,7 +50,7 @@ For read access only, choose `App::builder().read_from(table).build()?`. Use `To
 
 ## Reuse a business key
 
-[A Country value](tests/lifetimes.rs) survives deletion and recreation of `"BR"`. An older value can replace the new row with `save()`. A delete requires the supplied contents to match the current row, even after a key has been reused. [Independent processes](tests/delete_process.rs) race an Agent deletion against an assignment. [An offline move](tests/lifetime_handoff.rs) deletes the last row between inventory and retirement. The destination starts without that row and can use the key again.
+When a country code returns after deletion, [pending work](tests/lifetimes.rs) for the old record must remain distinguishable from work for the new one. Without a reaction there is no work sequence. [Independent processes](tests/delete_process.rs) race an Agent deletion against an assignment. [An offline move](tests/lifetime_handoff.rs) deletes the last row between inventory and retirement. The destination starts without that row and can use the key again.
 
 To stop and start PostgreSQL while the original value remains in memory, run the following test alone. The helper gives the disposable server an anonymous Docker volume and checks that its address remains stable. The test compares the server's actual start times.
 
@@ -77,7 +77,7 @@ python -B scripts/check_postgres.py cargo test --locked --manifest-path poc/0/Ca
 - [Record checks](tests/records.rs) exercise unchanged application code on both engines, including policy upgrades, audit, partition selection, projections, binary data and competing edits.
 - [Restricted reads](tests/permit.rs) reuse the same saved question under different permissions and preserve both the partition and the caller's restriction before a limit.
 - [Ordered lookups](tests/batch.rs) compare one set query with individual key lookups. [Snapshot checks](tests/snapshot.rs) change a price and add a missing one while the read is in progress.
-- [Unique customer addresses](tests/unique.rs) race separate hosts in the compatibility layout and check that independently scoped claims stay separate.
+- [Unique customer addresses](tests/unique.rs) race separate hosts using an explicit `account` discriminator and check that independently scoped claims stay separate.
 - [Process checks](tests/process.rs) start a creator, two independent editors and a fresh observer. The editors race to insert the same copy. The loser checks that a second insert fails and then replaces the copy with a save.
 - [Two writers claiming the last slot](tests/capacity_process.rs) use different keys. A fresh observer checks that only the winning ticket exists.
 - [Related edits](tests/capacity.rs) change capacity while assigning a ticket, move an assignment and reopen a resolved ticket. [Adoption](tests/adopt.rs) checks the same rule over earlier data across the partitions in the fixture.

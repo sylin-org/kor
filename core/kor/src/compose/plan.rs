@@ -139,7 +139,7 @@ impl AppBuilder {
     }
 
     fn checked(mut self) -> Result<App, CompositionError> {
-        let catalog = Catalog::check(&self)?;
+        let mut catalog = Catalog::check(&self)?;
         catalog.assemble(&mut self)?;
         self.built = true;
         Ok(App {
@@ -345,6 +345,8 @@ pub struct Capability {
     pub visibility: crate::Visibility,
     pub visible_within: Vec<usize>,
     pub setting_key: Option<String>,
+    /// Contributor that can supply this key when its input is present.
+    pub setting_supplier: Option<usize>,
     pub setting_source: Option<super::SettingOrigin>,
     pub setting_line: Option<usize>,
     pub pinned_at: Option<String>,

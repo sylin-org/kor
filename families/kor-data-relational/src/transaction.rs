@@ -38,7 +38,7 @@ impl Database {
                 Operation::Provision => self.provision(alone).await?,
             });
         };
-        if !Arc::ptr_eq(&self.open, &owner.db.open) || self.owner != owner.db.owner {
+        if !Arc::ptr_eq(&self.open, &owner.db.open) {
             return Err(Refusal::SplitTransaction);
         }
         // Even a read may precede a write. Reserve the required isolation
@@ -231,7 +231,7 @@ impl Worker {
             Some(session) => session,
             None => {
                 let begin = self.db.begin()?;
-                let mut session = (self.db.open)(self.db.owner.as_deref(), access)?;
+                let mut session = (self.db.open)(access)?;
                 if self.state.lock().unwrap().closed {
                     return Err(Refusal::TransactionAborted);
                 }
@@ -282,9 +282,7 @@ impl Worker {
 
     fn rollback(&mut self) -> Result<(), Refusal> {
         if let Some(mut session) = self.session.take() {
-            session
-                .rollback()
-                .map_err(|error| Refusal::Provider(Box::new(error)))?;
+            session.rollback()?;
         }
         Ok(())
     }

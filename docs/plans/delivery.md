@@ -1,6 +1,8 @@
 # KoR workspace and delivery plan
 
-[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Ten founding laws](../../VISION.md#ten-founding-laws) · [Capability graph](../architecture/capability-graph.md) · [Foundation](foundation.md) · [Prototype](prototype.md) · [Checks](../../CONTRIBUTING.md#rust-checks)
+[Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Founding laws](../../VISION.md#founding-laws) · [Capability graph](../architecture/capability-graph.md) · [Foundation](foundation.md) · [Prototype](prototype.md) · [Checks](../../CONTRIBUTING.md#rust-checks)
+
+**Current sequence** · The [R0–R3 reviews](realignment.md) supersede the earlier milestones below. [Configuration](../architecture/configuration.md) lets control-plane contributors reuse existing settings. Compare the [specialist counterexamples](../study/rust-specialist/review.md) with the evidence in each review.
 
 ## Working goal
 
@@ -12,7 +14,7 @@
 
 KoR is a general-purpose Rust meta-framework. Each milestone asks what an independent author can build, offer to another author and remove again. A ticketing system exercises several capabilities together. A standalone calculation, a document converter and an embedded module can each use a much smaller part of KoR.
 
-The [operation contracts](#m0-contracts) describe the intended behavior. The evidence sections record earlier experiments. The current checkout contains unfinished changes and has not been verified against those contracts. For a fresh assessment, start with the independent review linked above. Record your own predictions before examining the [remaining discrepancies](#review-before-m04). The milestones identify questions and earlier work. Implementation and release decisions remain with the maintainer.
+The [operation contracts](#m0-contracts) describe the intended behavior. The evidence sections record earlier experiments. The [realignment gates](realignment.md) identify the scope of current verification. For a fresh assessment, start with the independent review linked above. Record your own predictions before examining the [remaining discrepancies](#review-before-m04). The milestones identify questions and earlier work. Implementation and release decisions remain with the maintainer.
 
 **Semantic search** · [ADR-024](../architecture/semantic-search.md) and the [implementation mandates](semantic-search.md) test independent ranking, scoped reuse, vector placement and renewed eligibility.
 
@@ -22,8 +24,8 @@ The [operation contracts](#m0-contracts) describe the intended behavior. The evi
 
 At each milestone, follow a real request from the first call through each contributor to the final effect. Repeat the review inside each contributor, family and adapter. Record the answers beside the result.
 
-1. **Who chose the behavior?** Show the request, declaration or provider constraint that requires it. Who can change it? Which promise fails if it disappears? A test can expose the consequence of a design choice. It cannot make that choice a requirement.
-2. **What would a newcomer write?** Give an author the task without the implementation. Keep their first Rust attempt, predicted effects, first useful diagnostic and repair. Include setup, failure and cleanup. Ask a second author to explain what a default did and how to replace it.
+1. **Who chose the behavior?** Show the request, declaration or provider constraint that requires it. Who can change it? Which promise fails if it disappears? Apply the same question to tests. What mistake could pass unnoticed if this test went away? Keep the strongest evidence and remove obsolete expectations, including any corresponding fault probes.
+2. **What would a newcomer write?** Give an author the task without the implementation. Keep their first Rust attempt, predicted effects, first useful diagnostic and repair. Include setup, failure and cleanup. Ask a second author to explain what a default did and how to replace it. Apply [law eleven](../../VISION.md#low-cognitive-load-in-practice) by counting the independent concepts, decisions and exceptions they had to learn. Identify one guarantee worth its cost and one you would question.
 3. **What composes?** Start with ordinary Rust and LinqR. Have an independent crate supply a useful default. Let another framework consume it through public operations and offer its result to a third author. Change one choice in a nested use. Check which choices are inherited and which belong to its caller.
 4. **What can be substituted?** Replace a contributor or provider, then reverse the order of equally eligible contributions. Identify who decides eligibility, precedence and genuine conflicts. Compare actual results, refusals, resource use and recovery on the real providers.
 5. **What can be removed?** Remove the example, one contribution, then any machinery left without a purpose. Compare fresh application dependencies, declarations, fields and work with the starting point. Separately exercise existing data that depended on the contribution. Keep a mechanism only if its owner can explain the failure it prevents.
@@ -123,7 +125,7 @@ In an earlier reduced run, 13 dependency trees and 23 commands exposed 25 delibe
 
 ##### M0.3b routing evidence
 
-The [configured host](../../poc/0/partitions/tests/choices.rs) supplies eligible stores. [Selection](../../pillars/kor-data/src/route.rs) accounts for a default, a model choice, an applicable placement and the current request. A required allocation limits the eligible choices. One earlier trial rejected an unknown source, a denied choice and a read-only write before opening a new session.
+The [configured host](../../poc/0/partitions/tests/choices.rs) supplies named stores. [Selection](../../pillars/kor-data/src/route.rs) considers the current request, the effective setting, the model preference and the host default. A missing location or read-only destination refuses the write. The solution controls admission.
 
 Keep source selection with the operation. A watch that can no longer follow its authorized source needs its own response. The [queue experiment](../../poc/0/live/tests/queue.rs) stopped a paused subscription after a change of store without sending departures from the old queue. This is evidence about that subscription. It supplies no rule for a later save.
 
@@ -139,10 +141,10 @@ The [review of open decisions](../architecture/open-decisions.md) asks which cho
 
 | Area | What a fresh review should examine |
 | --- | --- |
-| Shared naming | [Data](../../pillars/kor-data/src/container.rs) supplies part of the mapping used by SQL and documents. [Vector spaces](../../families/kor-data-vector/src/lib.rs) still take a separate name and the [pgvector adapter](../../adapters/kor-data-pgvector/src/lib.rs) constructs `__kor_vector_{space}` itself. It also assumes a numeric tenant. Trace logical index names as well as table and collection names before claiming one shared path. |
-| Write semantics | [Relational writes](../../families/kor-data-relational/src/write.rs) still maintain counters, retire sequences and compare stored fields on some removal paths. Determine which checks serve a declared operation. The [save contract](#m0-contracts) requires no entity version, revision floor, prior image or remembered source. |
-| Document storage | The [MongoDB writer](../../adapters/kor-data-mongodb/src/write.rs) and the [record](../../poc/0/document/tests/records.rs), [partition](../../poc/0/document/tests/partitions.rs) and [embedded](../../poc/0/document/tests/embedded.rs) cases disagree about replacement and stored metadata. The [discovery fixture](../../poc/0/document/tests/discovery.rs) also imports the removed `Route` type and calls `entry.route()`. Check the selected provider through its actual effects. |
-| Scope and atomicity | The [scope helper](../../pillars/kor-data/src/container.rs) currently expects work returning Data's `Error`. [Save](../../pillars/kor-data/src/record.rs) can return a refused proposal. Inspect the actual result types before promising that any expression can be passed directly to `with`. [Transaction outcomes](#m04d-transaction-boundary) need fresh verification. |
+| Shared naming | [Data](../../pillars/kor-data/src/container.rs) supplies effective names. [Vector](../../families/kor-data-vector/src/lib.rs) supplies a physical index name to [pgvector](../../adapters/kor-data-pgvector/src/lib.rs). Require a coordinate proof before supporting additional mappings. |
+| Write semantics | [R0.1](realignment.md#r01--prove-what-disappears) separates ordinary key-based writes from retention and durable work. The [save contract](#m0-contracts) requires no entity version, revision floor, prior image or remembered source. |
+| Document storage | [MongoDB](../../adapters/kor-data-mongodb/src/write.rs) replaces by key. The [discovery proof](../../poc/0/document/tests/discovery.rs) checks native effects. Keep testing mismatched established layouts. |
+| Scope and atomicity | [Partition scope](../../pillars/kor-data/src/container.rs) accepts lazy operations directly. The free `with` helper is specialized to Data errors. Preserve [transaction outcomes](#m04d-transaction-boundary) across both. |
 | Other consumers | [Placement](prototype.md#p2-placement-evidence), [work](prototype.md#p6b-current-work-and-live-answers) and [Media](prototype.md#p4-ownership-evidence) have their own ownership questions. Recheck each operation without assuming an entity history or an automatic rule for delayed results. |
 
 The earlier [specialist review](../study/m03c-specialist-review.md) helps locate decisions to challenge. Check each finding against the current request and source.
@@ -161,13 +163,13 @@ The migration checks passed locally on Windows x86-64 with Rust 1.89.0 and stabl
 
 The [independent host](../../poc/0/databases/Cargo.toml) can supply an eligible adapter, provider settings and permission to create storage. [SQLite and PostgreSQL](../../poc/0/databases/tests/providers.rs) exercised election in both orders. The [MongoDB case](../../poc/0/document/tests/discovery.rs) used the same discovery path. A helper compiled as an indirect dependency did not offer its private provider to the host.
 
-A second placement rule once replaced the first even when the first denied the request. The [choice experiment](../../poc/0/databases/tests/choice.rs) exposed the mistake. The owner of a choice must decide when several contributions combine, when an explicit one wins and when a conflict prevents assembly. A bare dependency cannot answer those questions.
+The [choice experiment](../../poc/0/databases/tests/choice.rs) rejects repeated model preferences. Two competing suppliers of the same unpinned setting also conflict. The solution owner can combine its internal choices and present a single contribution.
 
 ###### Container and placement evidence
 
 The [container experiment](../../poc/0/databases/tests/containers.rs) combined a market, a language and a nested archive destination. One deployment kept a discriminator on shared rows. Another used a distinct table. A dedicated database still needed a branch table and region field. Clearing a temporary partition left the enclosing allocation in effect.
 
-Removing the [ownership check](../../families/kor-data-relational/src/ownership.rs) let a second allocation read the first one's dedicated database. Removing a split check let a uniqueness claim span tables that could only enforce it locally. Those failures concern explicit allocation and uniqueness choices. A fresh ordinary store has no reason to add a tenant discriminator. See the [limits of shared naming](#review-before-m04).
+The [session exercise](../../poc/0/databases/tests/isolation.rs) separates configuration from database access. Reopening the same location by explicit choice is supported. A split still fails if it would weaken a declared uniqueness rule. See [configuration as a capability](../architecture/configuration.md).
 
 ##### M0.3f evidence
 
@@ -250,7 +252,7 @@ Change the threshold for a reminder. Compare predicted and observed recipients o
 
 ### Milestone 5 · Add identity, storage and optional integrations
 
-Install [Tenancy](../architecture/tenancy.md) through a solution host. Let its control plane supply allocations at runtime. Change a company's placement without editing the application, its Cargo dependencies or its entities. Check two concurrent sessions, an interrupted allocation and a standalone host after removal. Repeat for an independent Storage consumer.
+[R3](realignment.md#r3-review) exercises [Tenancy](../architecture/tenancy.md) with an unchanged product, two concurrent sessions, a missing resource and a standalone host after removal. A future identity integration can repeat the exercise with an independent Storage consumer.
 
 ### Milestone 6 · Measure the cost of change and assess 1.0 readiness
 

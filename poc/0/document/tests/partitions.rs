@@ -3,8 +3,7 @@
 use futures_executor::block_on;
 use kor::{App, Scope, prelude::*};
 use kor_data::{
-    Container, Database, Databases, Error, Manage, Record, Store, Tenant, manage, partition,
-    unpartitioned,
+    Container, Database, Databases, Error, Manage, Record, Store, manage, partition, unpartitioned,
 };
 use kor_data_document::{Error as DocumentError, SchemaChange};
 use kor_data_mongodb::mongodb;
@@ -151,10 +150,6 @@ fn a_partition_changes_only_the_collection_name() -> Test {
             .await??;
         Test::Ok(())
     }))??;
-    assert!(matches!(
-        block_on(app.scope(Page::find(1)).with(Tenant(0)))?,
-        Err(Error::Incompatible)
-    ));
     let fixed = mongodb(&uri, "partitions").named_collection::<Page>("pages")?;
     let fixed = App::builder().store(fixed).build()?;
     assert!(matches!(
@@ -171,12 +166,14 @@ fn a_partition_changes_only_the_collection_name() -> Test {
             continue;
         }
         let spec = info.options.validator.expect("managed validator");
-        let left = spec
-            .get_document("$jsonSchema")?
-            .get_document("properties")?
-            .get_document("left")?;
-        assert!(left.get_document("properties")?.is_empty());
-        assert!(!left.get_bool("additionalProperties")?);
+        let schema = spec.get_document("$jsonSchema")?;
+        assert!(
+            !schema
+                .get_document("properties")?
+                .keys()
+                .any(|k| k.starts_with("__kor_"))
+        );
+        assert!(!schema.get_bool("additionalProperties")?);
         let collection = db.collection::<Document>(&info.name);
         let mut keys = Vec::new();
         for index in collection.list_indexes().run()? {
@@ -186,13 +183,10 @@ fn a_partition_changes_only_the_collection_name() -> Test {
                 keys.push(index.keys);
             }
         }
-        assert_eq!(keys, [doc! {"right.id": 1}]);
-        let record = collection
-            .find_one(doc! {"right.id": 1_i64})
-            .run()?
-            .unwrap();
-        assert!(record.get_document("left")?.is_empty());
-        let title = record.get_document("right")?.get_str("title")?;
+        assert_eq!(keys, [doc! {"id": 1}]);
+        let record = collection.find_one(doc! {"id": 1_i64}).run()?.unwrap();
+        assert!(!record.keys().any(|k| k.starts_with("__kor_")));
+        let title = record.get_str("title")?;
         assert_eq!(info.name == "pages", title == "Current");
         titles.push(title.to_owned());
     }
@@ -205,24 +199,31 @@ fn a_partition_changes_only_the_collection_name() -> Test {
 }
 
 #[test]
-fn a_new_host_cannot_reinterpret_a_legacy_collection() -> Test {
+fn a_new_host_cannot_reinterpret_a_scoped_collection() -> Test {
     let uri = std::env::var("KOR_TEST_MONGODB")?;
-    let pages = mongodb(&uri, "legacy")
-        .with_legacy_tenants()
-        .collection::<Page>()?;
-    block_on(pages.ensure())?;
-    let old = App::builder().store(pages).build()?;
-    block_on(old.scope(page("Original").save()).with(Tenant(12)))??;
+    let pages = std::sync::Arc::new(mongodb(&uri, "scoped_layout").collection::<Page>()?);
+    let old = p1_records::accounts::<Page>()
+        .store_shared(pages.clone())
+        .build()?;
+    block_on(old.scope(pages.ensure()))??;
+    block_on(
+        old.scope(page("Original").save())
+            .with(p1_records::Account("helper")),
+    )??;
     let fresh = kor::app!(using = [manage::<Page>()])?
         .with(
             Database::new("mongodb", uri)
-                .database("legacy")
+                .database("scoped_layout")
                 .create_if_missing(),
         )
         .build()?;
     incompatible(block_on(fresh.scope(Page::find(1)))?);
     assert_eq!(
-        block_on(old.scope(Page::require(1)).with(Tenant(12)))??.title,
+        block_on(
+            old.scope(Page::require(1))
+                .with(p1_records::Account("helper"))
+        )??
+        .title,
         "Original"
     );
     Ok(())
@@ -231,7 +232,7 @@ fn a_new_host_cannot_reinterpret_a_legacy_collection() -> Test {
 #[entity]
 struct Login {
     id: i64,
-    #[unique]
+    #[unique("account")]
     email: String,
     display: String,
 }
@@ -253,7 +254,7 @@ fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> T
                 .database("inspection")
                 .create_if_missing(),
         )
-        .with(Container::<Page>::discriminator("tenant", || {
+        .with(Container::<Page>::discriminator("account", || {
             Ok(Scope::get::<Account>()?.0.into())
         }))
         .with(policy("Reserved")?)
@@ -328,8 +329,8 @@ fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> T
         .find_one(doc! {})
         .run()?
         .unwrap();
-    assert_eq!(stored.get_document("right")?.get_str("title")?, "Earlier");
-    assert!(stored.get_document("left")?.contains_key("scope_tenant"));
+    assert_eq!(stored.get_str("title")?, "Earlier");
+    assert!(stored.contains_key("__kor_scope_account"));
     // A valid layout alone does not establish that this writer can use it.
     let writers = native.collection::<Document>("__kor_writers");
     assert_eq!(
@@ -357,23 +358,6 @@ fn an_owner_checks_the_actual_collection_without_impersonating_an_account() -> T
 }
 
 #[test]
-fn choosing_a_database_does_not_prove_its_exclusive_ownership() -> Test {
-    let app = kor::app!(using = [manage::<Page>()])?
-        .with(
-            Database::new("mongodb", std::env::var("KOR_TEST_MONGODB")?)
-                .database("dedicated")
-                .dedicated_to("tenant", "A")
-                .create_if_missing(),
-        )
-        .with(Container::<Page>::discriminator("tenant", || {
-            Ok(Scope::get::<Account>()?.0.into())
-        }))
-        .build()?;
-    incompatible(block_on(app.scope(Page::find(1)).with(Account("A")))?);
-    Ok(())
-}
-
-#[test]
 fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
     let uri = std::env::var("KOR_TEST_MONGODB")?;
     let store = || {
@@ -383,14 +367,14 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
     };
     let app = kor::app!(using = [manage::<Page>()])?
         .with(store())
-        .with(Container::<Page>::discriminator("tenant", || {
+        .with(Container::<Page>::discriminator("account", || {
             Ok(Scope::get::<Account>()?.0.into())
         }))
         .with(Container::<Page>::discriminator("branch", || {
             Ok(Scope::get::<Branch>()?.0.into())
         }))
-        .with(Container::<Page>::by_key("tenant", |p| {
-            p.get("tenant") == Some("C")
+        .with(Container::<Page>::by_key("account", |p| {
+            p.get("account") == Some("C")
         }))
         .build()?;
     for owner in ["A", "B", "C"] {
@@ -426,7 +410,7 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
         assert!(matches!(catalog.verify::<Page>().await, Err(Error::AtStore(_, why)) if matches!(*why, Error::IncompleteCoverage)));
         for owner in ["A", "C"] {
             catalog.at(Store::named("mongodb"))
-                .key("tenant", owner)
+                .key("account", owner)
                 .key("branch", "East")
                 .verify::<Page>().await?;
         }
@@ -441,10 +425,9 @@ fn moving_one_coordinate_to_the_name_keeps_the_other_on_the_document() -> Test {
         let records = db.collection::<Document>(&name);
         let count = records.count_documents(doc! {}).run()?;
         let record = records.find_one(doc! {}).run()?.unwrap();
-        let left = record.get_document("left")?;
-        assert!(left.contains_key("scope_branch"));
-        assert!(!left.contains_key("tenant"));
-        assert_eq!(left.contains_key("scope_tenant"), count == 4);
+        assert!(record.contains_key("__kor_scope_branch"));
+        assert!(!record.contains_key("account"));
+        assert_eq!(record.contains_key("__kor_scope_account"), count == 4);
         counts.push(count);
     }
     counts.sort_unstable();
@@ -462,7 +445,7 @@ fn a_unique_claim_covers_both_branches_and_cannot_be_split_by_a_name() -> Test {
                     .database("logins")
                     .create_if_missing(),
             )
-            .with(Container::<Login>::discriminator("tenant", || {
+            .with(Container::<Login>::discriminator("account", || {
                 Ok(Scope::get::<Account>()?.0.into())
             }))
             .with(Container::<Login>::discriminator("branch", || {
@@ -494,7 +477,7 @@ fn a_unique_claim_covers_both_branches_and_cannot_be_split_by_a_name() -> Test {
         )??;
     }
     let split = host()?
-        .with(Container::<Login>::by_key("tenant", |p| {
+        .with(Container::<Login>::by_key("account", |p| {
             p.get("branch") == Some("East")
         }))
         .build()?;

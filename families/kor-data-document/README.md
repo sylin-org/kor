@@ -31,13 +31,13 @@ The [embedded record](../../poc/0/document/tests/embedded.rs) survives an unrela
 
 ## What the family owns
 
-[Layout](src/shape.rs) compares the declared paths with every queryable leaf. An unverifiable nested struct or skipped field stops the binding before it reaches the provider. The family translates the key and declared uniqueness requirements into index specifications. It uses `left` for any required isolation fields and `right` for the author's value. This is a private Prelude layout.
+[Layout](src/shape.rs) compares the declared paths with every queryable leaf. An unverifiable nested struct or skipped field stops the binding before it reaches the provider. The family translates the key and declared uniqueness requirements into index specifications. Model fields live directly in the document. Each contributed row discriminator adds its own `__kor_scope_<key>` path to the validator and native predicate. A plain model carries none. The [adapter](../../adapters/kor-data-mongodb/README.md) requires migration of previously wrapped data.
 
-The [design](../../docs/architecture/ownership.md#follow-the-same-choice-all-the-way-down) assigns collection and index naming to framework contributors. The family applies the partition to provisioning, reads and writes. In the prototype, `named_collection`, a collection declaration or a fallback table declaration fixes the name and prevents additional scope fields. The family refuses a split that would weaken a unique claim. It cannot yet verify exclusive database ownership. The MongoDB prototype currently leaves index names to the engine. Its test fixtures still need updates.
+The [design](../../docs/architecture/ownership.md#follow-the-same-choice-all-the-way-down) assigns collection and index naming to framework contributors. The family applies the partition to provisioning, reads and writes. In the prototype, `named_collection`, a collection declaration or a fallback table declaration fixes the name and prevents additional scope fields. The family refuses a split that would weaken a unique claim. The MongoDB prototype currently leaves index names to the engine.
 
 [Managed questions](../../pillars/kor-data/src/provider/managed.rs) supply the same restrictions as a relational read. The [document compiler](src/lib.rs) translates the scoped question for the chosen dialect. A projection returns only the selected values. Unsupported shapes fail before execution.
 
-Managed reads and writes currently reject retention. Permanent deletion and caller transactions are also unsupported. This family has no archive mapping yet. See the [relational contract](../kor-data-relational/README.md#retain-removed-records).
+Delete removes the full key in the active collection and row scope. A missing key returns `Error::Conflict`. This family currently refuses retention and caller transactions. See the [relational contract](../kor-data-relational/README.md#retain-removed-records) for archive and restore.
 
 ## Contribute a provider
 

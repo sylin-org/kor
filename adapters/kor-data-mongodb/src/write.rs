@@ -26,23 +26,27 @@ pub(super) fn submit(
     intent: Intent,
     values: &[Scalar],
 ) -> Result<(), Error> {
-    if !matches!(intent, Intent::Create | Intent::Replace) {
-        return Err(Error::Incompatible);
-    }
-    let right = object(&layout.fields, values)?;
     let expected = catalog::contract(layout, required)?;
-    if coordinates.len() != layout.scope.len() {
+    if coordinates.len() != layout.scope.len()
+        || matches!(intent, Intent::Archive | Intent::Restore)
+    {
         return Err(Error::Incompatible);
     }
-    let mut left = Document::new();
     let mut filter = Document::new();
-    for ((name, _), value) in layout.scope.iter().zip(coordinates) {
+    for (name, value) in layout.scope.iter().zip(coordinates) {
         let value = codec::encode(value)?;
-        filter.insert(format!("left.{name}"), value.clone());
-        left.insert(name, value);
+        filter.insert(name, value);
     }
-    for &i in &layout.keys {
-        filter.insert(layout.key_path(i), codec::encode(&values[i])?);
+    for (position, &field) in layout.keys.iter().enumerate() {
+        let i = if intent == Intent::Delete {
+            position
+        } else {
+            field
+        };
+        filter.insert(
+            layout.key_path(field),
+            codec::encode(values.get(i).ok_or(Error::InvalidValue)?)?,
+        );
     }
     let client = mongo.client()?;
     let db = client.database(&mongo.name);
@@ -60,7 +64,22 @@ pub(super) fn submit(
         if current.as_ref() != Some(&expected) {
             return Err(Error::Incompatible);
         }
-        let record = doc! {"left":left,"right":right};
+        if intent == Intent::Delete {
+            let result = records
+                .delete_one(filter)
+                .session(&mut session)
+                .run()
+                .map_err(driver)?;
+            return if result.deleted_count == 1 {
+                Ok(())
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        let mut record = object(&layout.fields, values)?;
+        for name in &layout.scope {
+            record.insert(name, filter.get(name).ok_or(Error::InvalidValue)?.clone());
+        }
         if intent == Intent::Create {
             records
                 .insert_one(record)

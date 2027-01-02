@@ -1134,6 +1134,28 @@ assert_eq!(source, Some(SettingOrigin::Application));
 
 `offer()` gives the consumer a plain value. Its Rust type identifies the contract. Offering a raw `bool` deliberately makes it available as `&bool`. The key, source, deployment line or pin site remain inspectable without publishing the value. Enclosing pins win. Otherwise the nearest deployment snapshot replaces inherited inputs. A section explicitly selects the deployment prefix, so moving a module leaves its keys unchanged.
 
+### Let a contributor supply a scoped value
+
+The print module offers its resolution. A proofing module can use the job's choice. Removing proofing leaves the same printer and deployment file in place.
+
+```rust
+use kor::{App, Module, Setting};
+struct Job { dpi: Option<u16> }
+const DPI: Setting<u16> = Setting::new("print.dpi", 72);
+
+let printer = Module::new().with(DPI.offer());
+let proofing = Module::new().with(DPI.from(|job: &Job| job.dpi));
+let app = App::builder().with(printer).with(proofing).build()?;
+assert_eq!(app.run(|dpi: &u16| *dpi)?, 72);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Within `app.scope(work).with(Job { dpi: Some(300) })` the same call yields 300. A missing job or `None` leaves the deployment value or convention in effect. An application pin wins. Two visible suppliers of the same unpinned key and type conflict at build. A module can combine its own inputs before publishing one choice. The caller never supplies arbitrary keys. Startup resources keep their startup configuration.
+
+`DPI.current()?` gives a shared value and its source in the active host. This receiver-only form needs one public offer for the exact key and type. Its debug output omits the value. Use `app.capabilities()` to identify the declared supplier by ID and `app.edges()` to see its scoped input. [Scope tests](tests/scope.rs) exercise changing jobs, cancellation and independent applications.
+
+For other decisions, an assembly can [bind a scoped reader](../../pillars/kor-data/src/resource.rs) with `part.bind_optional(&part.value.input)`. `ScopeInput::new` projects a single fact on first demand. The projection receives only that fact. Descendants inherit the result until they replace its input. Choose `.live()` on a reader or setting contribution for a reading that can change in place. Pass multiple related values as one decision when they must be observed together.
+
 ### Resolve a setting before building
 
 The contributor names the setting and supplies its convention. The application can pin a value for a single installation. Two modules can share the same deployment inputs and make different choices.

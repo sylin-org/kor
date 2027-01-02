@@ -1,7 +1,7 @@
 //! Resolve a model's source once, before a provider prepares any work.
 use crate::{
     Error, Manage,
-    databases::{Allocation, allocation, host_default},
+    databases::host_default,
     provider::{Partition, Read, Write},
     record::Source,
 };
@@ -29,20 +29,25 @@ impl Store {
     /// Choose this store for nested work in the current host. The outer
     /// choice returns when the work ends, including on cancellation.
     pub async fn scope<F: IntoFuture>(self, work: F) -> Result<F::Output, kor::ScopeError> {
-        Scope::current()?.carry(work.into_future()).with(self).await
+        Scope::current()?.carry(work).with(self).await
     }
 }
 
-/// Application placement for the current partition.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Placement {
-    Default,
-    Prefer(Store),
-    Require(Store),
-    Deny,
-}
+/// A named database supplied by deployment or a scoped contributor.
+/// With no choice the host resolves its ordinary model or provider default.
+pub const DATABASE: kor::Setting<Option<Store>> =
+    kor::Setting::parse("data.database.store", None, |name| {
+        (!name.trim().is_empty()).then(|| Some(Store::new(name)))
+    });
 
-pub(crate) type Choose = dyn Fn(&Partition) -> Placement + Send + Sync;
+struct Installed;
+pub(super) fn install(app: AppBuilder) -> AppBuilder {
+    if app.values::<Installed>().next().is_some() {
+        app
+    } else {
+        app.with(Installed).with(DATABASE.offer())
+    }
+}
 
 /// Approved bindings for a model. Each entry represents one stable source.
 /// Keep shared handles if the host needs to provision them after assembly.
@@ -50,7 +55,6 @@ pub(crate) type Choose = dyn Fn(&Partition) -> Placement + Send + Sync;
 pub struct Stores<T: HasKey> {
     entries: Vec<(Store, Arc<Source<T>>)>,
     model: Option<Store>,
-    place: Option<Box<Choose>>,
     repeated: bool,
 }
 
@@ -65,7 +69,6 @@ impl<T: HasKey> Stores<T> {
         Self {
             entries: Vec::new(),
             model: None,
-            place: None,
             repeated: false,
         }
     }
@@ -103,15 +106,6 @@ impl<T: HasKey> Stores<T> {
         self
     }
 
-    /// Decide from the scope keys already resolved for the operation, without I/O.
-    pub fn place(
-        mut self,
-        choose: impl Fn(&Partition) -> Placement + Send + Sync + 'static,
-    ) -> Self {
-        self.repeated |= self.place.replace(Box::new(choose)).is_some();
-        self
-    }
-
     fn source(&self, name: &Store) -> Result<Arc<Source<T>>, Error> {
         self.entries
             .iter()
@@ -125,7 +119,6 @@ impl<T: HasKey> Stores<T> {
         parts: &[Contribution<'_, crate::Database>],
     ) -> Result<Sources<T>, Error> {
         let default = host_default(parts)?;
-        let allocation = allocation(parts)?;
         if self.repeated {
             return Err(Error::AmbiguousStore);
         }
@@ -140,15 +133,12 @@ impl<T: HasKey> Stores<T> {
             Some(name)
         } else if self.entries.len() == 1 {
             Some(first.0.clone())
-        } else if self.place.is_some() || allocation.is_some() {
-            None
         } else {
-            return Err(Error::AmbiguousStore);
+            None
         };
         Ok(Sources::Named {
             stores: self.clone(),
             fallback,
-            allocation,
         })
     }
 
@@ -158,7 +148,7 @@ impl<T: HasKey> Stores<T> {
         T: Entity,
     {
         let stores = Arc::new(self);
-        builder
+        install(builder)
             .manage::<T>()
             .with(assemble(
                 move |parts: &[Contribution<'_, crate::Database>]| stores.check(parts),
@@ -169,70 +159,51 @@ impl<T: HasKey> Stores<T> {
 
 pub(super) enum Sources<T: HasKey> {
     Fixed(Arc<Source<T>>),
-    Configured(crate::databases::Model<T>),
+    Configured(crate::databases::Managed<T>),
     Named {
         stores: Arc<Stores<T>>,
         fallback: Option<Store>,
-        allocation: Option<Allocation>,
     },
 }
 
 impl<T: HasKey> Sources<T> {
-    pub(super) fn select(&self, partition: &mut Partition) -> Result<Arc<Source<T>>, Error> {
-        let request = Scope::get::<Store>().as_deref().ok().cloned();
-        match self {
-            Self::Configured(model) => model.select(partition, request),
-            Self::Named {
-                stores,
-                fallback,
-                allocation,
-            } => {
-                let request = requested(allocation.as_ref(), request)?;
-                let name = decide(stores.place.as_deref(), partition, request)?
-                    .or_else(|| fallback.clone())
-                    .ok_or(Error::AmbiguousStore)?;
-                stores.source(&name)
+    pub(super) fn select(&self, partition: Partition) -> Result<crate::record::Selected<T>, Error> {
+        let explicit = Scope::get::<Store>().ok();
+        let mut supplier = None;
+        let source = if let Self::Fixed(source) = self {
+            if let Some(name) = explicit {
+                return Err(Error::UnknownStore((*name).clone()));
             }
-            Self::Fixed(source) => {
-                if let Some(name) = request {
-                    return Err(Error::UnknownStore(name));
+            source.clone()
+        } else {
+            let request = if let Some(name) = explicit {
+                Some((*name).clone())
+            } else {
+                let setting = DATABASE.current().map_err(|_| Error::AmbiguousStore)?;
+                if let kor::SettingSource::Contributor { id } = setting.source
+                    && setting.value.is_some()
+                {
+                    supplier = Some(id);
                 }
-                Ok(source.clone())
+                setting.value.as_ref().clone()
+            };
+            match self {
+                Self::Configured(model) => model.select(&partition, request)?,
+                Self::Named { stores, fallback } => stores.source(
+                    request
+                        .as_ref()
+                        .or(fallback.as_ref())
+                        .ok_or(Error::AmbiguousStore)?,
+                )?,
+                Self::Fixed(_) => unreachable!(),
             }
-        }
+        };
+        Ok(crate::record::Selected {
+            source,
+            partition,
+            supplier,
+        })
     }
-}
-
-pub(super) fn requested(
-    allocation: Option<&Allocation>,
-    request: Option<Store>,
-) -> Result<Option<Store>, Error> {
-    let Some(read) = allocation else {
-        return Ok(request);
-    };
-    let required = read()?;
-    if request.is_some_and(|name| name != required) {
-        return Err(Error::StoreDenied);
-    }
-    Ok(Some(required))
-}
-
-pub(crate) fn decide(
-    choose: Option<&Choose>,
-    partition: &Partition,
-    requested: Option<Store>,
-) -> Result<Option<Store>, Error> {
-    let placement = choose.map_or(Placement::Default, |choose| choose(partition));
-    Ok(Some(match (placement, requested) {
-        (Placement::Deny, _) => return Err(Error::StoreDenied),
-        (Placement::Require(store), Some(other)) if store != other => {
-            return Err(Error::StoreDenied);
-        }
-        (Placement::Require(store), _) => store,
-        (_, Some(store)) => store,
-        (Placement::Prefer(store), None) => store,
-        (Placement::Default, None) => return Ok(None),
-    }))
 }
 
 /// Can operations on this model choose a named binding? An independent

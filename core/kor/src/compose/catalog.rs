@@ -1,6 +1,7 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::panic::Location;
+use std::sync::Arc;
 
 use super::plan::{Mode, Requirement};
 use super::{Graph, Input, Need, Provider, Resolution, Selection};
@@ -34,7 +35,7 @@ pub(super) struct Slot {
     pub parent: Scope,
     pub boundary: Scope,
     end: usize,
-    pub setting: Option<InstalledSetting>,
+    pub setting: Option<Arc<InstalledSetting>>,
     pub selection: Selection,
     pub selected_at: Option<Site>,
     pub required: bool,
@@ -43,6 +44,7 @@ pub(super) struct Slot {
     pub stopped: bool,
     pub all: bool,
     pub inputs: Vec<Resolution>,
+    pub scoped: Vec<Input>,
     pub order: usize,
 }
 
@@ -114,7 +116,7 @@ impl Catalog {
                 parent,
                 boundary,
                 end: id + 1,
-                setting,
+                setting: setting.map(Arc::new),
                 selection: Selection::Unselected,
                 selected_at: None,
                 required: false,
@@ -124,15 +126,61 @@ impl Catalog {
                 order: 0,
                 all: false,
                 inputs: Vec::new(),
+                scoped: Vec::new(),
             });
         }
         for parent in parents {
             catalog.slots[parent].end = catalog.slots.len();
         }
+        catalog.settings(app)?;
         let requests = catalog.requests(app).collect::<Vec<_>>();
         catalog.resolve_choices(app, &requests)?;
         catalog.validate(app, &requests)?;
         Ok(catalog)
+    }
+
+    fn settings(&mut self, app: &AppBuilder) -> Result<(), CompositionError> {
+        for id in 0..self.slots.len() {
+            let Some(setting) = self.slots[id].setting.as_ref() else {
+                continue;
+            };
+            if setting.pinned_at.is_some() {
+                continue;
+            }
+            let key = setting.key;
+            let mut choices = self
+                .visible(
+                    self.slots[id].parent,
+                    TypeId::of::<crate::SettingOverride>(),
+                )
+                .filter_map(|index| {
+                    let choice = self.item(app, index).value::<crate::SettingOverride>()?;
+                    (choice.key == key && choice.target == self.slots[id].output.id)
+                        .then_some((index, choice))
+                });
+            let Some((index, choice)) = choices.next() else {
+                continue;
+            };
+            if choices.next().is_some() {
+                let item = self.item(app, id);
+                return Err(CompositionError::Setting {
+                    path: item.path.clone(),
+                    address: app.diagnostic_label(item.path()),
+                    origin: item.origin(),
+                    source: crate::SettingError::Conflict { key },
+                });
+            }
+            drop(choices);
+            let input = Input {
+                id: choice.read.input,
+                name: choice.read.name,
+                need: Need::Optional,
+            };
+            self.slots[index].scoped = vec![input];
+            let setting = self.slots[id].setting.as_mut().unwrap();
+            Arc::get_mut(setting).unwrap().supplier = Some((index, choice.read.clone()));
+        }
+        Ok(())
     }
 
     pub fn requests<'a, 'b>(

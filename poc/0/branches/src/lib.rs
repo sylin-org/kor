@@ -15,6 +15,12 @@ pub struct Membership {
     branch: String,
 }
 
+impl Membership {
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+}
+
 /// The people and branches known to one account.
 pub struct Directory {
     members: HashMap<String, HashSet<String>>,
@@ -53,7 +59,7 @@ pub fn branch() -> Result<String, ScopeError> {
 /// Separate records by both account and branch.
 pub fn branches<T: 'static>() -> Module {
     Module::new()
-        .with(Container::<T>::discriminator("tenant", account))
+        .with(Container::<T>::discriminator("account", account))
         .with(Container::<T>::discriminator("branch", branch))
 }
 

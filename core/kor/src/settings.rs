@@ -9,8 +9,8 @@ mod offer;
 #[cfg(feature = "toml")]
 mod toml;
 
-pub use offer::SettingOffer;
 pub(crate) use offer::{Config, InstalledSetting};
+pub use offer::{SettingOffer, SettingOverride};
 
 /// A contributor's stable key and typed convention. A pin applies to one use.
 #[derive(Clone, Copy)]
@@ -175,6 +175,8 @@ pub enum SettingSource {
     Deployment { line: Option<usize> },
     /// The application explicitly pinned this binding.
     Application,
+    /// Installation that supplied the effective value for this scope.
+    Contributor { id: usize },
 }
 
 /// A decision that can be installed directly in an [`App`](crate::App) or module.
@@ -198,6 +200,10 @@ impl<T> fmt::Debug for Resolved<T> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SettingError {
+    /// No matching public offer was installed in this host.
+    Missing { key: &'static str },
+    /// Multiple sources would silently make declaration order significant.
+    Conflict { key: &'static str },
     /// A supplied value failed its owner's parser.
     Invalid {
         key: &'static str,
@@ -215,6 +221,10 @@ pub enum SettingError {
 impl fmt::Display for SettingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Missing { key } => write!(f, "No setting {key:?} in the current application."),
+            Self::Conflict { key } => {
+                write!(f, "Multiple sources for setting {key:?}. Choose one.")
+            }
             Self::Invalid {
                 key,
                 line,

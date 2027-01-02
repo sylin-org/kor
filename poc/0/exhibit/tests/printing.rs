@@ -218,7 +218,7 @@ fn preview_under_the_polling_host_then_reuse_one_page() -> Check {
             .unwrap();
         assert!(matches!(
             missing.downcast_ref::<Error>(),
-            Some(Error::Unavailable)
+            Some(Error::NotFound)
         ));
         b.expect(&["read"]);
         verify(first.path(), &[]).await?;

@@ -1,6 +1,6 @@
 # Developer sovereignty in KoR
 
-[Ten founding laws](../../VISION.md#ten-founding-laws) · [Who decides?](ownership.md) · [Independent review brief](../study/2026-12-29-preliminary/kor-sixth-law-review-prompt.md) · [Study index](../study/2026-12-29-preliminary/README.md)
+[Founding laws](../../VISION.md#founding-laws) · [Who decides?](ownership.md) · [Independent review brief](../study/2026-12-29-preliminary/kor-sixth-law-review-prompt.md) · [Study index](../study/2026-12-29-preliminary/README.md)
 
 **Adopted as law six.** Conventions fill the gaps left by developer intent. They never supersede it. The application author decides what the application does. KoR supplies defaults, explains their effects and honors the guarantees the author has chosen.
 

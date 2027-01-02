@@ -7,7 +7,7 @@ use linqr::{LinqSource, Rule, query::Query};
 use std::sync::Arc;
 
 /// Follow the latest complete answer by record identity. Call `watch` inside
-/// the scope that supplies the store and tenant. The first listener waits for
+/// the scope that supplies the store and partition. The first listener waits for
 /// the initial read. Refreshes can coalesce.
 ///
 /// Every read executes the original question including its permit. A

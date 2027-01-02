@@ -81,7 +81,7 @@ fn host(dir: &Path, independent: bool) -> Test<App> {
 }
 
 #[test]
-fn repeated_keys_keep_their_order_and_an_exhausted_revision_refuses_the_group() -> Test {
+fn repeated_keys_keep_their_order_and_a_duplicate_insert_refuses_the_group() -> Test {
     let dir = p1_relational::scratch()?;
     let db = sqlite(dir.path().join(COLD.name()));
     block_on(host(dir.path(), true)?.scope(async {
@@ -96,32 +96,14 @@ fn repeated_keys_keep_their_order_and_an_exhausted_revision_refuses_the_group() 
         assert!(Item::all().with(COLD).await?.is_empty());
 
         assert_eq!(source().save().with(COLD).await?, 3);
-        let stored = || {
-            db.run(|s| {
-                s.query(
-                    "SELECT id, value, __kor_revision FROM items ORDER BY id",
-                    &[],
-                )
-            })
-        };
-        let expected = |stamp| {
+        let stored = || db.run(|s| s.query("SELECT id, value FROM items ORDER BY id", &[]));
+        assert_eq!(
+            stored().await?,
             [
-                vec![Value::I64(1), Value::I64(3), Value::I64(2)],
-                vec![Value::I64(2), Value::I64(2), Value::I64(stamp)],
+                vec![Value::I64(1), Value::I64(3)],
+                vec![Value::I64(2), Value::I64(2)],
             ]
-        };
-        assert_eq!(stored().await?, expected(1));
-        db.run(|s| {
-            s.execute(
-                "UPDATE items SET __kor_revision=?1 WHERE id=2",
-                &[Value::I64(i64::MAX)],
-            )
-        })
-        .await?;
-        let error = source().save().with(COLD).await.unwrap_err();
-        assert!(matches!(error.reason, Error::InvalidValue));
-        assert_eq!((error.confirmed, error.uncertain), (0, 0));
-        assert_eq!(stored().await?, expected(i64::MAX));
+        );
         Test::Ok(())
     }))?
 }

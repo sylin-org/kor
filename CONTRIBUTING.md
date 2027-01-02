@@ -34,7 +34,7 @@ Use relative links inside KoR. For evidence in another repository, link to the r
 
 ## Engineering boundaries
 
-Read the [founding laws](VISION.md#ten-founding-laws) and the decisions relevant to the change. Use the [archived ADRs](docs/architecture/decisions.md) only to recover the history of a specific decision. Identify the owner and the requested behavior before promoting any example or regression test into a requirement.
+Read the [founding laws](VISION.md#founding-laws) and the decisions relevant to the change. Use the [archived ADRs](docs/architecture/decisions.md) only to recover the history of a specific decision. Identify the owner and the requested behavior before promoting any example or regression test into a requirement.
 
 - **Core.** Keep domain declarations, composition and scope portable. Each app owns a root. Definitions stay independent of a running host. Discovery, inspection and health reporting must respect [demand and lifetime](VISION.md#demand-driven-activation-in-practice). Check explicit embedding and Cargo discovery through the same public composition path.
 - **Contributors.** A pillar defines the operation. A family shares conventions and implementation across providers. Adapters translate resolved choices and run native operations. For example, Data resolves table, collection and index names through contributions. Drivers handle identifier limits, escaping and execution. Trace preparation, verification, reads and writes with the same inputs. Include a changed contribution and its removal.
@@ -102,7 +102,14 @@ cargo test --locked --manifest-path "$manifest" --workspace --all-features
 cargo clippy --locked --manifest-path "$manifest" --workspace --all-targets --all-features -- -D warnings
 ```
 
-For a [save](pillars/kor-data/README.md#resolve-a-save-when-it-runs), compare the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. The [prototype script](scripts/check_prototype.py) includes probes and mutations for an earlier entity API. Until those fixtures match ordinary saves and transactions, a failure there cannot establish a framework regression. See [verification gaps](docs/study/2027-01-01-architecture-review/handoff.md#verification-gaps).
+Check [recursive composition](docs/plans/realignment.md#r3-review) with and without development identity. The second command also exercises the independent contributor and unchanged application.
+
+```sh
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p3-registry --no-default-features
+cargo test --locked --manifest-path poc/0/Cargo.toml -p p3-registry -p p3-rehearsal -p p1-checklist -p p1-allocation --all-features
+```
+
+For a [save](pillars/kor-data/README.md#resolve-a-save-when-it-runs), compare the [studio checks](poc/0/studio/README.md#run-from-the-repository-root) with and without the contributor. The [prototype script](scripts/check_prototype.py) exercises ordinary saves, permissions, transactions and provider boundaries in a reduced workspace. Pass `--mutate` to challenge the named observations with deliberate faults. Set `KOR_CHECK_ROOT` to place disposable check workspaces under a chosen batch directory and `CARGO_TARGET_DIR` for shared build artifacts.
 
 For [F11](docs/plans/foundation.md#f11-verification), [run the same program](scripts/subtraction/retained.rs) against a disposable copy of the library with the examples omitted. [The check](scripts/check_subtraction.py) tests the renderer as an independent Cargo package and removes optional sources only inside that copy. It verifies the target dependency tree at each step. Run after the all-features build.
 
@@ -121,7 +128,7 @@ The [model](poc/0/domain/README.md), [rule author](poc/0/completion/README.md), 
 ```sh
 manifest=poc/0/Cargo.toml
 cargo fmt --manifest-path "$manifest" --all -- --check
-for package in p1-domain p1-completion p1-staffing p1-records p1-questions; do
+for package in p1-domain p1-completion p1-records p1-questions; do
   cargo +1.89.0 test --locked --manifest-path "$manifest" -p "$package"
   cargo test --locked --manifest-path "$manifest" -p "$package"
   cargo clippy --locked --manifest-path "$manifest" -p "$package" --all-targets -- -D warnings
@@ -129,6 +136,7 @@ done
 cargo test --locked --manifest-path "$manifest" -p p1-records --no-default-features
 cargo build --locked --manifest-path "$manifest" -p p1-domain --target wasm32-unknown-unknown
 cargo build --locked --manifest-path "$manifest" -p p1-completion --target wasm32-unknown-unknown
+cargo clippy --locked --manifest-path "$manifest" -p p1-staffing --all-targets -- -D warnings
 cargo build --locked --manifest-path "$manifest" -p p1-staffing --target wasm32-unknown-unknown
 ```
 

@@ -107,7 +107,7 @@ fn shutdown_or_last_cancellation_drops_the_signal_and_forbids_a_late_retry() -> 
         let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = occupied.local_addr()?;
         let attempts = Arc::new(AtomicUsize::new(0));
-        let signal = Arc::new(AtomicBool::new(false));
+        let (send, receive) = std::sync::mpsc::channel();
         let listener = Shared::new({
             let attempts = attempts.clone();
             move || {
@@ -115,39 +115,36 @@ fn shutdown_or_last_cancellation_drops_the_signal_and_forbids_a_late_retry() -> 
                 async move { TcpListener::bind(address) }
             }
         })
-        .retry_when({
-            let signal = signal.clone();
-            move |_, _| {
-                let signal = signal.clone();
-                Some(poll_fn(move |_| {
-                    if signal.load(SeqCst) {
-                        Poll::Ready(())
-                    } else {
-                        Poll::Pending
-                    }
-                }))
-            }
+        .retry_when(move |_, _| {
+            let signal = Arc::new(AtomicBool::new(false));
+            send.send(Arc::downgrade(&signal)).unwrap();
+            Some(poll_fn(move |_| {
+                if signal.load(SeqCst) {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            }))
         });
         let mut app = App::builder().with(managed(listener)).build()?;
         let mut pending = Box::pin(app.run(Listener::lease)?);
         assert!(poll(pending.as_mut()).is_pending());
         assert!(poll(pending.as_mut()).is_pending());
-        assert_eq!(Arc::strong_count(&signal), 3);
+        let signal = receive.try_recv()?;
+        assert!(signal.upgrade().is_some());
         if shutdown {
             finish(app.shutdown());
-            assert_eq!(Arc::strong_count(&signal), 2);
+            assert!(signal.upgrade().is_none());
             drop(occupied);
-            signal.store(true, SeqCst);
             assert!(matches!(
                 poll(pending.as_mut()),
                 Poll::Ready(Err(LeaseError::Closed))
             ));
         } else {
             drop(pending);
-            assert_eq!(Arc::strong_count(&signal), 2);
+            assert!(signal.upgrade().is_none());
             assert_eq!(app.run(Listener::status)?.phase, Phase::Idle);
             drop(occupied);
-            signal.store(true, SeqCst);
             finish(app.shutdown());
         }
         assert_eq!(attempts.load(SeqCst), 1);

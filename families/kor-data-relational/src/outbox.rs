@@ -1,9 +1,9 @@
-//! Read the committed work for a managed table, including all tenants.
+//! Read the committed work for a managed table.
 
 use crate::execute::scalar;
-use crate::mapping::{Layout, REVISION, TENANT, check_name, native, quote};
+use crate::mapping::{Layout, REVISION, check_name, native, quote};
 use crate::{Column, Database, Dialect, Error, Table, Value};
-use kor_data::{Pending, Tenant};
+use kor_data::Pending;
 use linqr::entity::ColType;
 use linqr::{FromRow, HasKey};
 use std::marker::PhantomData;
@@ -21,14 +21,9 @@ pub(crate) fn layout(source: &Layout, dialect: Dialect) -> Result<Layout, Error>
             primary: columns.len() + 1,
         });
     };
-    if source.has_tenant() {
-        append(TENANT.into(), native(ColType::I64, dialect)?);
-    }
     append("__kor_job".into(), native(ColType::Text, dialect)?);
     append(REVISION.into(), native(ColType::I64, dialect)?);
-    // Preserve the entire business key after any legacy prefix.
-    let prefix = usize::from(source.has_tenant());
-    for (i, key) in source.keys().into_iter().skip(prefix).enumerate() {
+    for (i, key) in source.keys().into_iter().enumerate() {
         append(format!("key_{i}"), key.declared.clone());
     }
     Ok(Layout {
@@ -48,7 +43,11 @@ pub struct Outbox<T> {
 impl<T: HasKey> Table<T> {
     /// Obtain a reader before handing this table to the application.
     pub fn outbox(&self) -> Result<Outbox<T>, Error> {
-        self.effective_layout()?;
+        // A configured binding already resolved the owner's share of the keys.
+        // Only a standalone table still needs the host's declared layout.
+        if self.bound.is_none() {
+            self.effective_layout()?;
+        }
         let work = self.work_layout()?.ok_or(Error::Unsupported)?;
         Ok(Outbox {
             db: self.db.clone(),
@@ -62,8 +61,7 @@ impl<T: HasKey> Outbox<T>
 where
     T::Key: FromRow,
 {
-    /// List pending work by job, revision and key within each scope.
-    /// For unscoped tables, `Pending::tenant` keeps its compatibility default.
+    /// List pending work by job, revision and key.
     /// Reading an entry neither claims it nor marks it complete.
     pub async fn pending(&self) -> Result<Vec<Pending<T::Key>>, Error> {
         if T::Key::WIDTH != T::KEY_FIELDS.len() {
@@ -88,34 +86,21 @@ where
             })
             .await?;
         rows.into_iter()
-            .map(|row| decode::<T>(row, self.db.dialect(), self.work.has_tenant()))
+            .map(|row| decode::<T>(row, self.db.dialect()))
             .collect()
     }
 }
 
-fn decode<T: HasKey>(
-    row: Vec<Value>,
-    dialect: Dialect,
-    has_tenant: bool,
-) -> Result<Pending<T::Key>, Error>
+fn decode<T: HasKey>(row: Vec<Value>, dialect: Dialect) -> Result<Pending<T::Key>, Error>
 where
     T::Key: FromRow,
 {
     let mut row = row.into_iter();
-    let tenant = if has_tenant {
-        let Some(Value::I64(id)) = row.next() else {
-            return Err(Error::InvalidValue);
-        };
-        Tenant(id)
-    } else {
-        Tenant::default()
-    };
     let (Some(Value::Text(name)), Some(Value::I64(revision))) = (row.next(), row.next()) else {
         return Err(Error::InvalidValue);
     };
     if revision <= 0
-        || name.trim().is_empty()
-        || name.contains('\0')
+        || !kor_data::Reaction::<T>::valid_name(&name)
         || row.len() != T::KEY_FIELDS.len()
     {
         return Err(Error::InvalidValue);
@@ -133,7 +118,6 @@ where
         return Err(Error::InvalidValue);
     }
     Ok(Pending {
-        tenant,
         name,
         revision,
         key: decoded,
@@ -157,22 +141,13 @@ mod tests {
     #[test]
     fn pending_work_needs_a_positive_revision_and_the_exact_typed_key() {
         let read = |revision, key: Vec<Value>| {
-            let mut row = vec![I64(2), Text("publish".into()), I64(revision)];
+            let mut row = vec![Text("publish".into()), I64(revision)];
             row.extend(key);
-            decode::<Edition>(row, Dialect::SqliteHeadless, true)
+            decode::<Edition>(row, Dialect::SqliteHeadless)
         };
         let language = || Text("pt".into());
         let valid = read(1, vec![language(), I64(3)]).unwrap();
         assert_eq!(valid.key, ("pt".to_owned(), 3));
-        assert_eq!(valid.tenant, Tenant(2));
-        let fresh = vec![Text("publish".into()), I64(1), language(), I64(3)];
-        assert_eq!(
-            decode::<Edition>(fresh.clone(), Dialect::SqliteHeadless, true),
-            Err(Error::InvalidValue)
-        );
-        let unscoped = decode::<Edition>(fresh, Dialect::SqliteHeadless, false).unwrap();
-        assert_eq!(unscoped.key, valid.key);
-        assert_eq!(unscoped.tenant, Tenant::default());
         for (revision, key) in [
             (0, vec![language(), I64(3)]),
             (1, vec![language()]),

@@ -63,6 +63,6 @@ impl<T: Record> ArchiveRecord for T {}
 
 /// Run the caller's operation on the archive partition. This chooses
 /// a destination only. It never moves a record or changes its membership.
-pub async fn in_archive<F: Future>(work: F) -> Result<F::Output, kor::ScopeError> {
+pub async fn in_archive<F: IntoFuture>(work: F) -> Result<F::Output, kor::ScopeError> {
     kor_data::partition("archive").scope(work).await
 }

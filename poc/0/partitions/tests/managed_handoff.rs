@@ -4,7 +4,7 @@
 use futures_executor::block_on;
 use kor::{App, prelude::*};
 use kor_data::{Error, Manage, Record, on_enter};
-use kor_data_relational::{Database, Error as SqlError, Related, SchemaChange, Table, Value};
+use kor_data_relational::{Database, Error as SqlError, Related, SchemaChange, Table};
 use linqr::policy::Policy;
 use p1_archive::{Archive, ArchiveRecord, InspectArchive, Restore, archive, in_archive};
 use p1_branches::{Account, Directory, branches};
@@ -52,7 +52,7 @@ fn postgres() -> Test {
 #[entity]
 struct Card {
     id: i64,
-    #[unique]
+    #[unique("account")]
     email: String,
 }
 
@@ -209,10 +209,8 @@ async fn transfer(source: Database, target: Database) -> Test {
     assert_eq!(pending.len(), 1);
     assert_eq!((pending[0].key, pending[0].revision), (9, 1));
     assert!(!next.scope(Notice::require(9)).await??.sent);
-    let versions = target
-        .run(|s| s.query("SELECT __kor_revision FROM tickets ORDER BY 1", &[]))
-        .await?;
-    assert_eq!(versions, [1, 1, 2, 2].map(|n| vec![Value::I64(n)]));
+    let columns = target.run(|s| s.columns("tickets")).await?;
+    assert!(!columns.iter().any(|c| c.name == "__kor_revision"));
 
     for branch in ["East", "West"] {
         next.scope(async {

@@ -49,7 +49,7 @@ Todo::query(|t| t.completed)
 | Stream the staging partition or a filtered subset into cold storage | Exactly the selected keys arrive. Source remains intact. |
 | Set an outer partition and override or clear it on just one operation | Both inherit the outer choice unless independently refined. Siblings and later work are unaffected. |
 | Request removal after confirmed writes | Only the authorized source records covered by the chosen guarantee can disappear. |
-| Require another store, deny a destination, cancel or switch hosts | No authority leaks. A failed choice cannot trigger a fallback write. |
+| Select another store, retire a destination, cancel or switch hosts | No authority leaks. A failed choice cannot trigger a fallback write. |
 
 **Implement.** Keep source and destination decisions independent through polling, backpressure, cancellation and cleanup. Try a named source with different per-model mappings. Compare same-provider, different-provider and same-physical-resource cases, including aliases. Detect unsafe overlap before destructive work. Keep the entity free of hidden routing state.
 
@@ -79,9 +79,9 @@ Exercise simultaneous first use, failed initialization, cancellation, changed de
 
 ## 5. Prove isolation and explicit removal
 
-**Explore.** Distinguish configuration-dependent ownership from spelling and from current access. Test a second asset such as a configuration override. Explain how a fresh host recognizes ownership after a contributor disappears. A process-local collision map alone cannot prove this.
+**Explore.** Separate [session configuration](../architecture/configuration.md) from native access. Let the operator decide which hosts can open a database.
 
-**Test.** Populate default and scoped assets, remove the governing contributor, restart, then restore the authorized composition. Include an identical physical spelling under two configurations and a missing required assignment. Omission must disclose no foreign data or overrides. Restoring the authorized configuration should recover the original assets without rewriting them. Removing an unrelated codec must leave their availability unchanged.
+**Test.** The [restart exercise](../../poc/0/databases/tests/isolation.rs) writes a note and a print setting, installs a contributor, uses two other files and restarts without it. Compare bytes before and after removal and restoration. Explicitly select the private file in a host without Tenancy. Verify an unavailable selected name never falls through to the baseline.
 
 **Implement.** Preserve [atomic moves](../../poc/0/databases/tests/transaction.rs) where supported. For explicitly incremental removal, test an occupied destination, a changed source, retention, lost acknowledgement, restart after destination commit and failure before source removal. Acknowledge only confirmed effects. Never erase a newer source value, assume an uncertain write failed, or truncate a partition merely because enumeration ended. Demonstrate safe retry or give the operator an actionable reconciliation result. Keep ordinary saves free of transfer bookkeeping.
 

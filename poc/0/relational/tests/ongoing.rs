@@ -3,9 +3,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{
-    Error as Refusal, Manage, Pending, Record, Tenant, on_enter, on_exit, while_matching,
-};
+use kor_data::{Error as Refusal, Manage, Pending, Record, on_enter, on_exit, while_matching};
 use kor_data_relational::{Column, Database, Error, SchemaChange, Session, Table, Value};
 use p1_domain::{Todo, TodoId};
 
@@ -15,9 +13,7 @@ type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(|| {
-        p1_relational::sqlite(dir.path()).with_legacy_tenants()
-    }))?;
+    block_on(contract(|| p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -25,7 +21,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(|| p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres))
 }
 
 fn reactions(db: &Database) -> Result<Table<Todo>, Error> {
@@ -52,17 +48,17 @@ fn todo(id: TodoId) -> Todo {
 
 async fn contract(open: impl Fn() -> Database) -> Test {
     let id = TodoId::fresh();
-    let job = |tenant, name: &str, revision| Pending {
-        tenant: Tenant(tenant),
+    let other = TodoId::fresh();
+    let job = |key, name: &str, revision| Pending {
         name: name.into(),
-        key: id,
+        key,
         revision,
     };
     {
         let table = tasks(&open())?;
         assert_eq!(table.ensure().await?, SchemaChange::Created);
         let app = App::builder().store(table).build()?;
-        app.scope(todo(id).save()).with(Tenant(5)).await??;
+        app.scope(todo(other).save()).await??;
         app.scope(async {
             let mut current = todo(id).save().await?;
             let mut stale = Todo::require(id).await?;
@@ -76,7 +72,6 @@ async fn contract(open: impl Fn() -> Database) -> Test {
             assert_eq!(Todo::require(id).await?.title, "Pack 16");
             Test::Ok(())
         })
-        .with(Tenant(3))
         .await??;
     }
 
@@ -90,23 +85,22 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         let stale = reactions(&db)?.with(wrong)?;
         assert_eq!(stale.ensure().await, Err(Error::Incompatible));
         let host = App::builder().store(stale).build()?;
-        let refused = host
-            .scope(todo(id).upsert())
-            .with(Tenant(3))
-            .await?
-            .err()
-            .unwrap();
+        let refused = host.scope(todo(id).upsert()).await?.err().unwrap();
         assert!(matches!(refused.reason, Refusal::Incompatible));
     }
 
     let work = table.outbox()?;
+    let ordered = |mut rows: Vec<Pending<TodoId>>| {
+        rows.sort_by_key(|job| job.key == other);
+        rows
+    };
     let prior = [
-        job(3, "entered", 1),
-        job(3, "prepare", 17),
-        job(5, "entered", 1),
-        job(5, "prepare", 1),
+        job(id, "entered", 1),
+        job(id, "prepare", 17),
+        job(other, "entered", 1),
+        job(other, "prepare", 1),
     ];
-    assert_eq!(work.pending().await?, prior);
+    assert_eq!(ordered(work.pending().await?), prior);
     let failing = App::builder()
         .store(tasks(&open().wrap_sessions(Interrupt))?)
         .build()?;
@@ -122,9 +116,8 @@ async fn contract(open: impl Fn() -> Database) -> Test {
                 assert_eq!(Todo::require(id).await?.title, "Pack 16");
                 Test::Ok(())
             })
-            .with(Tenant(3))
             .await??;
-        assert_eq!(work.pending().await?, prior);
+        assert_eq!(ordered(work.pending().await?), prior);
     }
 
     let app = App::builder().store(table).build()?;
@@ -134,30 +127,29 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         task.title = "Ship".into();
         task.save().await?;
         assert_eq!(
-            work.pending().await?,
+            ordered(work.pending().await?),
             [
-                job(3, "entered", 1),
-                job(3, "exited", 18),
-                job(3, "shipping", 18),
-                job(5, "entered", 1),
-                job(5, "prepare", 1),
+                job(id, "entered", 1),
+                job(id, "exited", 18),
+                job(id, "shipping", 18),
+                job(other, "entered", 1),
+                job(other, "prepare", 1),
             ]
         );
         todo(id).upsert().await?;
         todo(id).upsert().await?;
         Test::Ok(())
     })
-    .with(Tenant(3))
     .await??;
     let prior = [
-        job(3, "entered", 1),
-        job(3, "entered", 19),
-        job(3, "exited", 18),
-        job(3, "prepare", 20),
-        job(5, "entered", 1),
-        job(5, "prepare", 1),
+        job(id, "entered", 1),
+        job(id, "entered", 19),
+        job(id, "exited", 18),
+        job(id, "prepare", 20),
+        job(other, "entered", 1),
+        job(other, "prepare", 1),
     ];
-    assert_eq!(tasks(&open())?.outbox()?.pending().await?, prior);
+    assert_eq!(ordered(tasks(&open())?.outbox()?.pending().await?), prior);
 
     // Interrupt after the database has removed the current request. The
     // record, exit and request must still agree after rollback.
@@ -169,9 +161,8 @@ async fn contract(open: impl Fn() -> Database) -> Test {
             assert!(Todo::find(id).await?.is_some());
             Test::Ok(())
         })
-        .with(Tenant(3))
         .await??;
-    assert_eq!(work.pending().await?, prior);
+    assert_eq!(ordered(work.pending().await?), prior);
 
     app.scope(async {
         let old = Todo::require(id).await?;
@@ -180,14 +171,14 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         let stale = old.delete().await.unwrap_err();
         assert!(matches!(stale.reason, Refusal::Conflict));
         assert_eq!(
-            work.pending().await?,
+            ordered(work.pending().await?),
             [
-                job(3, "entered", 1),
-                job(3, "entered", 19),
-                job(3, "exited", 18),
-                job(3, "exited", 21),
-                job(5, "entered", 1),
-                job(5, "prepare", 1),
+                job(id, "entered", 1),
+                job(id, "entered", 19),
+                job(id, "exited", 18),
+                job(id, "exited", 21),
+                job(other, "entered", 1),
+                job(other, "prepare", 1),
             ],
             "a deletion missed its exit or left current work behind"
         );
@@ -200,26 +191,25 @@ async fn contract(open: impl Fn() -> Database) -> Test {
         assert!(!restored.done);
         Test::Ok(())
     })
-    .with(Tenant(3))
     .await??;
-    let jobs = tasks(&open())?.outbox()?.pending().await?;
+    let jobs = ordered(tasks(&open())?.outbox()?.pending().await?);
     let fresh = jobs
         .iter()
-        .find(|j| j.tenant == Tenant(3) && j.name == "prepare")
+        .find(|j| j.key == id && j.name == "prepare")
         .unwrap()
         .revision;
     assert!(fresh > 21, "recreation reused a deletion's work revision");
     assert_eq!(
         jobs,
         [
-            job(3, "entered", 1),
-            job(3, "entered", 19),
-            job(3, "entered", fresh),
-            job(3, "exited", 18),
-            job(3, "exited", 21),
-            job(3, "prepare", fresh),
-            job(5, "entered", 1),
-            job(5, "prepare", 1),
+            job(id, "entered", 1),
+            job(id, "entered", 19),
+            job(id, "entered", fresh),
+            job(id, "exited", 18),
+            job(id, "exited", 21),
+            job(id, "prepare", fresh),
+            job(other, "entered", 1),
+            job(other, "prepare", 1),
         ]
     );
     composite(&db).await
@@ -303,10 +293,8 @@ async fn composite(db: &Database) -> Test {
 fn offline_move_preserves_current_work_and_historical_entries() -> Test {
     let dir = p1_relational::scratch()?;
     block_on(async {
-        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
-        let target = p1_relational::isolated_postgres("ongoing")
-            .await?
-            .with_legacy_tenants();
+        let source = p1_relational::sqlite(dir.path());
+        let target = p1_relational::isolated_postgres("ongoing").await?;
         let table = tasks(&source)?;
         table.ensure().await?;
         let id = TodoId::fresh();

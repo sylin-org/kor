@@ -5,9 +5,9 @@ The solution host installs `tenancy()` once. This example starts after a members
 ```rust
 use p1_allocation::{INHERIT, example::*, sign_in, tenancy};
 
-let app = kor::App::builder().with(tenancy()).build()?;
+let host = kor::App::builder().with(tenancy());
 let session = sign_in("CompanyA", INHERIT, INHERIT, BASELINE, authorized)?;
-assert_eq!(session.prefix(), Some("companya"));
+assert_eq!(session.prefix(), Some("a1"));
 let dedicated = sign_in("CompanyC", COMPANY_C, PREMIUM, BASELINE, authorized)?;
 assert_eq!(dedicated.source(), &PRIVATE);
 assert_eq!(dedicated.prefix(), None);
@@ -18,19 +18,19 @@ The [SQLite](../databases/tests/resources.rs) and [MongoDB](../document/tests/re
 
 ```rust
 use kor::Module;
-use kor_data::{prefix, source};
+use kor_data::{prefix, DATABASE};
 use p1_allocation::Allocation;
 
 Module::new()
-    .with(source(Allocation::source))
-    .with(prefix(999, Allocation::prefix));
+    .with(DATABASE.from(|a: &Allocation| Some(a.source().clone())))
+    .with(prefix(Allocation::prefix));
 ```
 
 Each setting takes its first value from the tenant, tier or solution baseline. Company C supplies the store and inherits the dedicated layout from Premium. The owner's `authorized` function checks the resulting company, store and layout together before sign-in succeeds.
 
 A session carries a configured store name, an optional prefix and the winning layer for each setting. Credentials stay with the host. If the chosen store disappears, the operation fails.
 
-The owner assigns case-insensitively unique company codes using ASCII letters and digits. Sign-in checks that syntax for shared stores and lowercases the code. The owner remains responsible for uniqueness.
+The owner returns an immutable `AllocationId` for an authorized assignment. Shared storage uses the handle in hexadecimal with an `a` prefix. Changing a display name leaves the physical name intact. Changing the allocation can require migration. The owner must keep handles unique within the shared resource.
 
 ## Explain a sign-in
 
@@ -52,6 +52,6 @@ assert!(next.changes_since(&previous).eq([Change {
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-At the first successful sign-in, the host can pass `session.origins()` to an authorized reader. On replacement, compare only assignments that reader may inspect. Pass each `Change` once, outside the scope that holds the full allocation. Neither projection includes store names, prefixes or company codes. Layout compares shared with dedicated. It ignores differences in company codes.
+At the first successful sign-in, the host can pass `session.origins()` to an authorized reader. On replacement, compare only assignments that reader may inspect. Pass each `Change` once, outside the scope that holds the full allocation. Neither projection includes store names, prefixes or company codes. Layout changes when the shared storage handle changes or when an assignment moves between shared and dedicated storage.
 
 The host owns session identity, audience checks and revocation. These projections carry no grant, retain no previous session and publish nothing on subsequent Data operations. See the [sign-in tests](tests/sign_in.rs).

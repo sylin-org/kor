@@ -2,7 +2,7 @@
 
 use futures_executor::block_on;
 use kor::{App, prelude::*};
-use kor_data::{Manage, Record, Tenant};
+use kor_data::{Manage, Record};
 use kor_data_mongodb::from_client;
 use linqr::{
     Under,
@@ -14,6 +14,7 @@ use mongodb::{
     options::ClientOptions,
     sync::Client,
 };
+use p1_records::{Account, accounts};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -34,11 +35,11 @@ fn mongodb_returns_only_the_first_permitted_title() -> Test {
 }
 
 #[test]
-fn legacy_tenant_and_permission_both_precede_the_window() -> Test {
+fn account_and_permission_both_precede_the_window() -> Test {
     first_permitted_title(true)
 }
 
-fn first_permitted_title(legacy: bool) -> Test {
+fn first_permitted_title(scoped: bool) -> Test {
     let mut options = ClientOptions::parse(std::env::var("KOR_TEST_MONGODB")?).run()?;
     let (send, events) = std::sync::mpsc::channel();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
@@ -51,23 +52,30 @@ fn first_permitted_title(legacy: bool) -> Test {
     }));
     let db = from_client(
         Client::with_options(options)?,
-        if legacy { "native_legacy" } else { "native" },
+        if scoped { "native_scoped" } else { "native" },
     );
-    let db = if legacy { db.with_legacy_tenants() } else { db };
-    let articles = db.named_collection::<Article>("articles")?;
-    block_on(articles.ensure())?;
-    let app = App::builder().store(articles).build()?;
+    let articles = std::sync::Arc::new(db.collection::<Article>()?);
+    let host = if scoped {
+        accounts::<Article>()
+    } else {
+        App::builder()
+    };
+    let app = host.store_shared(articles.clone()).build()?;
+    block_on(app.scope(articles.ensure()))??;
 
     // Treating this literal as a field reference would admit B.
-    let audience = "$right.title";
+    let audience = "$title";
     let article = |id, title: &str, audience: &str| Article {
         id,
         title: title.into(),
         audience: audience.into(),
         attachment: vec![0, 255, 42],
     };
-    if legacy {
-        block_on(app.scope(article(1, "A", audience).save()).with(Tenant(8)))??;
+    if scoped {
+        block_on(
+            app.scope(article(1, "A", audience).save())
+                .with(Account("south")),
+        )??;
     }
     let work = app.scope(async {
         article(1, "B", "B").save().await?;
@@ -95,24 +103,33 @@ fn first_permitted_title(legacy: bool) -> Test {
         assert_eq!(titles, ["C"]);
         Test::Ok(())
     });
-    block_on(if legacy { work.with(Tenant(7)) } else { work })??;
+    block_on(if scoped {
+        work.with(Account("north"))
+    } else {
+        work
+    })??;
 
     let command = events.try_recv()?;
     assert_eq!(command.get_str("aggregate")?, "articles");
-    let visible = doc! {"right.audience": {"$eq": audience}};
-    let filter = if legacy {
-        doc! {"$and": [{"left.tenant": {"$eq": 7_i64}}, visible]}
-    } else {
-        visible
-    };
-    let expected = doc! {
+    let visible = doc! {"audience": {"$eq": audience}};
+    let mut expected = doc! {
         "pipeline": [
-            {"$match": filter},
-            {"$sort": {"right.title": 1, "_id": 1}},
+            {"$match": visible},
+            {"$sort": {"title": 1, "_id": 1}},
             {"$limit": 1_i64},
-            {"$project": {"_id": 0, "c0": "$right.title"}},
+            {"$project": {"_id": 0, "c0": "$title"}},
         ]
     };
+    if scoped {
+        let account = mongodb::bson::Binary {
+            subtype: mongodb::bson::spec::BinarySubtype::Generic,
+            bytes: b"north".to_vec(),
+        };
+        expected.get_array_mut("pipeline")?.insert(
+            0,
+            Bson::Document(doc! {"$match": {"__kor_scope_account": account}}),
+        );
+    }
     assert_eq!(
         command.get_array("pipeline")?,
         expected.get_array("pipeline")?

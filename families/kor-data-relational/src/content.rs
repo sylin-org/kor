@@ -3,7 +3,7 @@
 
 use crate::mapping::{Layout, check_name, native, quote, slot};
 use crate::{Column, Database, Dialect, Error, Session, Table, Value, contract};
-use kor_data::{Blob, Destination, Error as Refusal, Tenant, blob, provider::Intent};
+use kor_data::{Blob, Destination, Error as Refusal, blob, provider::Intent};
 use linqr::{HasKey, Uuid, entity::ColType, ir::FieldId};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -85,29 +85,24 @@ impl Placement {
         }
     }
 
-    fn key(&self, dialect: Dialect, tenant: Option<Tenant>, version: Uuid) -> Vec<Value> {
+    fn key(&self, dialect: Dialect, version: Uuid) -> Vec<Value> {
         let id = version.as_u128();
         let version = match dialect {
             Dialect::Postgres => Value::Uuid(id),
             _ => Value::Bytes(id.to_be_bytes().to_vec()),
         };
-        tenant
-            .map(|id| Value::I64(id.0))
-            .into_iter()
-            .chain([Value::Text(self.field.clone()), version])
-            .collect()
+        vec![Value::Text(self.field.clone()), version]
     }
 
     async fn open(
         self,
         db: Database,
         owner: Arc<Layout>,
-        tenant: Tenant,
         version: Uuid,
     ) -> Result<Arc<[u8]>, Refusal> {
         let table = content_name(&owner.name)?;
         let d = db.dialect();
-        let key = self.key(d, owner.has_tenant().then_some(tenant), version);
+        let key = self.key(d, version);
         #[cfg(feature = "storage")]
         let access = self.recorded(&db, &table, &key).await?;
         #[cfg(feature = "storage")]
@@ -116,12 +111,7 @@ impl Placement {
         let selected = self.library_id();
         #[cfg(feature = "storage")]
         let access = access.access(&db, &owner.name).await?;
-        let sql = lookup(
-            &table,
-            d,
-            owner.has_tenant(),
-            "library, size, checksum, payload",
-        );
+        let sql = lookup(&table, d, "library, size, checksum, payload");
         let rows = db
             .session(crate::Access::ReadOnly, move |s| s.query(&sql, &key))
             .await?;
@@ -180,41 +170,26 @@ fn content_name(model: &str) -> Result<String, Error> {
     Ok(name)
 }
 
-fn key_filter(dialect: Dialect, legacy: bool, start: usize) -> String {
-    legacy
-        .then_some("tenant")
+fn key_filter(dialect: Dialect, start: usize) -> String {
+    ["field", "version"]
         .into_iter()
-        .chain(["field", "version"])
         .enumerate()
         .map(|(i, name)| format!("{name}={}", slot(dialect, start + i)))
         .collect::<Vec<_>>()
         .join(" AND ")
 }
 
-fn lookup(table: &str, dialect: Dialect, legacy: bool, fields: &str) -> String {
-    let key = key_filter(dialect, legacy, 0);
+fn lookup(table: &str, dialect: Dialect, fields: &str) -> String {
+    let key = key_filter(dialect, 0);
     format!(
         "SELECT {fields} FROM {} WHERE {key} AND size >= 0",
         quote(table)
     )
 }
 
-#[cfg(feature = "storage")]
-fn owner_match(model: &Layout, field: &str) -> String {
-    let mut link = format!("m.{}=c.version", quote(field));
-    if model.has_tenant() {
-        link.push_str(&format!(
-            " AND m.{}=c.tenant",
-            quote(crate::mapping::TENANT)
-        ));
-    }
-    link
-}
-
-// A naked UUID from a different host or tenant must never resolve by accident.
+// A naked UUID from a different binding must never resolve by accident.
 struct Origin {
     owner: Arc<Layout>,
-    tenant: Tenant,
     field: FieldId,
 }
 
@@ -237,20 +212,14 @@ impl<T: HasKey> Table<T> {
         }
         use ColType::*;
         let mut columns = Vec::new();
-        for (name, ty, key) in self
-            .layout
-            .has_tenant()
-            .then_some(("tenant", I64, true))
-            .into_iter()
-            .chain([
-                ("field", Text, true),
-                ("version", Uuid, true),
-                ("library", Bytes, false),
-                ("size", I64, false),
-                ("checksum", Bytes, false),
-                ("payload", Bytes, false),
-            ])
-        {
+        for (name, ty, key) in [
+            ("field", Text, true),
+            ("version", Uuid, true),
+            ("library", Bytes, false),
+            ("size", I64, false),
+            ("checksum", Bytes, false),
+            ("payload", Bytes, false),
+        ] {
             columns.push(Column {
                 name: name.into(),
                 declared: native(ty, self.db.dialect())?,
@@ -265,18 +234,17 @@ impl<T: HasKey> Table<T> {
         }))
     }
 
-    pub(crate) fn bind_content(&self, tenant: Tenant, record: &T) -> Result<(), Refusal> {
+    pub(crate) fn bind_content(&self, record: &T) -> Result<(), Refusal> {
         for placement in &self.placements {
             let origin = Origin {
                 owner: self.layout.clone(),
-                tenant,
                 field: placement.id,
             };
             let db = self.db.clone();
             let table = self.layout.clone();
             let p = placement.clone();
             blob::get(record, p.id)?.bind_from(origin, move |version| {
-                Box::pin(p.clone().open(db.clone(), table.clone(), tenant, version))
+                Box::pin(p.clone().open(db.clone(), table.clone(), version))
             })?;
         }
         Ok(())
@@ -351,14 +319,13 @@ pub(crate) struct Content {
 /// Finish external I/O before beginning the native write transaction.
 pub(crate) async fn prepare(
     content: Option<Content>,
-    tenant: Tenant,
     _db: &Database,
 ) -> Result<Option<Content>, Refusal> {
     let Some(mut content) = content else {
         return Ok(None);
     };
     #[cfg(feature = "storage")]
-    content.choose(_db, tenant).await?;
+    content.choose(_db).await?;
     for Field {
         place,
         value,
@@ -369,10 +336,7 @@ pub(crate) async fn prepare(
             *checksum = Some(blocking::unblock(move || Sha256::digest(&bytes).to_vec()).await);
         } else {
             let origin = value.origin::<Origin>().ok_or(Refusal::RouteChanged)?;
-            if origin.tenant != tenant
-                || origin.field != place.id
-                || !Arc::ptr_eq(&origin.owner, &content.owner)
-            {
+            if origin.field != place.id || !Arc::ptr_eq(&origin.owner, &content.owner) {
                 return Err(Refusal::RouteChanged);
             }
         }
@@ -411,26 +375,20 @@ async fn publish(lib: &Library, version: Version, bytes: Arc<[u8]>) -> Result<()
 }
 
 impl Content {
-    pub fn commit(
-        &self,
-        session: &mut dyn Session,
-        dialect: Dialect,
-        tenant: Tenant,
-    ) -> Result<(), Error> {
+    pub fn commit(&self, session: &mut dyn Session, dialect: Dialect) -> Result<(), Error> {
         self.layout.verify(session)?;
         let name = &self.layout.name;
-        let legacy = self.owner.has_tenant();
         for Field {
             place,
             value,
             checksum,
         } in &self.fields
         {
-            let mut params = place.key(dialect, legacy.then_some(tenant), value.version());
+            let mut params = place.key(dialect, value.version());
             let library = place.library_id();
             let Some(bytes) = value.pending() else {
                 // A title edit verifies the reference without reading the payload.
-                let rows = session.query(&lookup(name, dialect, legacy, "library"), &params)?;
+                let rows = session.query(&lookup(name, dialect, "library"), &params)?;
                 if rows != [vec![Value::Bytes(library)]] {
                     return Err(Error::Incompatible);
                 }
@@ -465,7 +423,7 @@ impl Content {
             );
             if session.execute(&sql, &params)? == 0 {
                 let rows = session.query(
-                    &lookup(name, dialect, legacy, "library, size, checksum, payload"),
+                    &lookup(name, dialect, "library, size, checksum, payload"),
                     &params[..key_len],
                 )?;
                 if !matches!(rows.as_slice(), [row] if row == &params[key_len..]) {

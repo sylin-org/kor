@@ -1,0 +1,221 @@
+diff --git a/pillars/kor-data/src/record/lookup.rs b/pillars/kor-data/src/record/lookup.rs
+--- a/pillars/kor-data/src/record/lookup.rs
++++ b/pillars/kor-data/src/record/lookup.rs
+@@ -77,6 +77,24 @@
+         Ok(ordered)
+     }
+
++    /// Reopen in the requested order, preserving the original restrictions.
++    /// Append the key filter after the caller's window. Use ordinary reads
++    /// because the fast path for a bare lookup can bypass the saved plan.
++    #[cfg(feature = "store")]
++    pub async fn within(
++        self,
++        source: Records<T>,
++        plan: &linqr::Plan<T>,
++    ) -> Result<Answer<T>, Error> {
++        let Some(filter) = crate::provider::any_key(&self.filters()?) else {
++            return Ok(Vec::new());
++        };
++        let check = source.binding_check()?;
++        let rows = source.ask(&plan.query(filter.test()).all()).await?;
++        check()?;
++        self.arrange(rows)
++    }
++
+     /// Check the complete lookup, including each key's use as a filter.
+     #[cfg(feature = "guard")]
+     pub async fn under(
+diff --git a/poc/0/search/src/lib.rs b/poc/0/search/src/lib.rs
+--- a/poc/0/search/src/lib.rs
++++ b/poc/0/search/src/lib.rs
+@@ -135,10 +135,10 @@
+ }
+ impl<T: Record> Ranked<'_, T>
+ where
+-    T::Key: Ord,
++    T::Key: Ord + linqr::exec::KeyArg<T::Key>,
+ {
+-    /// Compare the eligible inputs, then repeat the original selection.
+-    /// Only the second read supplies deliverable rows.
++    /// Rank observed candidates, then reopen at most the requested winners.
++    /// Skip gaps and stale inputs. Do not refill or start another ranking.
+     pub async fn take(self, limit: usize) -> Result<Vec<T>, Error> {
+         if limit == 0 {
+             return Ok(Vec::new());
+@@ -175,24 +175,44 @@
+                 .unzip();
+             // Even a refusal can reveal something about a revoked input.
+             let answer = Ranking::compare(ranking.as_deref(), &engine, self.prompt, &inputs).await;
+-            let fresh = read().await?;
+-            if fresh.len() != inputs.len()
+-                || fresh
+-                    .iter()
+-                    .enumerate()
+-                    .any(|(i, row)| row.key() != keys[i] || (text.read)(row) != inputs[i])
+-            {
+-                return Err(Error::Changed);
+-            }
+-            let distances = answer?;
++            let distances = match answer {
++                Ok(values) => values,
++                Err(error) => {
++                    // The provider cannot identify which candidate caused the failure.
++                    let fresh = read().await?;
++                    if fresh.len() != inputs.len()
++                        || fresh
++                            .iter()
++                            .enumerate()
++                            .any(|(i, row)| row.key() != keys[i] || (text.read)(row) != inputs[i])
++                    {
++                        return Err(Error::Changed);
++                    }
++                    return Err(error);
++                }
++            };
+             if distances.len() != inputs.len()
+                 || distances.iter().any(|d| !d.is_finite() || *d < 0.0)
+             {
+                 return Err(Error::Index);
+             }
+-            let mut hits: Vec<_> = distances.into_iter().zip(fresh).collect();
++            let mut hits: Vec<_> = distances
++                .into_iter()
++                .zip(keys.into_iter().zip(inputs))
++                .collect();
++            // Stable sort preserves key order on ties.
+             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+-            Ok(hits.into_iter().take(limit).map(|(_, row)| row).collect())
++            let (winners, expected): (Vec<_>, Vec<_>) =
++                hits.into_iter().take(limit).map(|(_, pair)| pair).unzip();
++            let rows = T::find_many(winners)
++                .within(source.clone(), &plan)
++                .await
++                .map_err(|_| Error::Selection)?;
++            Ok(rows
++                .into_iter()
++                .zip(expected)
++                .filter_map(|(row, input)| row.filter(|value| (text.read)(value) == input))
++                .collect())
+         };
+         let mut search = std::pin::pin!(search);
+         // A suspended future can be polled by a different scope.
+diff --git a/poc/0/search/tests/delivery.rs b/poc/0/search/tests/delivery.rs
+--- a/poc/0/search/tests/delivery.rs
++++ b/poc/0/search/tests/delivery.rs
+@@ -72,7 +72,7 @@
+ }
+
+ #[test]
+-fn only_the_confirmed_selection_may_supply_answers() -> Test {
++fn only_the_winners_still_eligible_may_be_delivered() -> Test {
+     let dir = p1_relational::scratch()?;
+     let model = Slow::default();
+     block_on(async {
+@@ -139,6 +139,14 @@
+             original().save().await?;
+             model.1.store(false, Relaxed);
+
++            // A runner-up exists. Losing the sole winner does not request a refill.
++            Task {
++                id: 2,
++                title: "other".into(),
++                ..original()
++            }
++            .save()
++            .await?;
+             for change in [
+                 Task {
+                     visible: false,
+@@ -149,27 +157,39 @@
+                     ..original()
+                 },
+                 Task {
+-                    title: "private details".into(),
+-                    ..original()
+-                },
+-                Task {
+-                    id: 2,
+-                    title: "trip".into(),
++                    title: "revised".into(),
+                     ..original()
+                 },
+             ] {
+                 let pending = pause(&model).await;
+                 change.save().await?;
+-                let error = pending.await.unwrap_err();
+-                assert!(matches!(error, Error::Changed));
+-                assert!(!format!("{error:?} {error}").contains("private details"));
++                assert!(pending.await?.is_empty());
+                 original().save().await?;
+             }
++            let pending = pause(&model).await;
++            Task {
++                id: 2,
++                title: "trip".into(),
++                ..original()
++            }
++            .save()
++            .await?;
++            assert_eq!(pending.await?[0].id, 1);
++            Task::require(2).await?.delete().await?;
++            let pending = pause(&model).await;
++            Task {
++                id: 2,
++                title: "trip".into(),
++                ..original()
++            }
++            .save()
++            .await?;
++            assert_eq!(pending.await?[0].id, 1);
+             assert_eq!(search().await?[0].id, 2);
+             Task::require(2).await?.delete().await?;
+             let pending = pause(&model).await;
+             Task::require(1).await?.delete().await?;
+-            assert!(matches!(pending.await, Err(Error::Changed)));
++            assert!(pending.await?.is_empty());
+             assert!(search().await?.is_empty());
+
+             original().save().await?;
+diff --git a/poc/0/search/tests/selection.rs b/poc/0/search/tests/selection.rs
+--- a/poc/0/search/tests/selection.rs
++++ b/poc/0/search/tests/selection.rs
+@@ -251,3 +251,38 @@
+     dir.close()?;
+     Ok(())
+ }
++
++#[test]
++fn an_independent_read_keeps_seals_windows_gaps_and_order() -> Test {
++    let dir = p1_relational::scratch()?;
++    let app = plain().with(file(dir.path(), EAST)).build()?;
++    block_on(
++        app.scope(async {
++            seed().await?;
++            let (source, plan) = eligible().order_by(|t| t.id).skip(1).take(2).into_parts();
++            let id = |n| TodoId(Uuid::from_u128(n));
++            let rows = Todo::find_many([id(5), id(1), id(4), id(2), id(3), id(5)])
++                .within(source, &plan)
++                .await?;
++            let titles = rows
++                .iter()
++                .map(|row| row.as_ref().map(|t| t.title.as_str()))
++                .collect::<Vec<_>>();
++            assert_eq!(
++                titles,
++                [
++                    Some("pack"),
++                    None,
++                    Some("tickets"),
++                    None,
++                    None,
++                    Some("pack")
++                ]
++            );
++            Test::Ok(())
++        })
++        .with(EAST),
++    )??;
++    dir.close()?;
++    Ok(())
++}

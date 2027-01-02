@@ -10,8 +10,8 @@ mod handoff;
 mod limit;
 mod mapping;
 mod outbox;
-mod ownership;
 mod reaction;
+#[cfg(test)]
 mod read;
 mod transaction;
 #[cfg(feature = "watch")]
@@ -99,12 +99,10 @@ pub enum Access {
     Provision,
 }
 
-type Open = dyn Fn(Option<&str>, Access) -> Result<Box<dyn Session>, Error> + Send + Sync;
+type Open = dyn Fn(Access) -> Result<Box<dyn Session>, Error> + Send + Sync;
 #[derive(Clone)]
 pub struct Database {
     dialect: Dialect,
-    legacy_tenants: bool,
-    owner: Option<Arc<str>>,
     keys_per_query: NonZeroUsize,
     #[cfg(feature = "watch")]
     interval: std::time::Duration,
@@ -118,12 +116,17 @@ impl kor_data::provider::Database for Database {
         &self,
         partition: &kor_data::provider::Partition,
     ) -> Result<Self::Binding<T>, kor_data::Error> {
-        let mut db = self.clone();
-        db.owner = partition.owner().map(Arc::from);
-        let mut table = db.table::<T>()?;
+        let mut table = self.table::<T>()?;
         table.layout = table.partition_layout(partition, kor_data::retains::<T>()?)?;
         table.bound = Some(Box::new(partition.clone()));
         Ok(table)
+    }
+
+    fn with_reaction<T: kor_data::Entity>(
+        binding: Self::Binding<T>,
+        reaction: kor_data::Reaction<T>,
+    ) -> Result<Self::Binding<T>, kor_data::Error> {
+        Ok(binding.with(reaction)?)
     }
 
     fn identifier<T: kor_data::Entity>(
@@ -170,29 +173,11 @@ impl Database {
     ) -> Self {
         Self {
             dialect,
-            legacy_tenants: false,
-            owner: None,
             keys_per_query: NonZeroUsize::new(128).unwrap(),
             #[cfg(feature = "watch")]
             interval: std::time::Duration::from_secs(1),
-            open: Arc::new(move |owner, access| {
-                // Every use of a dedicated database depends on its existing assignment.
-                let access = match (owner, access) {
-                    (Some(_), Access::Provision) => Access::ReadWrite,
-                    _ => access,
-                };
-                let mut session = open(access)?;
-                ownership::verify(&mut session, owner, dialect)?;
-                Ok(Box::new(session))
-            }),
+            open: Arc::new(move |access| Ok(Box::new(open(access)?))),
         }
-    }
-
-    /// Use the original integer tenant column and tenant-prefixed keys on
-    /// every table mapped by this handle. Existing tables are never rewritten.
-    pub fn with_legacy_tenants(mut self) -> Self {
-        self.legacy_tenants = true;
-        self
     }
 
     /// Limit the number of distinct identities in one data statement.
@@ -209,7 +194,7 @@ impl Database {
         wrap: impl Fn(Box<dyn Session>) -> S + Send + Sync + 'static,
     ) -> Self {
         let open = self.open;
-        self.open = Arc::new(move |owner, access| Ok(Box::new(wrap(open(owner, access)?))));
+        self.open = Arc::new(move |access| Ok(Box::new(wrap(open(access)?))));
         self
     }
 
@@ -237,8 +222,7 @@ impl Database {
             return Err(Error::Unsupported);
         }
         let open = self.open.clone();
-        let owner = self.owner.clone();
-        blocking::unblock(move || operation(open(owner.as_deref(), access)?.as_mut())).await
+        blocking::unblock(move || operation(open(access)?.as_mut())).await
     }
 }
 
@@ -364,6 +348,7 @@ impl From<Error> for kor_data::Error {
         match error {
             Error::Unique | Error::Conflict | Error::Busy => Self::Conflict,
             Error::UnsavedChanges => Self::UnsavedChanges,
+            Error::Unavailable => Self::Unavailable,
             Error::InvalidValue => Self::InvalidValue,
             Error::Incompatible => Self::Incompatible,
             Error::IncompleteCoverage => Self::IncompleteCoverage,

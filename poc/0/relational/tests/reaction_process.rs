@@ -4,13 +4,11 @@
 mod support;
 
 use kor::{App, prelude::*};
-use kor_data::{Error as SaveError, Manage, Pending, Record, Tenant, on_enter};
+use kor_data::{Error as SaveError, Manage, Pending, Record, on_enter};
 use kor_data_relational::{Column, Database, Error, Session, Value};
 use p1_staffing::{Agent, Ticket, staffing};
 use std::path::Path;
 use support::Test;
-
-const TENANT: Tenant = Tenant(41);
 
 #[test]
 fn child() -> Test {
@@ -18,7 +16,6 @@ fn child() -> Test {
 }
 
 async fn participant(db: Database, dir: &Path, role: &str) -> Test {
-    let db = db.with_legacy_tenants();
     let db = if role == "create" {
         db.wrap_sessions(|real| FailEnqueue {
             real,
@@ -58,7 +55,6 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
                 outbox.pending().await?,
                 [Pending {
                     name: "notify".into(),
-                    tenant: TENANT,
                     key: ticket.id,
                     revision: 2,
                 }]
@@ -83,7 +79,6 @@ async fn participant(db: Database, dir: &Path, role: &str) -> Test {
         }
         Ok(())
     })
-    .with(TENANT)
     .await?
 }
 

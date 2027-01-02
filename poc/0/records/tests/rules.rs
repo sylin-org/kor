@@ -73,7 +73,8 @@ fn an_operation_captured_before_build_keeps_its_registration_snapshot() {
         Poll::Ready(Ok(()))
     ));
     host.run(|bound: &Rules<Todo>| {
-        assert!(std::ptr::eq(bound, &*Scope::get::<Rules<Todo>>().unwrap()));
+        assert!(bound.is_empty());
+        assert!(Scope::get::<Rules<Todo>>().unwrap().is_empty());
         assert!(rules::<Todo>().unwrap().is_empty());
         assert!(!kor_data::uses_containers::<Todo>().unwrap());
         assert!(!kor_data::retains::<Todo>().unwrap());
@@ -215,12 +216,10 @@ mod contribution {
             .unwrap();
         host.run(|input: &kor_data::Rules<Todo>| {
             let policy = rules::<Todo>().unwrap();
-            assert!(std::ptr::eq(&*policy, &**input));
             assert_eq!(policy.len(), 2);
-            assert!(Arc::ptr_eq(&policy, &rules::<Todo>().unwrap()));
             let mut bad = untitled();
             assert!(!accepts(&bad));
-            assert!(policy.validate(&bad).is_err());
+            assert!(input.validate(&bad).is_err());
             let id = bad.id;
             let mut draft = untitled();
             draft.done = false;
@@ -248,7 +247,7 @@ mod contribution {
             |input: &kor_data::Rules<Todo>, preview: &Arc<Policy<Todo>>| {
                 assert!(preview.is_empty());
                 assert!(input.validate(untitled()).is_err());
-                assert!(std::ptr::eq(&*rules::<Todo>().unwrap(), &**input));
+                assert!(!accepts(&untitled()));
             },
         )
         .unwrap();

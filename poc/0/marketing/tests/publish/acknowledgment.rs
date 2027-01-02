@@ -1,9 +1,7 @@
 use super::*;
-use kor_data::Tenant;
 use kor_data_relational::{Column, Error as SqlError, Session};
 
 pub(super) async fn reconcile(db: Database, root: &Path) -> Test {
-    let tenant = Tenant(29);
     let interrupted = db.clone().wrap_sessions(|real| LoseReply {
         real,
         inserted: false,
@@ -20,7 +18,6 @@ pub(super) async fn reconcile(db: Database, root: &Path) -> Test {
     let campaign = Campaign::new(HEADLINE).in_gallery(PRESS);
     let Err(ReleaseError::Save(refused)) = writer
         .scope(campaign.render_and_save_original(picture))
-        .with(tenant)
         .await?
     else {
         panic!("the campaign lost the commit reply")
@@ -40,19 +37,12 @@ pub(super) async fn reconcile(db: Database, root: &Path) -> Test {
         .named_table::<Artwork>("unconfirmed_artworks")?
         .libraries(|a| a.image.bytes, [(PRESS, press)])?;
     let reader = App::builder().store(works).build()?;
-    assert!(reader.scope(Artwork::find(proposed.id)).await??.is_none());
-    let saved = reader
-        .scope(Artwork::require(proposed.id))
-        .with(tenant)
-        .await??;
+    let saved = reader.scope(Artwork::require(proposed.id)).await??;
     assert_eq!(saved.image.title, proposed.image.title);
     assert_eq!(saved.image.bytes.version(), proposed.image.bytes.version());
     assert_eq!(saved.image.bytes.open().await?, original.open().await?);
     assert_eq!(saved.image.open().await?, pixels(BLUE));
-    let rows = reader
-        .scope(Artwork::records().all())
-        .with(tenant)
-        .await??;
+    let rows = reader.scope(Artwork::records().all()).await??;
     assert_eq!(rows.len(), 1);
     Ok(())
 }
@@ -64,16 +54,15 @@ struct LoseReply {
 
 impl Session for LoseReply {
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
-        let rows = self.real.query(sql, params)?;
-        // Ignore commits that provision the catalog or inventory the library.
-        if sql.starts_with(r#"INSERT INTO "unconfirmed_artworks" "#) {
-            self.inserted = true;
-        }
-        Ok(rows)
+        self.real.query(sql, params)
     }
 
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
         let changed = self.real.execute(sql, params)?;
+        // Ignore commits that provision the catalog or inventory the library.
+        if sql.starts_with(r#"INSERT INTO "unconfirmed_artworks" "#) {
+            self.inserted = true;
+        }
         if self.inserted && sql == "COMMIT" {
             return Err(SqlError::Driver("lost reply after commit"));
         }

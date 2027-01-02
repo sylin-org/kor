@@ -1,6 +1,6 @@
 # Who decides?
 
-Use this page to assign a responsibility in KoR. The [founding laws](../../VISION.md#ten-founding-laws) explain why. These are design requirements. Check the source and provider tests for what Prelude can do today.
+Use this page to assign a responsibility in KoR. The [founding laws](../../VISION.md#founding-laws) explain why. These are design requirements. Check the source and provider tests for what Prelude can do today.
 
 ## Who asked for this behavior?
 
@@ -17,6 +17,8 @@ The author asked to load a ticket, change the subject and save the ticket. The r
 A collaborative editor might allow a replacement only while the last-edit ID still matches what the author saw. That application can define an expected last-edit ID and ask for a conditional write. The condition and change must take effect together. A separate read before an unconditional write would leave a race. A suitable adapter could execute a native conditional write without knowing what a draft is. This is an example of an application requirement. KoR has no settled conditional-write API. The application that never asked for this behavior needs no extra field, read or comparison.
 
 Apply that test whenever a proposal starts with “what if.” A credible failure matters when it violates something the operation promises. A test can demonstrate that failure. The test alone cannot choose the promise.
+
+The rule applies recursively. A [Tenancy contributor](tenancy.md#the-contributor-as-a-consumer) that needs a registry is a Data consumer. Give the registry its own root and owner-supplied settings. A membership lookup must succeed before it can supply customer settings. A bot or scheduler can use the same composition without learning about tiers.
 
 ## What changed?
 

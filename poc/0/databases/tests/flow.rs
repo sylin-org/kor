@@ -154,6 +154,19 @@ impl Session for Measured {
 
     fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64, SqlError> {
         let p = &self.probe;
+        if sql.starts_with(r#"INSERT INTO "packets""#) {
+            if !self.writer {
+                p.writers.fetch_add(1, SeqCst);
+                self.writer = true;
+            }
+            p.inserts.fetch_add(1, SeqCst);
+            let count = self.session.execute(sql, params)?;
+            self.pending += count as usize;
+            if p.stop == Stop::LostRollback && p.commits.load(SeqCst) == 1 {
+                return Err(SqlError::Conflict);
+            }
+            return Ok(count);
+        }
         if sql != "COMMIT" || self.pending == 0 {
             return self.session.execute(sql, params);
         }
@@ -178,23 +191,7 @@ impl Session for Measured {
     }
 
     fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>, SqlError> {
-        // Count managed INSERT ... RETURNING separately from metadata, schema
-        // preparation and the source reader.
-        if !sql.starts_with("INSERT INTO \"packets\"") {
-            return self.session.query(sql, params);
-        }
-        if !self.writer {
-            self.probe.writers.fetch_add(1, SeqCst);
-            self.writer = true;
-        }
-        self.probe.inserts.fetch_add(1, SeqCst);
-        let rows = self.session.query(sql, params)?;
-        self.pending += rows.len();
-        if self.probe.stop == Stop::LostRollback && self.probe.commits.load(SeqCst) == 1 {
-            // SQLite has staged the second group. Fail before returning it.
-            return Err(SqlError::Conflict);
-        }
-        Ok(rows)
+        self.session.query(sql, params)
     }
 
     fn rollback(&mut self) -> Result<(), SqlError> {
@@ -284,7 +281,7 @@ fn copy(
     let version = block_on(sqlite(&home).run(move |s| {
         s.execute(
             "WITH RECURSIVE ids(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM ids WHERE i < ?1)
-            INSERT INTO packets (__kor_revision, id, body) SELECT 1, i, ?2 FROM ids",
+            INSERT INTO packets (id, body) SELECT i, ?2 FROM ids",
             &[Value::I64(count as i64), Value::Text(packet(0).body)],
         )?;
         s.query("SELECT sqlite_version()", &[])
@@ -338,8 +335,7 @@ fn copy(
                 panic!("missing rollback failure: {error:?}")
             };
             assert!(matches!(*cause, Error::Conflict));
-            assert!(matches!(*rollback, Error::Provider(source)
-                if source.downcast_ref::<SqlError>() == Some(&SqlError::Unavailable)));
+            assert!(matches!(*rollback, Error::Unavailable));
             assert_eq!(error.confirmed, expected);
             assert_eq!(error.uncertain, count - expected);
         }

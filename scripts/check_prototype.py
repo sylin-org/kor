@@ -111,11 +111,11 @@ def check_optional_methods_absent(work):
     # Ask rustc which methods disappear without Archive and kor-data/guard.
     probe = work / POC / "records/tests/minimal_records.rs"
     probe.write_text("""#![forbid(unsafe_code)]
-use kor_data::{Record, Records, Tracked};
+use kor_data::{Record, Records};
 
-fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records<T>) {
-    let _ = Tracked::<T>::compare;
-    let _ = a.is_archived();
+fn verbs<T: Record>(a: T, b: T, rows: Records<T>, all: Records<T>) {
+    let _ = T::compare;
+    let _ = T::archived();
     let _ = a.archive();
     let _ = b.restore();
     let _ = rows.archived_only();
@@ -129,7 +129,7 @@ fn verbs<T: Record>(a: Tracked<T>, b: Tracked<T>, rows: Records<T>, all: Records
         )
         errors = [event["message"] for event in map(json.loads, result.stdout.splitlines())
                   if event["reason"] == "compiler-message" and event["message"]["level"] == "error"]
-        methods = {"is_archived", "archive", "restore", "archived_only", "including_archived", "compare"}
+        methods = {"archived", "archive", "restore", "archived_only", "including_archived", "compare"}
         missing = {method for method in methods for error in errors
                    if (error.get("code") or {}).get("code") == "E0599"
                    and f"`{method}`" in error["message"]}
@@ -149,8 +149,8 @@ def mutate(work, mongodb):
             "p1-databases", "transaction", "sqlite", "the scoped save changed the source",
         ),
         (
-            "pillars/kor-data/src/record.rs",
-            "&original.value,", "&self.value,",
+            "families/kor-data-relational/src/write.rs",
+            "retire.execute(session, dialect)?;", "if retire.intent == Intent::Delete { return Err(Error::Conflict); }",
             "p1-databases", "transaction", "sqlite", "could not move an edited letter",
         ),
         (
@@ -177,15 +177,12 @@ def mutate(work, mongodb):
             "if true",
             "p1-relational", "transaction", "sqlite", 'left: ["error", "rollback", "undone", "finally"]',
         ),
-        ("pillars/kor-data/src/record.rs", "stamp.effective().unwrap_or(stamp).route.clone()",
-         "stamp.route.clone()",
-         "p1-partitions", "together", "sqlite", "rollback lost the observed route"),
-        ("pillars/kor-data/src/record.rs", "detached(self.duplicate(), Intent::Create)",
-         "detached(self.duplicate(), Intent::Replace)",
-         "p1-partitions", "drafts", "sqlite", "pair replaced an existing ticket"),
+        ("pillars/kor-data/src/record.rs", "Save::new(self.duplicate(), Intent::Create)",
+         "Save::new(self.duplicate(), Intent::Replace)",
+         "p1-partitions", "drafts", "sqlite", "insert replaced an existing ticket"),
         ("families/kor-data-relational/src/transaction.rs", "let result = work(session.as_mut(), &mut self.parents);",
          "let result = work(session.as_mut(), &mut self.parents); self.parents.clear();",
-         "p1-partitions", "staffing", "sqlite", "group bypassed West's capacity"),
+         "p1-partitions", "staffing", "sqlite", "transaction exceeded West's capacity"),
         ("families/kor-data-relational/src/transaction.rs", "let result = work(session.as_mut(), &mut self.parents);",
          "let result = work(session.as_mut(), &mut self.parents); Parent::check_all(std::mem::take(&mut self.parents), session.as_mut())?;",
          "p1-partitions", "staffing", "sqlite", "checked capacity before releasing the assignment"),
@@ -200,11 +197,11 @@ def mutate(work, mongodb):
          "p1-partitions", "shared_capacity", "sqlite", "sharing erased the agent's own scope"),
         ("families/kor-data-relational/src/limit.rs", "if !self.shared {", "if true {",
          "p1-partitions", "shared_capacity", "sqlite", "used a branch-local count for a shared parent"),
-        ("families/kor-data-relational/src/limit.rs", "return Ok(Some(params[self.key].clone()));",
-         "return Ok(None);", "p1-partitions", "catalogue", "sqlite", "removed a shared country in use"),
+        ("families/kor-data-relational/src/limit.rs", "params.last().cloned().map(Some).ok_or(Error::InvalidValue)",
+         "Ok(None)", "p1-partitions", "catalogue", "sqlite", "removed a shared country in use"),
         ("pillars/kor-data/src/record/comparison.rs",
-         ".under(permit)\n            .ask(&question)",
-         ".under(&Permit::unrestricted())\n            .ask(&question)",
+         "from_ref(value).under(permit).ask(&question)",
+         "from_ref(value).under(&Permit::unrestricted()).ask(&question)",
          "p1-relational", "comparison", "sqlite", "proposal ignored membership"),
         ("pillars/kor-data/src/record/comparison.rs", "let read = T::records().under(permit)",
          "let full = Permit::unrestricted(); let read = T::records().under(&full)",
@@ -214,11 +211,11 @@ def mutate(work, mongodb):
         ("pillars/kor-data/src/record/comparison.rs",
          "!current::<T>().is_ok_and(|now| now.same_binding(&original))", "false",
          "p1-relational", "comparison", "sqlite", "delivered after a move"),
-        ("pillars/kor-data/src/record.rs", "!s.same_binding(&pinned)", "false",
+        ("pillars/kor-data/src/record.rs", "!selected.same_binding(&p)", "false",
          "p1-relational", "comparison", "sqlite", "comparison opened a different address"),
         ("families/kor-data-relational/src/write.rs",
-         "self.params[layout.offset() - 1] = Value::I64(seed);",
-         "self.params[layout.offset() - 1] = Value::I64(1);",
+         "self.params.push(Value::I64(seed));",
+         "self.params.push(Value::I64(1));",
          "p1-relational", "lifetimes", "sqlite", "reused a revision after deletion"),
         ("families/kor-data-relational/src/contract.rs",
          "observed.checked_add(2)", "observed.checked_add(1)",
@@ -230,25 +227,26 @@ def mutate(work, mongodb):
         ("families/kor-data-relational/src/reaction.rs", "(None, true) => vec![false; was.len()],",
          "(None, true) => was.clone(),", "p1-relational", "ongoing", "sqlite",
          "a deletion missed its exit or left current work behind"),
-        ("pillars/kor-data/src/retention.rs",
-         "Intent::Delete(n) if check.is_some() => Intent::Archive(n),", "",
+        ("families/kor-data-relational/src/write.rs",
+         'format!("UPDATE {table} SET {archived} = TRUE WHERE {key} AND NOT {archived}")',
+         'format!("DELETE FROM {table} WHERE {key}")',
          "p1-partitions", "archive", "sqlite", "delete bypassed retention"),
-        ("pillars/kor-data/src/container.rs", "shape.add_path()?;", "",
+        ("pillars/kor-data/src/container.rs", "partition.add_path()?;", "",
          "p1-databases", "containers", "sqlite", "verified base instead of archive"),
         ("families/kor-data-relational/src/limit.rs", "coordinate(quote(&column.name), None);", "",
          "p1-partitions", "audit_scope", "sqlite", "merged distinct business scopes"),
         ("families/kor-data-relational/src/write.rs", "None if actual == self.description =>",
          "None if actual == self.description || !self.description.is_empty() =>",
-         "p1-partitions", "archive_bindings", "sqlite", "group accepted an obsolete writer"),
+         "p1-partitions", "archive_bindings", "sqlite", "transaction used a superseded writer contract"),
         ("families/kor-data-relational/src/handoff/fence.rs", "if entries.len() != bindings.len() {",
          "if false && entries.len() != bindings.len() {", "p1-partitions", "managed_handoff", "sqlite",
          "retired a catalog without its archive partition"),
-        ("families/kor-data-relational/src/ownership.rs", "if actual == expected",
-         "if !actual.is_empty()", "p1-databases", "containers", "sqlite",
-         "another owner read the dedicated database"),
+        ("pillars/kor-data/src/route.rs", "setting.value.as_ref().clone()", 'setting.value.as_ref().as_ref().map(|_| Store::named("east"))',
+         "p1-databases", "source", "explicit_store_overrides_session_and_session_overrides_deployment",
+         "session did not replace deployment"),
         ("families/kor-data-relational/src/mapping.rs", "if partition.is_split(axis)",
          "if false && partition.is_split(axis)", "p1-databases", "containers", "sqlite",
-         "split a tenant-wide unique key across branches"),
+         "split an account-wide unique key across branches"),
         ("pillars/kor-data/src/databases/catalog.rs", "model.source(&instance, &shape)?.prepare().await?;", "",
          "p1-databases", "choice", "prepare_one_location_without_writing_a_record",
          "preparation did not create the requested mapping"),
@@ -259,48 +257,41 @@ def mutate(work, mongodb):
         ("pillars/kor-data/src/databases.rs", "let _ = self.ready.set(lease);",
          "drop(lease);", "p1-databases", "choice", "concurrent_first_uses_provision_once_for_the_binding",
          "recreated missing storage after first use"),
-        ("pillars/kor-data/src/record.rs", "return Err(Error::UnsavedChanges);",
-         "return Err(Error::Conflict);", "p1-partitions", "archive", "sqlite",
-         "Error::UnsavedChanges"),
         ("families/kor-data-relational/src/limit.rs", "retention.attach(&mut c);", "",
          "p1-partitions", "archive_capacity", "sqlite", "separate writer accepted an archived parent"),
-        ("pillars/kor-data/src/provider/managed.rs", "relation.push_mandatory_scope(&active);",
-         "let _ = active;", "p1-partitions", "archive", "sqlite", "Unsupported"),
-        ("families/kor-data-relational/src/write.rs", "AND _old.{revision} < {}{live}",
-         "AND _old.{revision} < {}", "p1-partitions", "archive", "sqlite", "upsert wrote a retained record"),
+        ("families/kor-data-relational/src/execute.rs",
+         'Some(Rows::Live) => format!(" WHERE NOT {}", quote(crate::mapping::ARCHIVED)),',
+         'Some(Rows::Live) => String::new(),', "p1-partitions", "archive", "sqlite",
+         "archive leaked into a live lookup"),
+        ("families/kor-data-relational/src/write.rs",  'insert.push_str(&format!(" WHERE NOT _old.{archived}"));',
+         "", "p1-partitions", "archive", "sqlite", "saving an archived key should conflict"),
         ("families/kor-data-relational/src/limit.rs", "if retention.children {",
          "if false && retention.children {", "p1-partitions", "archive_capacity", "sqlite", "over_limit"),
-        ("pillars/kor-data/src/record.rs", "!Arc::ptr_eq(&old.source, &source)", "false",
-         "p1-partitions", "choices", "sqlite", "same partition let B take A's edit"),
         # Only projections go to the wrong store. Retain the original SQL
         # partition, so an ordinary key lookup and even the branch are correct.
         ("pillars/kor-data/src/record.rs", "let visible = request.visible.as_ref();",
          """let visible = request.visible.as_ref();
-            let source = if !tracked && matches!(question.plan().reduction(), linqr::question::Reduction::Rows)
-                && partition.get("branch") == Some("East") {
-                let mut wrong = partition.clone();
-                for (key, value) in Arc::make_mut(&mut wrong.facts) {
-                    if *key == "branch" { *value = "West".into(); }
-                }
-                Scope::get::<Sources<T>>().unwrap().select(&mut wrong).unwrap().0
-            } else { source };""",
+            let mut origin = origin;
+            if !whole && matches!(question.plan().reduction(), linqr::question::Reduction::Rows)
+                && origin.partition.get("branch") == Some("East") {
+                origin.source = Scope::current().unwrap().with(crate::Store::named("west"))
+                    .enter(|| current::<T>().unwrap().source);
+            }""",
          "p1-partitions", "routes", "sqlite", "projection used another store"),
         ("families/kor-data-relational/src/transaction.rs", "!Arc::ptr_eq(&self.open, &owner.db.open)",
          "self.dialect() != owner.db.dialect()",
          "p1-partitions", "together", "sqlite", "accepted two transaction owners"),
-        ("pillars/kor-data/src/route.rs", "if store != other", "if false && store != other",
-         "p1-partitions", "routes", "sqlite", "Err(Error::StoreDenied)"),
-        ("families/kor-data-relational/src/mapping.rs", "&& key.len() == offset - 1 + extra.len()", "",
+        ("pillars/kor-data/src/route.rs", "Some((*name).clone())", 'Some(Store::named("west"))',
+         "p1-databases","source","explicit_store_overrides_session_and_session_overrides_deployment","operation did not replace session"),
+        ("families/kor-data-relational/src/mapping.rs", "&& key.len() == extra.len()", "",
          "p1-partitions", "unique", "sqlite", "lost unique key"),
         ("pillars/kor-data/src/provider.rs", "if !partition.keys.is_empty() ||", "if false && !partition.keys.is_empty() ||",
          "p2-placement", "placement", "restart", "verify exited with"),
         ("families/kor-data-relational/src/execute.rs", "TerminalDemand::Count => vec![ValueType::of(ValueKind::U64, false)]",
          "TerminalDemand::Count => Vec::new()", "p1-relational", "count", "sqlite", "Error: Decode"),
         ("families/kor-data-relational/src/execute.rs", ".zip(keys)",
-         ".zip(keys).filter(|_| tracked || matches!(plan.demand, TerminalDemand::Count))",
+         ".zip(keys).filter(|_| whole || matches!(plan.demand, TerminalDemand::Count))",
          "p1-partitions", "branches", "sqlite", "scoped projection"),
-        ("pillars/kor-data/src/record.rs", "old.partition != partition", "old.partition.tenant != partition.tenant",
-         "p1-partitions", "branches", "sqlite", "Err(Error::RouteChanged)"),
         ("families/kor-data-relational/src/limit.rs", "p.{key} = g.holder{join}", "p.{key} = g.holder",
          "p1-partitions", "staffing", "sqlite", "borrowed a parent from East"),
         ("poc/0/library/src/lib.rs", "let address = (binding.namespace)().map_err(Error::Scope)?;",
@@ -325,18 +316,12 @@ def mutate(work, mongodb):
          "T::protection(path).map(|_| marked)",
          "p1-domain", "embedded", "protection_follows_declared_names_through_optional_values",
          'Article::is_protected(&["draft", "text"])'),
-        ("pillars/kor-data/src/record.rs", "T::KEY_FIELDS.iter().enumerate().all(|(position, field)|",
-         "T::KEY_FIELDS.iter().take(1).enumerate().all(|(position, field)|",
-         "p1-relational", "batch", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/record.rs", "policy.validate(value)",
          "linqr::policy::Policy::<T>::new().validate(value)",
          "p1-relational", "records", "sqlite", "accepted an untitled completed Todo"),
-        ("pillars/kor-data/src/lib.rs", ".require::<Rules<T>>()", "",
+        ("pillars/kor-data/src/lib.rs", ".context_from::<Rules<T>>()", "",
          "p1-records", "rules", "an_unrelated_factory_cannot_make_the_assembled_rules_ambiguous",
          "an ambiguous Rules input escaped startup"),
-        ("pillars/kor-data/src/record.rs", "T::KEY_FIELDS.iter().enumerate().all(|(position, field)|",
-         "T::KEY_FIELDS.iter().take(0).enumerate().all(|(position, field)|",
-         "p1-relational", "records", "sqlite", "Error::KeyChanged"),
         ("pillars/kor-data/src/provider/managed.rs",
          "if let Some(visible) = visible {", "if let Some(visible) = visible.filter(|_| false) {",
          "p1-relational", "permit", "sqlite", "Unsupported"),
@@ -381,9 +366,9 @@ def mutate(work, mongodb):
             "mongodb_projects_only_the_draft_field_an_editor_may_read", "GuardedError::Denied",
         ))
         cases.append((
-            "adapters/kor-data-mongodb/src/write.rs", 'filter.insert("left.revision", revision);',
-            "let _ = revision;", "p1-document", "records",
-            "reopened_records_keep_their_scope_and_revision", "stale.save().await, Err(Error::Conflict)",
+            "adapters/kor-data-mongodb/src/write.rs", "if intent == Intent::Create {",
+            "if false {", "p1-document", "records",
+            "reopened_records_keep_their_scope_and_refuse_duplicate_inserts", "insert replaced an occupied key",
         ))
     for name, before, after, package, suite, case, failure in cases:
         file = work / name
@@ -408,6 +393,8 @@ def check(work, args):
     pg_only = ("--no-default-features", "--features", "postgres")
     pg_storage = ("--no-default-features", "--features", "postgres,storage")
     check_tree(work, "kor-media", forbidden=("kor", "kor-data", "linqr", *sql, *mongo))
+    check_tree(work, "p1-checklist", required=sqlite,
+               forbidden=("p1-allocation", "p3-registry", "p3-rehearsal", *postgres, *mongo, *storage))
     check_tree(work, "p1-databases", required=sqlite, forbidden=(*postgres, *mongo, *storage))
     check_tree(work, "p1-databases", "--features", "private-postgres", required=(*sqlite, *postgres))
     check_tree(work, "p1-domain", required=("kor", "linqr"),
@@ -428,7 +415,7 @@ def check(work, args):
         check_tree(work, package, *pg_only, required=postgres, forbidden=(*sqlite, *mongo, *storage))
     check_tree(work, "p2-placement", *pg_storage, required=(*postgres, *storage), forbidden=(*sqlite, *mongo))
     test(work, "kor-media", "--test", "thumbnail")
-    for package in ("p1-domain", "p1-completion", "p1-staffing", "p1-records", "p1-questions",
+    for package in ("p1-domain", "p1-checklist", "p1-completion", "p1-records", "p1-questions",
                     "p1-relational", "p2-storage", "p2-placement"):
         test(work, package)
     # Separate invocations keep native-copy and file placement from leaking across proofs.
@@ -466,7 +453,7 @@ if __name__ == "__main__":
     parser.add_argument("--mongodb", action="store_true", help="repeat against disposable MongoDB")
     parser.add_argument("--mutate", action="store_true", help="require each deliberate break to fail")
     args = parser.parse_args()
-    target = ROOT / "target"
+    target = Path(os.environ.get("KOR_CHECK_ROOT", ROOT / "target")).resolve()
     target.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="prototype-", dir=target) as directory:
         os.environ["CARGO_NET_OFFLINE"] = "true"

@@ -24,7 +24,7 @@ let created = Todo::query(|t| t.completed)
     .await?;
 ```
 
-The operations begin when polled. A choice belongs to the verb immediately before it. The read and write both inherit the enclosing scope. Use `partition("year")` to append, `partition("year").replace()` to replace and `unpartitioned()` to clear the path. Choosing a store twice for one verb fails. A required placement can refuse a choice. A single refused save returns the proposal.
+The operations begin when polled. A choice belongs to the verb immediately before it. The read and write both inherit the enclosing scope. Use `partition("year")` to append, `partition("year").replace()` to replace and `unpartitioned()` to clear the path. Choosing a store twice for one verb fails. A single refused save returns the proposal.
 
 With the `store` feature, awaiting `Todo::all()` collects a vector. Composing a write lets the destination choose bounded groups when the source permits read-ahead. Success counts confirmed inputs, including repeated keys. The source remains intact. [ADR-021](../../docs/architecture/execution.md) leaves commit boundaries open. No cross-store transaction is implied.
 
@@ -38,24 +38,31 @@ For a collection use `kor_data::records(items).insert().with(cold).await?`. For 
 
 ## Recheck a retained answer
 
-With `store`, a consumer can separate a whole-record query with `into_parts()`, retain the question and call `source.clone().ask(&question)` again with the same sealed restrictions. Capture `let check = source.binding_check()?` first. Call `check()?` when resuming and before delivering results. This checks the current source, partition and retention grant. The [search contributor](../../poc/0/search/src/lib.rs) also checks the audience and reads eligible rows again after inference. A binding check alone cannot confirm row visibility or freshness.
+With `store`, import `kor_data::WithinSelection` and keep the query bound to its source.
+
+```rust,ignore
+let titles = Todo::plan().select(|t| t.title);
+let (rows, check) = selection.read_checked(&titles).await?;
+// After a suspension, recheck before using or disclosing these rows.
+check()?;
+```
+
+This checks the current binding, retention grant and applicable column permissions. The [search contributor](../../poc/0/search/src/lib.rs) reopens winning keys within the original selection to check row eligibility and compare ranking inputs. A binding check alone cannot confirm row visibility or freshness.
 
 ## Use the database I added
 
-The [intended first save](../../docs/guides/support.md#save-a-todo) needs only the model and a save in the application scope. With SQLite as the single installed adapter, the design lets the adapter prepare a local database by convention.
+The [first save](../../poc/0/databases/tests/isolation.rs) creates `<binary>.sqlite` in the working directory when SQLite supplies the default and the host has no configured locations.
 
-**Prelude host example.** Put `kor-data` and the adapter in the application's direct dependencies. Enable `entity` and `discovery` on `kor`. The [outside application](../../poc/0/databases/README.md) supplies a location and gives the host permission to create missing tables.
+**Prelude host example.** Put `kor-data` and the adapter in the application’s direct dependencies. Enable `entity` and `discovery` on `kor`. The host still identifies its managed models.
 
 ```rust,ignore
 use kor::prelude::*;
-use kor_data::{Database, Record, manage};
+use kor_data::{Record, manage};
 
 #[entity]
 struct Todo { title: String }
 
-let app = kor::app!(using = [manage::<Todo>()])?
-    .with(Database::new("sqlite", "todos.sqlite").create_if_missing())
-    .build()?;
+let app = kor::app!(using = [manage::<Todo>()])?.build()?;
 
 let todo = new!(Todo { title: "Ship it".into() });
 let saved = app.scope(todo.save()).await??;
@@ -63,9 +70,11 @@ let saved = app.scope(todo.save()).await??;
 
 A provider describes how to use a location. Adding it alone opens no connection. A PostgreSQL location takes a connection string. [MongoDB](../../poc/0/document/tests/discovery.rs) takes a URI and `.database("owner")`. Use `.named(Store::named("home"))` to identify a location. Otherwise the name is the provider ID. Omit `.create_if_missing()` to require an existing managed schema. Concurrent first uses share provisioning. Subsequent writes still check the installed contract.
 
-[Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. Required placement takes precedence. A conflicting scope fails. Otherwise an explicit scope wins over a contextual preference, `manage::<Todo>().prefer(home)`, then `.default_store(home)` on the host. For an open choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Automatic selection skips dedicated locations belonging to another scope. Repeating a model preference or a placement rule fails at startup.
+For an [explicit host](../../poc/0/databases/README.md#install-the-adapters-explicitly), bundle the providers once with `let providers = kor_data::adapters(sqlite).and(postgres)`. Call `model.accept(&providers)` once per model while Rust still knows the provider types. Install `Module::from(providers)` once on `App::builder()`. It includes Data. Each `model.install(builder)` then uses the same assembly and location checks as Cargo discovery.
 
-An owner can inspect `app.run(Databases::providers)?` and `app.run(Databases::stores)?`, then [add a location, set a default or retire a name](../../poc/0/databases/tests/choice.rs). Use `Store::new(name)` for names read at runtime. An operation holds its selected binding through completion. A retired name stays unavailable in that host, even if it was the default. A later save uses the destination selected for that save. The owner supplies any required placement.
+[Two available providers](../../poc/0/databases/tests/providers.rs) can serve the same model. A named request wins. Otherwise Data reads `data.database.store`, then considers the model preference and the host default. With no applicable choice, higher provider priority wins, then the lexically smaller ID. PostgreSQL declares 20. MongoDB and SQLite declare 10. Several locations of the winning kind need a choice. Data elects a default at startup. Adding a location at runtime preserves that choice until the owner selects a different default.
+
+An owner can inspect `app.run(Databases::providers)?` and `app.run(Databases::stores)?`, then [add a location, set a default or retire a name](../../poc/0/databases/tests/choice.rs). Use `Store::new(name)` for names read at runtime. An operation holds its selected binding through completion. A retired name stays unavailable in that host, even if it was the default. A later save uses the destination selected for that save.
 
 ## Contribute a destination or a name
 
@@ -73,24 +82,23 @@ The [independent allocation crate](../../poc/0/allocation/README.md) checks a co
 
 ```rust
 use kor::Module;
-use kor_data::{Store, prefix, source};
+use kor_data::{DATABASE, Store, prefix};
 
 struct Allocation {
     store: Store,
-    slug: Option<String>,
+    storage_prefix: Option<String>,
 }
 
 impl Allocation {
-    fn source(&self) -> &Store { &self.store }
-    fn prefix(&self) -> Option<&str> { self.slug.as_deref() }
+    fn prefix(&self) -> Option<&str> { self.storage_prefix.as_deref() }
 }
 
 let tenancy = Module::new()
-    .with(source(Allocation::source))
-    .with(prefix(999, Allocation::prefix));
+    .with(DATABASE.from(|a: &Allocation| Some(a.store.clone())))
+    .with(prefix(Allocation::prefix));
 ```
 
-Install the module once. A request enters with `app.scope(work).with(allocation)`. The store names a configured provider and connection, or a named binding. No credentials belong in a name particle. A required allocation must agree with explicit store requests, mandatory placement and the target of an administrative operation. A missing assignment, unavailable store or disagreement fails. Fixed bindings do their own routing. A prefix still applies to every managed model of the host. Keep an independent control plane outside the customer host.
+Install the module once. A session enters with `app.scope(work).with(allocation)`. With no allocation the ordinary host choices remain. The [same setting](../../poc/0/databases/tests/source.rs) accepts a store name from deployment or a session. A host pin freezes the setting. An explicit operation or catalog address chooses a location directly. A missing selected store is an error. The solution controls admission and holds credentials. Fixed unnamed bindings keep their own routing.
 
 On a model, `#[linqr(note("kor.data", "name", "data.schedule.todo"))]` supplies a portable name made of lowercase words, digits and internal underscores separated into segments by dots. A relational family uses the final segment. A document family keeps the namespace. Existing native table and collection overrides stay fixed and refuse additional name parts. Models without a new name or effective contribution keep the existing partition encoding.
 
@@ -98,14 +106,32 @@ In the [SQLite](../../poc/0/databases/tests/resources.rs) and [MongoDB](../../po
 
 | Allocation | Table | Collection |
 |---|---|---|
-| Shared with prefix `companya` | `companya_todo_cold_storage` | `companya#data.schedule.todo#cold_storage` |
+| Shared with prefix `a1` | `a1_todo_cold_storage` | `a1#data.schedule.todo#cold_storage` |
 | Dedicated, no prefix | `todo_cold_storage` | `data.schedule.todo#cold_storage` |
 
-Prefix and suffix contributions are ordered independently by descending priority. Duplicate priorities on a side are ambiguous even when a reader might return `None`. A single partition follows the model. A contributed suffix uses a doubled separator to distinguish it from that path. Nested paths, noncanonical values and ambiguous boundaries use the tagged encoding. The relational family checks its shared 63-byte limit after rendering. The owner supplies unique stable slugs. Never lowercase arbitrary identities and assume they remain distinct.
+Each side has a position next to the model or path and an optional outer position. Use `prefix(read).outer()` or `suffix(read).outer()` for the latter. Repeating a position fails assembly even if a reader might return `None`. A single partition follows the model. A contributed suffix uses a doubled separator to distinguish it from that path. Nested paths, noncanonical values and ambiguous boundaries use the tagged encoding. The relational family checks its shared 63-byte limit after rendering. The owner supplies stable, unique allocation handles. Never lowercase arbitrary identities and assume they remain distinct.
 
 Use `kor_data::resource::<Todo>()?` inside the operation for a configured model. This resolves the binding without opening a connection or creating storage. Inspect its store, provider, optional physical name and partition. For each `partition.name_parts()` entry, `app.capabilities()[part.id]` identifies the actual declaration. Keep scope values and customer identifiers private when displaying an explanation. A later call can reuse the same physical binding and explain a different current contributor. The [independent checks](../../poc/0/databases/tests/particles.rs) exercise both.
 
-Name collision checks compare mappings previously bound on the same configured instance, including administration. They do not establish exclusive ownership across separately configured aliases, processes or deployments. Removing the module leaves existing rows in place and can make them unreachable. Restore the authorized configuration to use its assets again. Transfer them only if the owner wants them in another environment. [Isolation after removal](../../docs/plans/operations.md#5-prove-isolation-and-explicit-removal) remains to be demonstrated across deployments.
+Name collision checks cover previously bound mappings on one instance. The host controls access across aliases and processes. [Removing a contributor](../../docs/architecture/configuration.md) restores ordinary choices. It leaves stored records untouched.
+
+## Inspect an operation before it runs
+
+```rust,ignore
+let save = todo.save().with(partition("cold"));
+let choice = save.explain()?;
+let saved = save.await?;
+
+let open = Todo::query(|t| !t.done);
+let read = open.explain()?;
+let rows = open.all().await?;
+```
+
+[Inspection](../../poc/0/databases/tests/particles.rs) borrows the operation. A save checks its proposal. A managed query checks capture and resolves the same source and retention as execution. A lookup with no keys has no destination to explain. For a copy, inspect the read before chaining the write. The batch write explains the destination without pulling its input.
+
+A configured resource identifies the store, the optional contributor that required it, and the effective name. The explanation includes the model rule count and names of declared durable reactions. A direct provider can keep its native details private. Debug output omits the physical names and input values. A separate permission wrapper can limit inspection. KoR never unwraps a restricted source to explain it.
+
+No driver is opened and nothing is reserved. Native support, availability, commit and the actual rows remain unknown. Awaiting repeats the checks in the current scope. Project and store readers reuse the decision for the same fact. Use `prefix(read).live()` if the reader samples a changing value.
 
 ## Make storage available
 
@@ -164,7 +190,7 @@ The manual `Entity` implementation above is for a pre-existing keyed LinqR type.
 
 `manage` starts with `T::model_policy()?` and folds in visible policy values when the application builds. Supply the value with `.with(quantities)`. A constructor that could produce a policy at runtime stays idle. LinqR rejects duplicate codes and predicates at composition. A model with no declarations and no contributed rules starts with an empty policy. [Two hosts](../../poc/0/records/tests/model.rs) can give the same model different additional checks. Forgetting to manage the type returns an error when its rules are requested.
 
-The declaration belongs to one application. An operation uses the policy of the host that owns its running scope. The same allocation can be borrowed by a constructor as `&kor_data::Rules<Order>`. A separate `Arc<Policy<Order>>` supplied for a preview stays independent. A builder that has yet to produce an application cannot supply a checked policy.
+The declaration belongs to one application. An operation uses the policy of the host that owns its running scope. A constructor can borrow the same rules as `&kor_data::Rules<Order>`. A separate `Arc<Policy<Order>>` supplied for a preview stays independent. A builder that has yet to produce an application cannot supply a checked policy.
 
 ## Read and edit a record
 
@@ -184,6 +210,8 @@ async fn restock(id: i64) -> Result<(), kor_data::Error> {
     Ok(())
 }
 ```
+
+Use `Order::find(id).await?` when a missing order is expected. It returns `None` if no visible order has that key. `Order::require(id).await?` reports `Error::NotFound` in the same situation. Both propagate read failures. A configured store that cannot open can report `Error::Unavailable`. A name with no configured binding gives `Error::UnknownStore`.
 
 The same methods work on a new order and one returned by a query. For example, the warehouse accepts a new order only once, then saves a correction.
 
@@ -215,6 +243,8 @@ To find tickets at the user's branch, [store a branch field](../../poc/0/relatio
 
 A deployment may separately require isolation. A [Prelude experiment](../../poc/0/branches/src/lib.rs) resolves a confirmed account and branch membership for the selected models. The [same contributor](../../poc/0/partitions/README.md) chooses a directory for attachment names. This example wires the mapping per model. In the [Tenancy design](../../docs/architecture/tenancy.md), a solution contributor supplies the session’s choices from a control plane. Ordinary applications need no tenancy setup.
 
+Data no longer supplies an implicit numeric tenant or a default tenant of zero. A contributor chooses the required keys. Existing stores with the former numeric key layout need an explicit migration before use.
+
 `Ticket::query(|t| t.needs_attention()).count().await?` sends a count to the store. The [SQL test](../../poc/0/relational/tests/count.rs) checks a window, distinct values and zero matches. Full records, projections, counts, batched lookups and writes use the current partition.
 
 Store authors receive a [`Partition`](src/container.rs). `get` exposes the resolved facts and `keys` lists the fields still needed for isolation. A shared binding receives the layout without the first caller’s values. Each read receives its own `ReadScope` with the partition, any row restriction and any retention choice. The write proposal supplies the partition for that operation. See [relational mapping](../../families/kor-data-relational/README.md#scope-a-table) and [document limits](../../families/kor-data-document/README.md).
@@ -240,9 +270,9 @@ The current move requests both a destination insert and a source removal. The [S
 
 In the [design](../../docs/architecture/ownership.md#follow-the-same-choice-all-the-way-down), the framework resolves table, collection and index names from contributions. A provider applies its native identifier rules and limits. A partition choice alone grants no access.
 
-The [Prelude placement test](../../poc/0/databases/tests/containers.rs) exercises shared and dedicated locations. Its `Container::by_key` can put a required coordinate in the container name. `Container::suffix` adds a component while keeping the coordinate in the row. Both currently use a per-model mapping. The [vector prototype](../../families/kor-data-vector/README.md) still bypasses that naming path.
+The [Prelude placement test](../../poc/0/databases/tests/containers.rs) exercises shared and dedicated locations. Its `Container::by_key` can put a required coordinate in the container name. `Container::suffix` adds a component while keeping the coordinate in the row. Both currently use a per-model mapping. The [search contributor](../../poc/0/search/src/index.rs) uses the effective name when requesting a vector index and refuses undischarged row coordinates.
 
-Selecting a resource alone never removes a field. A [dedicated SQL database](../../families/kor-data-relational/README.md#assign-an-empty-database) needs evidence stored separately from its connection settings. MongoDB lacks that ownership check. Its [partition tests](../../poc/0/document/tests/partitions.rs) still need updates.
+Selecting a database leaves declared fields intact. Only a contributor that needs row separation declares a discriminator. [SQL](../../families/kor-data-relational/README.md#choose-a-database) and [MongoDB](../../poc/0/document/tests/partitions.rs) also support separation by name.
 
 ## Give a model a recycle bin
 
@@ -266,7 +296,8 @@ The [provider](src/provider.rs) receives the membership requirement on reads and
 The application saves in its current scope. The following setup belongs to the host in a [partition experiment](../../poc/0/partitions/README.md#choose-the-database). Its contributor uses the label `branch` for an independent storage partition and chooses from two named stores. A ticket’s business area is an ordinary field. Changing it does not select a database.
 
 ```rust,ignore
-use kor_data::{Manage, Placement, Store, Stores};
+use kor_data::{DATABASE, Manage, Store, Stores};
+use p1_branches::Membership;
 
 const LOCAL: Store = Store::named("local");
 const REMOTE: Store = Store::named("remote");
@@ -274,22 +305,19 @@ const REMOTE: Store = Store::named("remote");
 let tickets = Stores::new()
     .at(LOCAL, local.clone())
     .at(REMOTE, remote.clone())
-    .place(|p| match p.get("branch") {
-        Some("West") => Placement::Require(REMOTE),
-        Some("East") => Placement::Prefer(LOCAL),
-        _ => Placement::Deny,
-    });
+    .prefer(LOCAL);
 let app = App::builder()
     .with(branches::<Ticket>())
+    .with(DATABASE.from(|m: &Membership| (m.branch() == "West").then_some(REMOTE)))
     .stores(tickets)
     .build()?;
 ```
 
 The shared tables here are `Arc<Table<Ticket>>`. The host provisions each one with `app.scope(table.ensure_managed()).await??`. The contributor chooses among these bindings when a request runs.
 
-- Supply `.default_store(LOCAL)` on the host or `.prefer(REMOTE)` on a model. The model wins. A single named binding supplies its own default. Duplicate names, conflicting defaults and missing fixed choices fail at build. A callback may supply the only decision. Returning `Placement::Default` without an applicable fallback then fails at execution.
-- `place` runs against the resolved partition. `Prefer` overrides the default. Choose explicitly with `app.scope(work).with(REMOTE)` or, inside the application, `REMOTE.scope(work).await??`. An explicit choice wins over a preference. `Require` accepts only that store. `Deny` refuses the operation. Supply only a choice the application intends to grant. A name is no proof of authority.
-- An explicit choice applies to **every record operation** in its scope. A fixed unnamed binding cannot satisfy a name. An unknown store, denied placement or write to a `.read_only(...)` binding fails without fallback. A [single set](../../poc/0/partitions/tests/choices.rs) can offer both read-only and writable stores.
+- Supply `.default_store(LOCAL)` on the host or `.prefer(REMOTE)` on a model. The model wins. A single named binding supplies its own default. Duplicate names, conflicting defaults and missing fixed choices fail at build. Ambiguity after considering scope fails at use.
+- Choose explicitly with `app.scope(work).with(REMOTE)` or, inside the application, `REMOTE.scope(work).await??`. The explicit request takes precedence over the setting. Admission belongs to the solution.
+- An explicit choice applies to **every record operation** in its scope. A fixed unnamed binding cannot satisfy a name. An unknown store or write to a `.read_only(...)` binding fails without fallback. A [single set](../../poc/0/partitions/tests/choices.rs) can offer both read-only and writable stores.
 - Changing stores affects subsequent operations. Existing rows stay in place. A [partition](#choose-a-partition) can select another container within a store. The [placement of a blob](../../poc/0/placement/README.md) is a separate choice.
 
 ## Delete the record I read
@@ -309,7 +337,7 @@ async fn cancel(id: i64) -> Result<(), Box<dyn std::error::Error>> {
 
 `delete` consumes the value and requests removal by key in the current scope. A refusal returns the value in `error.proposal`. With [retention](../../poc/0/archive/README.md) the record stays available for restoration. Use `archive` when you want that behavior explicitly and need the value back.
 
-SQLite and PostgreSQL currently compare the supplied fields on removal and permit [key reuse](../../poc/0/relational/tests/lifetimes.rs). An older Rust value with the same key can still be saved. A matching value says nothing about intervening writes. The current document and owned-content bindings refuse permanent deletion.
+SQLite, PostgreSQL and MongoDB use the full key, including [composite keys](../../poc/0/records/src/lib.rs). The receiver supplies the key. No prior read is required. The owned-content binding refuses permanent deletion.
 
 ## Save edits together
 
@@ -479,7 +507,7 @@ Providers that support named placements implement `Write::destination` and honor
 
 `Order::find_many([7, 2, 7, 4]).await?` gives one `Option<Order>` per position. Missing and hidden rows both yield `None`. Each copy of order 7 is independent in memory. Saving either writes to the same key when the scope is unchanged.
 
-A caller can use `Order::find_many(keys).under(&permit).await?` to check the whole question, including use of each key column as a filter. An empty request does no work. An implementation can split a large request only if all parts share one snapshot. The [composite key checks](../../poc/0/relational/tests/batch.rs) include borrowed strings, duplicates and a hidden translation.
+A caller can use `Order::find_many(keys).under(&permit).await?` to check the whole question, including use of each key column as a filter. An empty plain lookup needs no host. An empty bound lookup still checks its scope, membership and applicable grants without opening the store. An implementation can split a large request only if all parts share one snapshot. Use `Order::find_many(keys).within(query).await?` to preserve a whole-record selection. Keys narrow the result after its ordering, offset and limit. Missing winners leave empty slots and repeated keys retain their positions. Data checks the binding before releasing results. The [bound-selection tests](../../poc/0/relational/tests/selection.rs) cover grants, windows and transaction enlistment. The [composite key checks](../../poc/0/relational/tests/batch.rs) include borrowed strings, duplicates and a hidden translation.
 
 ## Restrict a read
 
@@ -548,12 +576,32 @@ The same choice on a [count limit](../../poc/0/partitions/tests/shared_capacity.
 
 ## Request work when a record changes
 
+`manage::<Todo>()` assembles visible [reaction declarations](src/reaction.rs) from the host and its modules. An independent contributor can reuse a saved LinqR rule and leave the choice of database to the host.
+
 ```rust,ignore
-let remind = on_enter("reminder", Todo::pending());
-let complete = on_exit("completed", Todo::pending());
+use kor::Module;
+use kor_data::{Database, Databases, Store, manage, on_enter, on_exit};
+
+let reminders = Module::new()
+    .with(on_enter("reminder", Todo::pending()))
+    .with(on_exit("completed", Todo::pending()));
+let app = kor::app!(using = [manage::<Todo>()])?
+    .with(reminders)
+    .with(Database::new("sqlite", "todos.sqlite").create_if_missing())
+    .build()?;
 ```
 
-[Declare a reaction](src/reaction.rs) wherever the application decides what work is required. The name identifies one recipient on this model. Reuse a saved LinqR rule. A new pending Todo generates a reminder. Renaming it generates nothing. Finishing it generates a completion request. Reopening it generates a new reminder.
+A new pending Todo generates a reminder. Renaming it generates nothing. Finishing it generates a completion request. Reopening it generates a new reminder. Each name identifies one recipient on this model across restarts. A blank name, a NUL or a duplicate fails the build. Reordering declarations keeps the writer contract unchanged.
+
+After the first save or explicit preparation, the owner can [inspect committed work](../../poc/0/databases/tests/reactions.rs) in the same host. Reading a request leaves it pending.
+
+```rust,ignore
+let db = app.run(|db: &Databases| db.clone())?;
+let home = db.at(Store::named("sqlite"));
+let jobs = app.scope(home.pending::<Todo>()).await??;
+```
+
+Configured databases attach the work when binding the selected model. An [adapter without support](../../poc/0/databases/tests/external_group.rs) refuses the binding before provisioning. Prebuilt bindings supplied to `.store(...)`, `.store_shared(...)` or `.stores(...)` do **not** collect module reactions. For a prebuilt SQL table, attach each reaction directly with `Table::with` before provisioning.
 
 The [relational family](../../families/kor-data-relational/README.md#commit-work-with-the-record) writes the request with the record. No worker needs to be running at commit. Use `while_matching("preview", Attachment::awaiting_preview())` to keep one pending request while that predicate holds. The [preview worker](../../poc/0/previews/README.md) chooses to check the source and permission again before publishing. Other workers decide what conditions their work requires.
 
@@ -610,4 +658,4 @@ Keep the choice of business conditions with the application or contributor that 
 
 For owned content, `provider::managed::owned_content::<T>()` checks declared paths against mapped leaves. Use `Proposal::record()` to capture pending bytes before consuming scalar parameters. Attach a reader in `Read::bind` for each complete row, before Data duplicates a lookup result. A scalar projection skips this step. Use `Blob::bind_from` with a private origin type when a subsequent write must verify the source of a handle.
 
-For [Cargo discovery](../../core/kor/README.md#choose-what-participates), keep `kor-data` and the selected adapter as direct dependencies. A plain alias such as `data` opts out. An explicit host can install the [Data module](src/databases.rs) itself.
+For [Cargo discovery](../../core/kor/README.md#choose-what-participates), keep `kor-data` and the selected adapter as direct dependencies. A plain alias such as `data` opts out. An [explicit host](../../poc/0/databases/README.md#install-the-adapters-explicitly) can bundle the adapters itself. A provider that implements durable work uses [`Database::with_reaction`](src/databases.rs) to attach each declaration to the binding and [`Catalog::pending`](src/provider.rs) for inspection.

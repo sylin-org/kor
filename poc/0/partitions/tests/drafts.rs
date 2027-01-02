@@ -65,7 +65,7 @@ async fn assignments() -> Test {
         Ok(())
     })
     .await
-    .expect_err("pair accepted an unrelated parent");
+    .expect_err("saved a ticket without its assignee");
     assert!(
         matches!(missing, Error::Rejected(codes) if codes == ["missing_parent"]),
         "expected a missing parent"
@@ -78,7 +78,7 @@ async fn assignments() -> Test {
         Ok(())
     })
     .await
-    .expect_err("pair ignored the new parent's capacity");
+    .expect_err("assigned a ticket beyond the new agent's capacity");
     assert!(
         matches!(full, Error::Rejected(codes) if codes == ["over_limit"]),
         "expected a capacity refusal"
@@ -112,6 +112,7 @@ async fn assignments() -> Test {
     let second = jo.id;
     let mut copy = request.duplicate();
     copy.assignee = Some(second);
+    copy.id = TicketId::fresh();
     copy.subject = "Untitled".into();
     let denied = transaction(async {
         jo.insert().await?;
@@ -119,11 +120,14 @@ async fn assignments() -> Test {
         Ok(())
     })
     .await
-    .expect_err("pair skipped the ticket policy");
+    .expect_err("accepted a title the author disallowed");
     assert!(
         matches!(denied, Error::Rejected(codes) if codes == ["title"]),
-        "expected the title rule to refuse before checking the key"
+        "expected the title rule to reject Untitled"
     );
+    assert!(Agent::find(second).await?.is_none());
+    assert!(Ticket::find(copy.id).await?.is_none());
+    copy.id = id;
     copy.subject = "Another request".into();
     let duplicate = transaction(async {
         jo.insert().await?;
@@ -131,7 +135,7 @@ async fn assignments() -> Test {
         Ok(())
     })
     .await
-    .expect_err("pair replaced an existing ticket");
+    .expect_err("insert replaced an existing ticket");
     assert!(matches!(duplicate, Error::Conflict));
     assert!(
         Agent::find(second).await?.is_none(),

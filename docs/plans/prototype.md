@@ -1,5 +1,7 @@
 # PoC 0 · What must contributors share?
 
+[Current realignment sequence](realignment.md) · Start by removing obsolete paths from each proof. A registry and a customer app can consume the same Data capability in independent roots. Freeze the customer code before testing that claim.
+
 [Current architecture review](../study/2027-01-01-architecture-review/README.md) · [Capability families](../architecture/capability-families.md) · [Application foundation](foundation.md) · [Delivery plan](delivery.md) · [Author cost](../study/p8-author-cost.md)
 
 A designer wants to keep the artwork and try another headline. An application can ask to save the picture independently of the poster.
@@ -10,7 +12,7 @@ let work = poster.artwork.save().await?;
 
 What can the next author use? [Poster](../../poc/0/poster/README.md) supplies a layout. [Marketing](../../poc/0/marketing/README.md) chooses when to save an original. [Press](../../poc/0/press/README.md) consumes the result. A developer changing the thumbnail operation should be able to explain which of those authors will notice.
 
-**This is a record of experiments.** The results describe the tested configurations at the time. Implementation is paused. The [current operation contracts](delivery.md#m0-contracts) and [unfinished changes](delivery.md#review-before-m04) take precedence over old fixtures and measurements. In particular, several experiments used a legacy numeric tenant layout. That layout says nothing about the needs of a fresh application.
+**This is a record of experiments.** The results describe the tested configurations at the time. The active work follows the [realignment waves](realignment.md). The [current operation contracts](delivery.md#m0-contracts) and [unfinished changes](delivery.md#review-before-m04) take precedence over old fixtures and measurements. In particular, several experiments used a legacy numeric tenant layout. That layout says nothing about the needs of a fresh application.
 
 ## What would convince us?
 
@@ -50,7 +52,7 @@ The original derive needed a direct LinqR dependency. [M0.3d](delivery.md#m03d-e
 
 ### P1 read compiler evidence
 
-An [outside compiler experiment](../../poc/0/questions/README.md) mapped a question onto a private row with a different field order. The [checks](../../poc/0/questions/tests/questions.rs) inspected bound values and placement of the required restriction before the limit in both SQL dialects. This experiment used LinqR 0.4.1 and knew the fields of Todo. It isolated a compiler question. Its private row has no standing as a public entity shape.
+The [outside compiler experiment](../../poc/0/questions/README.md) uses a separate physical binding per occurrence of a model. [The checks](../../poc/0/questions/tests/questions.rs) reject ambiguous identities. The [native tests](../../poc/0/relational/tests/inputs.rs) compare a catalog with two shelves on SQLite and PostgreSQL.
 
 ### P1 managed record evidence
 

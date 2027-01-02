@@ -7,6 +7,7 @@ use kor::prelude::*;
 use kor_data::{Error, Manage, Record};
 use kor_data_relational::{Database, Dialect, Error as RelationalError, SchemaChange};
 use p1_records::Customer;
+use p1_records::accounts;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -14,9 +15,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(contract(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(contract(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -24,7 +23,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres()))
 }
 
 async fn contract(db: Database) -> Test {
@@ -36,16 +35,25 @@ async fn contract(db: Database) -> Test {
         };
         let initial = table()?;
         assert_eq!(initial.name(), name.unwrap_or("customers"));
-        assert_eq!(initial.ensure().await?, SchemaChange::Created);
-        let first = App::builder().store(initial).build()?;
-        let second = App::builder().store(table()?).build()?;
-        let (winner, draft) = p1_records::race(&first, &second, |app, tenant, draft| {
-            block_on(app.scope(draft.save()).with(tenant)).unwrap()
+        let initial = std::sync::Arc::new(initial);
+        let first = accounts::<Customer>()
+            .store_shared(initial.clone())
+            .build()?;
+        assert_eq!(first.scope(initial.ensure()).await??, SchemaChange::Created);
+        let second = accounts::<Customer>().store(table()?).build()?;
+        let (winner, draft) = p1_records::race(&first, &second, |app, account, draft| {
+            block_on(app.scope(draft.save()).with(account)).unwrap()
         });
 
         let reopened = table()?;
-        assert_eq!(reopened.ensure().await?, SchemaChange::Unchanged);
-        let app = App::builder().store(reopened).build()?;
+        let reopened = std::sync::Arc::new(reopened);
+        let app = accounts::<Customer>()
+            .store_shared(reopened.clone())
+            .build()?;
+        assert_eq!(
+            app.scope(reopened.ensure()).await??,
+            SchemaChange::Unchanged
+        );
         p1_records::unique(&app, winner, draft).await?;
     }
     Ok(())
@@ -80,7 +88,7 @@ async fn catalog(db: &Database) -> Test {
     let mapped = table()?;
     mapped.ensure().await?;
     let original = db.run(|s| s.unique_keys("aliases")).await?;
-    assert_eq!(original, [vec!["__kor_tenant", "nickname"]]);
+    assert_eq!(original, [vec!["nickname"]]);
     assert_eq!(mapped.ensure().await?, SchemaChange::Unchanged);
     assert_eq!(db.run(|s| s.unique_keys("aliases")).await?, original);
     let app = App::builder().store(mapped).build()?;
@@ -90,13 +98,11 @@ async fn catalog(db: &Database) -> Test {
     let physical = match db.dialect() {
         Dialect::SqliteHeadless => {
             "CREATE TABLE aliases (
-            __kor_tenant INTEGER NOT NULL, __kor_revision INTEGER NOT NULL,
-            id INTEGER NOT NULL, nickname TEXT NOT NULL, PRIMARY KEY (__kor_tenant,id)) STRICT"
+            id INTEGER NOT NULL, nickname TEXT NOT NULL, PRIMARY KEY (id)) STRICT"
         }
         Dialect::Postgres => {
             r#"CREATE TABLE aliases (
-            __kor_tenant BIGINT NOT NULL, __kor_revision BIGINT NOT NULL,
-            id BIGINT NOT NULL, nickname TEXT COLLATE "C" NOT NULL, PRIMARY KEY (__kor_tenant,id))"#
+            id BIGINT NOT NULL, nickname TEXT COLLATE "C" NOT NULL, PRIMARY KEY (id))"#
         }
         _ => return Err(RelationalError::Unsupported.into()),
     };
@@ -133,12 +139,12 @@ async fn catalog(db: &Database) -> Test {
         matches!(refused.reason, Error::Provider(ref e) if e.downcast_ref() == Some(&RelationalError::Schema))
     );
     for definition in [
-        "(nickname)",
-        "(__kor_tenant, nickname) WHERE id > 0",
-        "(__kor_tenant, lower(nickname))",
+        "(id, nickname)",
+        "(nickname) WHERE id > 0",
+        "(lower(nickname))",
         match db.dialect() {
-            Dialect::SqliteHeadless => "(__kor_tenant, nickname COLLATE NOCASE)",
-            Dialect::Postgres => "(__kor_tenant, nickname text_pattern_ops)",
+            Dialect::SqliteHeadless => "(nickname COLLATE NOCASE)",
+            Dialect::Postgres => "(nickname text_pattern_ops)",
             _ => unreachable!(),
         },
     ] {
@@ -156,13 +162,8 @@ async fn catalog(db: &Database) -> Test {
         );
         db.run(|s| s.execute("DROP INDEX claims", &[])).await?;
     }
-    db.run(|s| {
-        s.execute(
-            "CREATE UNIQUE INDEX claims ON aliases (__kor_tenant, nickname)",
-            &[],
-        )
-    })
-    .await?;
+    db.run(|s| s.execute("CREATE UNIQUE INDEX claims ON aliases (nickname)", &[]))
+        .await?;
     assert_eq!(table()?.ensure().await?, SchemaChange::Unchanged);
     app.scope(refused.proposal.save()).await??;
     app.scope(

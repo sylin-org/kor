@@ -9,8 +9,5 @@ publish.workspace = true
 kor-data.workspace = true
 p1-domain.workspace = true
 
-[dev-dependencies]
-linqr.workspace = true
-
 [lints]
 workspace = true

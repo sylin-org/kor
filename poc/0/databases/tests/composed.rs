@@ -173,16 +173,11 @@ fn an_adapter_id_cannot_certify_disjoint_storage() -> Test {
     let wrapper = kor_data_relational::Adapter::new("other", 9, |settings| {
         Ok(kor_data_sqlite::sqlite(settings.address()))
     });
+    let providers = kor_data::adapters(native).and(wrapper);
     let mut model = manage::<Todo>();
-    model.accept(&native);
-    model.accept(&wrapper);
+    model.accept(&providers);
     let app = model
-        .install(
-            kor::App::builder()
-                .with(kor::Module::from(native))
-                .with(kor::Module::from(wrapper))
-                .with(kor_data::module()),
-        )
+        .install(kor::App::builder().with(kor::Module::from(providers)))
         .with(db(&home, HOME))
         .with(Database::new("other", home.to_string_lossy()).named(COLD))
         .default_store(HOME)

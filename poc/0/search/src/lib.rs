@@ -5,46 +5,128 @@ pub use engine::{Engine, using};
 #[cfg(feature = "vector")]
 pub mod index;
 
-use kor::{Scope, ScopeError};
-use kor_data::{Record, Records};
-use linqr::{LinqSource, Query, Rule, ScopeExt};
-use std::{fmt, marker::PhantomData, pin::Pin, sync::Arc, task::Poll};
+use kor::{AppBuilder, Contribution, Module, Scope, ScopeError, assemble};
+use kor_data::{Record, Records, WithinSelection};
+use linqr::{
+    FromRow, HasKey, LinqSource, Plan, Projected, Query,
+    capture::{Leaf, LeafTerm, Val},
+    exec::KeyArg,
+    guard::{ColumnUsage, Restricted},
+    ir::FieldId,
+    query::SelectShape,
+};
+use std::{fmt, marker::PhantomData, panic::Location, pin::Pin, sync::Arc, task::Poll};
 
-/// Install one approved input per model with AppBuilder::context.
-pub struct Text<T: Record> {
-    read: fn(&T) -> &str,
-    grants: Vec<Box<Grant<T>>>,
+/// Only identity and the chosen text cross the ranking boundary.
+struct Candidate<K> {
+    key: K,
+    text: String,
 }
-type Current = Box<dyn Fn() -> bool + Send + Sync>;
-type Grant<T> = dyn Fn() -> Result<(Rule<T>, Current), ScopeError> + Send + Sync;
 
-pub fn text<T: Record>(read: fn(&T) -> &str) -> Text<T> {
-    Text {
-        read,
-        grants: Vec::new(),
+impl<K: FromRow> kor::Projection for Candidate<K> {}
+
+impl<K: FromRow> FromRow for Candidate<K> {
+    const WIDTH: usize = K::WIDTH + 1;
+
+    fn try_from_row(
+        it: &mut dyn Iterator<Item = linqr::ir::Scalar>,
+    ) -> Result<Self, linqr::DecodeError> {
+        Ok(Self {
+            key: K::try_from_row(it)?,
+            text: String::try_from_row(it)?,
+        })
     }
 }
 
-impl<T: Record> Text<T> {
-    /// Intersect every search with the current audience's grant. Supply a
-    /// new immutable scoped fact on login or when the assignment changes.
-    #[must_use]
-    pub fn under<A: Send + Sync + 'static>(mut self, rule: fn(&A) -> Rule<T>) -> Self {
-        self.grants.push(Box::new(move || {
-            let audience = Scope::get::<A>()?;
-            let eligible = rule(&audience);
-            Ok((
-                eligible,
-                Box::new(move || Scope::get::<A>().is_ok_and(|now| Arc::ptr_eq(&now, &audience))),
-            ))
-        }));
-        self
+struct Fields<T>(Val<String>, PhantomData<fn() -> T>);
+
+impl<T: HasKey> SelectShape for Fields<T>
+where
+    T::Key: FromRow,
+{
+    type Out = Candidate<T::Key>;
+    const ARITY: usize = T::KEY_FIELDS.len() + 1;
+
+    fn terms(&self) -> Vec<LeafTerm> {
+        T::KEY_FIELDS
+            .iter()
+            .copied()
+            .map(LeafTerm::Field)
+            .chain([self.0.term()])
+            .collect()
+    }
+}
+
+/// The text this host selects for its ranking provider.
+pub struct Text<T: Record>(Plan<T, Candidate<T::Key>, Projected>);
+
+pub fn text<T: Record>(read: impl Fn(&T::Proxy) -> Val<String>) -> Text<T>
+where
+    T::Key: FromRow,
+{
+    Text(T::plan().select(|t| Fields::<T>(read(t), PhantomData)))
+}
+
+impl<T: Record> Clone for Text<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+// A shared engine can serve multiple models, each with its own text and
+// optional ranking implementation. Expose the resolved choices to Scope.
+struct Bound<T, V>(Option<Arc<V>>, PhantomData<fn() -> T>);
+
+fn resolve<T, V: Clone>(
+    optional: bool,
+) -> impl Fn(&[Contribution<'_, V>]) -> Result<Bound<T, V>, Error> {
+    move |parts| {
+        let value = match parts {
+            [] if optional => None,
+            [] => return Err(Error::Configuration),
+            [only] => Some(Arc::new(only.value.clone())),
+            [first, second, ..] => {
+                return Err(Error::Duplicate(
+                    std::any::type_name::<V>(),
+                    first.origin,
+                    second.origin,
+                ));
+            }
+        };
+        Ok(Bound(value, PhantomData))
+    }
+}
+
+/// Install once per searchable model. Supply one text declaration and
+/// engine with `.with(...)`. A ranking provider is optional.
+pub fn install<T: Record>(app: AppBuilder) -> AppBuilder {
+    let module = Module::new()
+        .with(assemble(resolve::<T, Text<T>>(false)))
+        .with(assemble(resolve::<T, Engine>(false)))
+        .with(assemble(resolve::<T, Ranking<T>>(true)));
+    app.with(module)
+        .context_from::<Bound<T, Text<T>>>()
+        .context_from::<Bound<T, Engine>>()
+        .context_from::<Bound<T, Ranking<T>>>()
+}
+
+fn current<T: Record, V: Send + Sync + 'static>() -> Result<Option<Arc<V>>, Error> {
+    let installed = Scope::get::<Bound<T, V>>().map_err(|_| Error::Configuration)?;
+    match Scope::get::<V>() {
+        Ok(selected) => Ok(Some(selected)),
+        Err(ScopeError::Missing { .. }) => Ok(installed.0.clone()),
+        Err(_) => Err(Error::Configuration),
     }
 }
 
 #[derive(Debug)]
 pub enum Error {
     Configuration,
+    Duplicate(
+        &'static str,
+        &'static Location<'static>,
+        &'static Location<'static>,
+    ),
     Selection,
     Changed,
     Embedding(kor_ai::Error),
@@ -61,6 +143,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Configuration => "Provide searchable text and an embedding engine in this scope.",
+            Self::Duplicate(input, a, b) => return write!(f, "Duplicate {input} at {a} and {b}."),
             Self::Selection => "The selection could not be read.",
             Self::Changed => "The search could not be confirmed. Repeat it in the current scope.",
             Self::Embedding(e) => return e.fmt(f),
@@ -75,7 +158,13 @@ type Compare = dyn for<'a> Fn(&'a Engine, &'a [f32], &'a [String]) -> Scores<'a>
 
 /// Optional exact L2 comparison over the eligible inputs.
 /// Return one finite, nonnegative distance per input in the original order.
-pub struct Ranking<T>(Box<Compare>, PhantomData<fn() -> T>);
+pub struct Ranking<T>(Arc<Compare>, PhantomData<fn() -> T>);
+
+impl<T> Clone for Ranking<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), PhantomData)
+    }
+}
 
 impl<T: 'static> Ranking<T> {
     pub fn new(
@@ -84,16 +173,8 @@ impl<T: 'static> Ranking<T> {
         + Sync
         + 'static,
     ) -> Self {
-        Self(Box::new(compare), PhantomData)
+        Self(Arc::new(compare), PhantomData)
     }
-    fn current() -> Result<Option<Arc<Self>>, Error> {
-        match Scope::get::<Self>() {
-            Ok(selected) => Ok(Some(selected)),
-            Err(ScopeError::Missing { .. }) => Ok(None),
-            Err(_) => Err(Error::Configuration),
-        }
-    }
-
     async fn compare(
         selected: Option<&Self>,
         engine: &Engine,
@@ -120,88 +201,152 @@ impl<T: 'static> Ranking<T> {
     }
 }
 
-pub trait Similar<T: Record> {
-    fn similar_to(self, prompt: &str) -> Ranked<'_, T>;
-}
-impl<T: Record> Similar<T> for Query<Records<T>> {
-    fn similar_to(self, prompt: &str) -> Ranked<'_, T> {
+pub trait Similar: Sized {
+    fn similar_to(self, prompt: &str) -> Ranked<'_, Self> {
         Ranked { rows: self, prompt }
     }
 }
+impl<T: Record> Similar for Query<Records<T>> {}
+impl<T: Record> Similar for Query<Restricted<'_, Records<T>>> {}
+
 #[must_use]
-pub struct Ranked<'a, T: Record> {
-    rows: Query<Records<T>>,
+pub struct Ranked<'a, Q> {
+    rows: Q,
     prompt: &'a str,
 }
-impl<T: Record> Ranked<'_, T>
+
+impl<T: Record> Ranked<'_, Query<Records<T>>>
 where
-    T::Key: Ord,
+    T::Key: Ord + KeyArg<T::Key> + FromRow + Send,
 {
-    /// Compare the eligible inputs, then repeat the original selection.
-    /// Only the second read supplies deliverable rows.
+    /// Rank eligible inputs and deliver up to `limit` current winners.
     pub async fn take(self, limit: usize) -> Result<Vec<T>, Error> {
+        self.rank(limit, |_, _| true).await
+    }
+}
+
+impl<T: Record> Ranked<'_, Query<Restricted<'_, Records<T>>>>
+where
+    T::Key: Ord + KeyArg<T::Key> + FromRow + Send,
+{
+    /// A score orders the results. Check that use before submitting any text.
+    pub async fn take(self, limit: usize) -> Result<Vec<T>, Error> {
+        self.rank(limit, |source, fields| {
+            fields.iter().all(|&field| {
+                source
+                    .columns()
+                    .allows(T::schema().col(field), ColumnUsage::Sort)
+            })
+        })
+        .await
+    }
+}
+
+impl<T, S> Ranked<'_, Query<S>>
+where
+    T: Record,
+    T::Key: Ord + KeyArg<T::Key> + FromRow + Send,
+    S: LinqSource<Entity = T> + Clone,
+    Query<S>: WithinSelection<T>,
+{
+    /// Rank eligible inputs, then reopen at most the requested winners.
+    /// Skip gaps and stale inputs without starting another ranking.
+    async fn rank(
+        self,
+        limit: usize,
+        allowed: impl Fn(&S, &[FieldId]) -> bool,
+    ) -> Result<Vec<T>, Error> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let text = Scope::get::<Text<T>>().map_err(|_| Error::Configuration)?;
-        let engine = Scope::get::<Engine>().map_err(|_| Error::Configuration)?;
-        let ranking = Ranking::<T>::current()?;
-        let (mut source, plan) = self.rows.into_parts();
-        let mut audience = Vec::new();
-        for grant in &text.grants {
-            let (rule, check) = grant().map_err(|_| Error::Selection)?;
-            source = source.seal(&rule);
-            audience.push(check);
-        }
-        let binding = source.binding_check().map_err(|_| Error::Selection)?;
-        let question = plan.all();
-        let read = async || {
-            let mut rows: Vec<T> = source
-                .clone()
+        let text = Scope::get::<Bound<T, Text<T>>>().map_err(|_| Error::Configuration)?;
+        let projection = &text.0.as_ref().ok_or(Error::Configuration)?.0;
+        projection.prepare().map_err(|_| Error::Configuration)?;
+        let fields = projection.needed_fields(false);
+        let question = projection.first();
+        let candidate = |row: &T| {
+            std::slice::from_ref(row)
                 .ask(&question)
+                .map_err(|_| Error::Selection)?
+                .ok_or(Error::Selection)
+        };
+        let engine = current::<T, Engine>()?.ok_or(Error::Configuration)?;
+        let ranking = current::<T, Ranking<T>>()?;
+        // LinqR 0.4.2 can clone a managed source and a plan separately.
+        // The source retains every restriction across both executions.
+        let (source, plan) = self.rows.into_parts();
+        if !allowed(&source, &fields) {
+            return Err(Error::Selection);
+        }
+        let read = async || {
+            let (mut rows, binding) = plan
+                .on(source.clone())
+                .read_checked(projection)
                 .await
                 .map_err(|_| Error::Selection)?;
-            rows.sort_by_key(T::key);
-            Ok::<_, Error>(rows)
+            rows.sort_by(|a, b| a.key.cmp(&b.key));
+            let inputs: Vec<_> = rows.into_iter().map(|c| (c.key, c.text)).collect();
+            Ok::<_, Error>((inputs, binding))
         };
+        let (rows, binding) = read().await?;
         let search = async {
-            let rows = read().await?;
             if rows.is_empty() {
                 return Ok(Vec::new());
             }
-            let (keys, inputs): (Vec<_>, Vec<_>) = rows
-                .into_iter()
-                .map(|row| (row.key(), (text.read)(&row).to_owned()))
-                .unzip();
-            // Even a refusal can reveal something about a revoked input.
+            let (keys, inputs): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
             let answer = Ranking::compare(ranking.as_deref(), &engine, self.prompt, &inputs).await;
-            let fresh = read().await?;
-            if fresh.len() != inputs.len()
-                || fresh
-                    .iter()
-                    .enumerate()
-                    .any(|(i, row)| row.key() != keys[i] || (text.read)(row) != inputs[i])
-            {
-                return Err(Error::Changed);
-            }
-            let distances = answer?;
-            if distances.len() != inputs.len()
-                || distances.iter().any(|d| !d.is_finite() || *d < 0.0)
-            {
-                return Err(Error::Index);
-            }
-            let mut hits: Vec<_> = distances.into_iter().zip(fresh).collect();
+            let distances = match answer {
+                Ok(values)
+                    if values.len() == inputs.len()
+                        && values.iter().all(|d| d.is_finite() && *d >= 0.0) =>
+                {
+                    values
+                }
+                result => {
+                    // A content-dependent failure cannot identify which input
+                    // caused it. Check all of them before disclosing it.
+                    let (fresh, _) = read().await?;
+                    if fresh.len() != inputs.len()
+                        || fresh
+                            .iter()
+                            .enumerate()
+                            .any(|(i, (key, text))| *key != keys[i] || *text != inputs[i])
+                    {
+                        return Err(Error::Changed);
+                    }
+                    return Err(result.err().unwrap_or(Error::Index));
+                }
+            };
+            let mut hits: Vec<_> = distances
+                .into_iter()
+                .zip(keys.into_iter().zip(inputs))
+                .collect();
+            // Stable order keeps equal distances in ascending key order.
             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-            Ok(hits.into_iter().take(limit).map(|(_, row)| row).collect())
+            let (winners, expected): (Vec<_>, Vec<_>) =
+                hits.into_iter().take(limit).map(|(_, pair)| pair).unzip();
+            let rows = T::find_many(winners)
+                .within(plan.on(source.clone()))
+                .await
+                .map_err(|_| Error::Selection)?;
+            let mut delivered = Vec::new();
+            for (row, expected) in rows.into_iter().zip(expected) {
+                if let Some(row) = row
+                    && candidate(&row)?.text == expected
+                {
+                    delivered.push(row);
+                }
+            }
+            Ok(delivered)
         };
         let mut search = std::pin::pin!(search);
         // A suspended future can be polled by a different scope.
         let same = || {
-            binding().is_ok()
-                && audience.iter().all(|check| check())
-                && Scope::get::<Engine>().is_ok_and(|e| Arc::ptr_eq(&engine, &e))
-                && Scope::get::<Text<T>>().is_ok_and(|t| Arc::ptr_eq(&text, &t))
-                && match (&ranking, Ranking::<T>::current()) {
+            allowed(&source, &fields)
+                && binding().is_ok()
+                && matches!(current::<T, Engine>(), Ok(Some(e)) if Arc::ptr_eq(&engine, &e))
+                && Scope::get::<Bound<T, Text<T>>>().is_ok_and(|t| Arc::ptr_eq(&text, &t))
+                && match (&ranking, current::<T, Ranking<T>>()) {
                     (None, Ok(None)) => true,
                     (Some(a), Ok(Some(b))) => Arc::ptr_eq(a, &b),
                     _ => false,

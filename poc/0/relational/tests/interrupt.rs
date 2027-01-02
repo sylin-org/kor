@@ -3,9 +3,10 @@
 
 use futures_executor::block_on;
 use kor::App;
-use kor_data::{Error as SaveError, Manage, Record, Tenant};
+use kor_data::{Error as SaveError, Manage, Record};
 use kor_data_relational::{Column, Database, Error, Session, Value};
 use p1_domain::{Country, Todo, TodoId};
+use p1_records::{Account, accounts};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -13,8 +14,8 @@ use std::sync::{
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const TABLE: &str = "moving_todos";
-const READ: &str = "SELECT __kor_tenant, __kor_revision, id, title, done
-                    FROM moving_todos ORDER BY __kor_tenant";
+const READ: &str = "SELECT __kor_scope_account, id, title, done
+                    FROM moving_todos ORDER BY __kor_scope_account";
 const INTERRUPTED: Error = Error::Driver("interrupted after inserting the first row");
 
 #[test]
@@ -43,20 +44,25 @@ fn todo(id: TodoId, title: &str) -> Todo {
 
 async fn resume(name: &str, fault: Fault) -> Test {
     let dir = p1_relational::scratch()?;
-    let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
-    let target = p1_relational::isolated_postgres(name)
-        .await?
-        .with_legacy_tenants();
+    let source = p1_relational::sqlite(dir.path());
+    let target = p1_relational::isolated_postgres(name).await?;
     let todos = || source.named_table::<Todo>(TABLE);
-    todos()?.ensure().await?;
-    let old = host(&source)?;
-    // Same identity, different tenants and revisions.
+    let scoped = |db: &Database| -> Test<App> {
+        Ok(accounts::<Todo>()
+            .store(db.named_table::<Todo>(TABLE)?)
+            .build()?)
+    };
+    let old = scoped(&source)?;
+    old.scope(todos()?.ensure()).await??;
+    let plan =
+        |db: &Database| -> Test<_> { Ok(old.run(|| source.handoff_to(db).include(todos()?))??) };
+    // Same identity, different accounts and contents.
     let id = TodoId::fresh();
     let mut first = old.scope(todo(id, "First").save()).await??;
     first.done = true;
     old.scope(first.save()).await??;
     old.scope(todo(id, "Second").save())
-        .with(Tenant(7))
+        .with(Account("north"))
         .await??;
 
     let fired = Arc::new(AtomicBool::new(false));
@@ -68,11 +74,7 @@ async fn resume(name: &str, fault: Fault) -> Test {
             fired: fired.clone(),
         }
     });
-    let failed = source
-        .handoff_to(&interrupted)
-        .include(todos()?)?
-        .transfer()
-        .await;
+    let failed = plan(&interrupted)?.transfer().await;
     assert!(fired.load(Ordering::SeqCst));
     let expected = match fault {
         Fault::Interrupt => INTERRUPTED,
@@ -85,7 +87,10 @@ async fn resume(name: &str, fault: Fault) -> Test {
     assert_eq!(observed.title, "First");
     assert!(observed.done);
     assert_eq!(
-        old.scope(Todo::require(id)).with(Tenant(7)).await??.title,
+        old.scope(Todo::require(id))
+            .with(Account("north"))
+            .await??
+            .title,
         "Second"
     );
     first.title = "Late edit".into();
@@ -93,7 +98,7 @@ async fn resume(name: &str, fault: Fault) -> Test {
         old.scope(first.save()).await?.err().unwrap().reason,
         SaveError::Incompatible
     ));
-    let inactive = host(&target)?;
+    let inactive = scoped(&target)?;
     let draft = todo(TodoId::fresh(), "Too early");
     let refused = inactive.scope(draft.save()).await?.err().unwrap();
     assert!(matches!(refused.reason, SaveError::Incompatible));
@@ -101,40 +106,22 @@ async fn resume(name: &str, fault: Fault) -> Test {
     assert!(inspect().await?.is_empty());
 
     // A retry cannot redirect the retired source to another empty store.
-    let other = p1_relational::isolated_postgres(&format!("{name}_other"))
-        .await?
-        .with_legacy_tenants();
+    let other = p1_relational::isolated_postgres(&format!("{name}_other")).await?;
     assert!(matches!(
-        source
-            .handoff_to(&other)
-            .include(todos()?)?
-            .transfer()
-            .await,
+        plan(&other)?.transfer().await,
         Err(Error::Incompatible | Error::Schema)
     ));
 
     let absent = dir.path().join("absent.sqlite");
-    let wrong = kor_data_sqlite::sqlite(&absent).with_legacy_tenants();
-    assert!(
-        source
-            .handoff_to(&wrong)
-            .include(todos()?)?
-            .transfer()
-            .await
-            .is_err()
-    );
+    let wrong = kor_data_sqlite::sqlite(&absent);
+    assert!(plan(&wrong)?.transfer().await.is_err());
     assert!(!absent.exists(), "retry created a new destination");
 
     // Resume with the original connection factory and the same physical target.
-    source
-        .handoff_to(&target)
-        .include(todos()?)?
-        .transfer()
-        .await?;
-    let row = |tenant, revision, title: &str, done| {
+    plan(&target)?.transfer().await?;
+    let row = |account: &str, title: &str, done| {
         vec![
-            Value::I64(tenant),
-            Value::I64(revision),
+            Value::Bytes(account.as_bytes().to_vec()),
             Value::Uuid(id.0.as_u128()),
             Value::Text(title.into()),
             Value::Bool(done),
@@ -142,20 +129,23 @@ async fn resume(name: &str, fault: Fault) -> Test {
     };
     assert_eq!(
         inspect().await?,
-        [row(0, 2, "First", true), row(7, 1, "Second", false)]
+        [row("home", "First", true), row("north", "Second", false)]
     );
-    let reopened = host(&target)?;
+    let reopened = scoped(&target)?;
     let added = reopened.scope(refused.proposal.save()).await??;
     assert_eq!(
-        host(&target)?.scope(Todo::require(added.id)).await??.title,
+        scoped(&target)?
+            .scope(Todo::require(added.id))
+            .await??
+            .title,
         "Too early"
     );
-    let retired = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+    let retired = p1_relational::sqlite(dir.path());
     assert_eq!(
         retired.table::<Country>()?.ensure().await,
         Err(Error::Incompatible)
     );
-    let original = host(&retired)?;
+    let original = scoped(&retired)?;
     let refused = original
         .scope(todo(TodoId::fresh(), "Too late").save())
         .await?
@@ -170,10 +160,8 @@ async fn resume(name: &str, fault: Fault) -> Test {
 fn leaving_out_a_managed_table_refuses_the_handoff_before_fencing() -> Test {
     block_on(async {
         let dir = p1_relational::scratch()?;
-        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
-        let target = p1_relational::isolated_postgres("partialinventory")
-            .await?
-            .with_legacy_tenants();
+        let source = p1_relational::sqlite(dir.path());
+        let target = p1_relational::isolated_postgres("partialinventory").await?;
         let todos = source.named_table::<Todo>(TABLE)?;
         todos.ensure().await?;
         source.table::<Country>()?.ensure().await?;
@@ -242,10 +230,8 @@ impl Session for FaultySession {
 fn a_missing_work_table_leaves_the_source_open_for_repair() -> Test {
     block_on(async {
         let dir = p1_relational::scratch()?;
-        let source = p1_relational::sqlite(dir.path()).with_legacy_tenants();
-        let target = p1_relational::isolated_postgres("missing_work")
-            .await?
-            .with_legacy_tenants();
+        let source = p1_relational::sqlite(dir.path());
+        let target = p1_relational::isolated_postgres("missing_work").await?;
         let jobs = source
             .named_table::<Todo>("tasks")?
             .with(kor_data::on_enter("remind", Todo::pending()))?;

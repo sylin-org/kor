@@ -15,9 +15,7 @@ type Test = Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    block_on(approval(
-        p1_relational::sqlite(dir.path()).with_legacy_tenants(),
-    ))?;
+    block_on(approval(p1_relational::sqlite(dir.path())))?;
     dir.close()?;
     Ok(())
 }
@@ -25,7 +23,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(approval(p1_relational::postgres().with_legacy_tenants()))
+    block_on(approval(p1_relational::postgres()))
 }
 
 async fn approval(db: Database) -> Test {
@@ -44,15 +42,13 @@ async fn approval(db: Database) -> Test {
     let ddl = match db.dialect() {
         Dialect::SqliteHeadless => {
             "CREATE TABLE legacy_todos (
-            __kor_tenant INTEGER NOT NULL, __kor_revision INTEGER NOT NULL,
             id BLOB NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL,
-            PRIMARY KEY (__kor_tenant, id)) STRICT"
+            PRIMARY KEY (id)) STRICT"
         }
         Dialect::Postgres => {
             r#"CREATE TABLE legacy_todos (
-            __kor_tenant BIGINT NOT NULL, __kor_revision BIGINT NOT NULL,
             id UUID NOT NULL, title TEXT COLLATE "C" NOT NULL, done BOOLEAN NOT NULL,
-            PRIMARY KEY (__kor_tenant, id))"#
+            PRIMARY KEY (id))"#
         }
         _ => return Err(Error::Unsupported.into()),
     };

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Dialect, Error, Session, Table, Value, contract,
-    mapping::{Layout, REVISION, quote, slot},
+    mapping::{Layout, quote, slot},
 };
 use kor_storage::{Library, Version};
 use linqr::{HasKey, policy::Policy};
@@ -35,8 +35,8 @@ struct Snapshot {
 }
 
 impl<T: HasKey> Table<T> {
-    /// Move one binary field to another placement in this database. Includes
-    /// every tenant. A concurrent edit invalidates the copy. No domain write,
+    /// Move one binary field to another placement in this database.
+    /// A concurrent edit invalidates the copy. No domain write,
     /// revision or reaction is produced by a successful switch.
     pub async fn relocate_to(&self, next: &Self) -> Result<usize, Error>
     where
@@ -48,8 +48,6 @@ impl<T: HasKey> Table<T> {
     /// Keep the installed write rules while moving one field.
     pub async fn relocate_with(&self, next: &Self, policy: &Policy<T>) -> Result<usize, Error> {
         if !Arc::ptr_eq(&self.db.open, &next.db.open)
-            || self.db.owner != next.db.owner
-            || self.layout.has_tenant() != next.layout.has_tenant()
             || self.name() != next.name()
             || self.limit.is_some()
             || next.limit.is_some()
@@ -125,8 +123,7 @@ impl Move {
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
-            "SELECT {keys}, {}, {} FROM {} ORDER BY {keys}",
-            quote(REVISION),
+            "SELECT {keys}, {} FROM {} ORDER BY {keys}",
             quote(&self.from.field),
             quote(&self.model.name)
         );
@@ -135,29 +132,12 @@ impl Move {
 
     fn versions(&self, s: &mut dyn Session, payload: bool) -> Result<Rows, Error> {
         let bytes = if payload { ", payload" } else { "" };
-        let prefix = if self.model.has_tenant() {
-            "tenant, "
-        } else {
-            ""
-        };
         let sql = format!(
-            "SELECT {prefix}version, size, library, checksum{bytes} FROM {} WHERE field={} AND size>=0 ORDER BY {prefix}version",
+            "SELECT version, size, library, checksum{bytes} FROM {} WHERE field={} AND size>=0 ORDER BY version",
             quote(&self.content.name),
             slot(self.dialect, 0)
         );
         s.query(&sql, &[Value::Text(self.from.field.clone())])
-    }
-
-    // Owner rows begin with the business key on fresh tables. An integer
-    // key there must never be interpreted as a legacy tenant identifier.
-    fn split_tenant<'a>(&self, row: &'a [Value]) -> Result<(Option<i64>, &'a [Value]), Error> {
-        if !self.model.has_tenant() {
-            return Ok((None, row));
-        }
-        match row {
-            [Value::I64(tenant), values @ ..] => Ok((Some(*tenant), values)),
-            _ => Err(Error::InvalidValue),
-        }
     }
 
     fn read(&self, s: &mut dyn Session) -> Result<Snapshot, Error> {
@@ -172,24 +152,22 @@ impl Move {
         let expected = self.from.library_id();
         for row in &mut versions {
             payloads.push(row.pop().ok_or(Error::InvalidValue)?);
-            let (tenant, values) = self.split_tenant(row)?;
             let [
                 version,
                 Value::I64(_),
                 Value::Bytes(location),
                 Value::Bytes(_),
-            ] = values
+            ] = row.as_slice()
             else {
                 return Err(Error::InvalidValue);
             };
-            if *location != expected || !keys.insert((tenant, id(version)?)) {
+            if *location != expected || !keys.insert(id(version)?) {
                 return Err(Error::Incompatible);
             }
         }
         for owner in &owners {
-            let (tenant, values) = self.split_tenant(owner)?;
-            let value = values.last().ok_or(Error::InvalidValue)?;
-            if !keys.contains(&(tenant, id(value)?)) {
+            let value = owner.last().ok_or(Error::InvalidValue)?;
+            if !keys.contains(&id(value)?) {
                 return Err(Error::Incomplete);
             }
         }
@@ -222,16 +200,18 @@ impl Move {
             return Err(Error::Conflict);
         }
         let [library, payload] = [0, 1].map(|n| slot(self.dialect, n));
-        let key = key_filter(self.dialect, self.model.has_tenant(), 2);
+        let key = key_filter(self.dialect, 2);
         let sql = format!(
             "UPDATE {} SET library={library}, payload={payload} WHERE {key}",
             quote(&self.content.name)
         );
         for (row, payload) in snapshot.versions.iter().zip(snapshot.payloads) {
-            let (tenant, values) = self.split_tenant(row)?;
-            let mut params = vec![Value::Bytes(self.to.library_id()), payload];
-            params.extend(tenant.map(Value::I64));
-            params.extend([Value::Text(self.from.field.clone()), values[0].clone()]);
+            let params = [
+                Value::Bytes(self.to.library_id()),
+                payload,
+                Value::Text(self.from.field.clone()),
+                row[0].clone(),
+            ];
             if s.execute(&sql, &params)? != 1 {
                 return Err(Error::Conflict);
             }
@@ -247,7 +227,7 @@ impl Snapshot {
         target: &Option<Library>,
     ) -> Result<(), Error> {
         for (row, slot) in self.versions.iter().zip(&mut self.payloads) {
-            let [.., version, Value::I64(size), _, Value::Bytes(checksum)] = row.as_slice() else {
+            let [version, Value::I64(size), _, Value::Bytes(checksum)] = row.as_slice() else {
                 return Err(Error::InvalidValue);
             };
             let version = Version(id(version)?);

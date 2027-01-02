@@ -4,11 +4,12 @@
 use futures_executor::block_on;
 use kor::App;
 use kor::prelude::*;
-use kor_data::{Error, Manage, Record, Refused, Tenant, rules};
+use kor_data::{Error, Manage, Record, Refused, rules};
 use kor_data_relational::{Column, Database, Error as SqlError, SchemaChange, Session, Value};
 use linqr::policy::Policy;
 use p1_domain::{Country, Todo, TodoId};
 use p1_records::task;
+use p1_records::{Account, accounts};
 use std::error::Error as StdError;
 use std::sync::mpsc::{Sender, channel};
 use std::task::{Context, Waker};
@@ -20,7 +21,7 @@ type Test = Result<(), Box<dyn StdError>>;
 #[test]
 fn sqlite() -> Test {
     let dir = p1_relational::scratch()?;
-    let db = p1_relational::sqlite(dir.path()).with_legacy_tenants();
+    let db = p1_relational::sqlite(dir.path());
     block_on(contract(db))?;
     dir.close()?;
     Ok(())
@@ -29,7 +30,7 @@ fn sqlite() -> Test {
 #[cfg(feature = "postgres")]
 #[test]
 fn postgres() -> Test {
-    block_on(contract(p1_relational::postgres().with_legacy_tenants()))
+    block_on(contract(p1_relational::postgres()))
 }
 
 #[entity]
@@ -126,16 +127,16 @@ async fn contract(db: Database) -> Test {
         .await??;
     let items = || db.named_table::<Todo>("work_items");
     let countries = || db.named_table::<Country>("country list");
-    items()?.ensure().await?;
     countries()?.ensure().await?;
     db.table::<Document>()?.ensure().await?;
 
-    let app = App::builder()
+    let app = accounts::<Todo>()
         .store(items()?)
         .store(countries()?)
         .store(db.table::<Document>()?)
         .build()?;
-    let other = App::builder().store(items()?).build()?;
+    let other = accounts::<Todo>().store(items()?).build()?;
+    app.scope(items()?.ensure()).await??;
     app.scope(async {
         let country = Country {
             code: "BR".into(),
@@ -181,7 +182,7 @@ async fn contract(db: Database) -> Test {
     .await??;
 
     let (id, untitled) = p1_records::todos(&app, &other).await?;
-    let reader = App::builder().read_from(items()?).build()?;
+    let reader = accounts::<Todo>().read_from(items()?).build()?;
     reader
         .scope(async {
             let mut row = Todo::query(|t| t.title == "Another")
@@ -206,13 +207,14 @@ async fn contract(db: Database) -> Test {
     // Upgrade in a separate session, retaining the old host and a pre-existing violation.
     let completion = p1_completion::rules()?;
     let original = Policy::<Todo>::new();
-    items()?.change_rules(&original, &completion).await?;
+    app.scope(items()?.change_rules(&original, &completion))
+        .await??;
     assert_eq!(
-        items()?.ensure_with(&completion).await?,
+        app.scope(items()?.ensure_with(&completion)).await??,
         SchemaChange::Unchanged
     );
     assert_eq!(
-        items()?.ensure().await,
+        app.scope(items()?.ensure()).await?,
         Err(kor_data_relational::Error::Incompatible)
     );
     let obsolete = app.scope(task("Valid", false).save()).await?.err().unwrap();
@@ -221,29 +223,35 @@ async fn contract(db: Database) -> Test {
         !t.done || t.title != "Reserved"
     })?;
     assert_eq!(
-        items()?.ensure_with(&changed).await,
+        app.scope(items()?.ensure_with(&changed)).await?,
         Err(kor_data_relational::Error::Incompatible)
     );
     assert_eq!(
-        items()?.change_rules(&original, &changed).await,
+        app.scope(items()?.change_rules(&original, &changed))
+            .await?,
         Err(kor_data_relational::Error::Incompatible)
     );
-    let wrong = App::builder().store(items()?).with(changed).build()?;
+    let wrong = accounts::<Todo>().store(items()?).with(changed).build()?;
     let incompatible = wrong
         .scope(task("Allowed", true).save())
         .await?
         .err()
         .unwrap();
     assert!(matches!(incompatible.reason, Error::Incompatible));
-    let current = App::builder().store(items()?).with(completion).build()?;
+    let current = accounts::<Todo>()
+        .store(items()?)
+        .with(completion)
+        .build()?;
     // Reuse the violating row's key in two other partitions.
     current
-        .scope(correct(&current, untitled, "Direct", Todo::save))
-        .with(Tenant(11))
+        .scope(correct(&current, untitled, "Direct", async |todo| {
+            todo.save().await
+        }))
+        .with(Account("direct"))
         .await??;
     current
         .scope(correct(&current, untitled, "Helper", save))
-        .with(Tenant(12))
+        .with(Account("helper"))
         .await??;
     current
         .scope(async {
@@ -290,9 +298,12 @@ async fn correct(
     assert_eq!(Todo::require(id).await?.title, title);
     saved.title = format!("{title} revised");
     // The same value can be saved to another scope without changing this one.
-    app.scope(saved.save()).with(Tenant(14)).await??;
+    app.scope(saved.save()).with(Account("copy")).await??;
     assert_eq!(
-        app.scope(Todo::require(id)).with(Tenant(14)).await??.title,
+        app.scope(Todo::require(id))
+            .with(Account("copy"))
+            .await??
+            .title,
         saved.title
     );
     assert_eq!(Todo::require(id).await?.title, title);
@@ -315,11 +326,11 @@ async fn cancel_after_admission(db: Database, reader: &App, id: TodoId) -> Test 
             done: done.clone(),
         }
     });
-    let app = App::builder()
+    let app = accounts::<Todo>()
         .store(writer.named_table::<Todo>("work_items")?)
         .with(p1_completion::rules()?)
         .build()?;
-    let tenant = Tenant(13);
+    let account = Account("pending");
     let draft = Todo {
         id,
         title: "In flight".into(),
@@ -332,7 +343,7 @@ async fn cancel_after_admission(db: Database, reader: &App, id: TodoId) -> Test 
     assert_eq!(sessions.try_iter().count(), 0);
 
     // The worker has executed the INSERT. Drop the caller before allowing COMMIT.
-    let mut pending = Box::pin(app.scope(save(&draft)).with(tenant));
+    let mut pending = Box::pin(app.scope(save(&draft)).with(account));
     assert!(
         pending
             .as_mut()
@@ -341,13 +352,13 @@ async fn cancel_after_admission(db: Database, reader: &App, id: TodoId) -> Test 
     );
     let release = waiting.recv_timeout(WAIT)?;
     drop(pending);
-    assert!(reader.scope(Todo::find(id)).with(tenant).await??.is_none());
+    assert!(reader.scope(Todo::find(id)).with(account).await??.is_none());
     release.send(())?;
     committed.recv_timeout(WAIT)?;
     assert_eq!(sessions.try_iter().count(), 1);
     let read = |partition| reader.scope(Todo::require(id)).with(partition);
-    assert_eq!(read(tenant).await??.title, "In flight");
-    assert_eq!(read(Tenant(12)).await??.title, "Helper revised");
+    assert_eq!(read(account).await??.title, "In flight");
+    assert_eq!(read(Account("helper")).await??.title, "Helper revised");
     Ok(())
 }
 

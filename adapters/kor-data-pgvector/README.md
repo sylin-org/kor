@@ -4,7 +4,7 @@
 
 Only `ensure` requests the `vector` extension and creates missing tables. Use a PostgreSQL installation that supplies pgvector and a role allowed to create the extension in `public`.
 
-**Placement gap.** The prototype constructs `public.__kor_vector_covers` directly for a space called `covers`. Its key combines a legacy numeric tenant with a UUID. This bypasses the framework’s contributor choices for names and partitions. The [vector family](../../families/kor-data-vector/README.md) rejects unsupported mappings. The adapter needs the resolved index name and partition before it can support those deployments.
+The vector family supplies a physical name. The adapter validates the identifier, qualifies it in `public` and binds all record values. The table has two columns, `key uuid` and `point vector(N)`. Existing three-column indexes require an explicit migration or rebuild. An incompatible layout fails before use.
 
 For the supported layout, each operation checks the shape. Putting the same key again replaces its point. Search computes pgvector's Euclidean distance for every eligible key, then orders by distance and UUID before limiting the answer. The query materializes the eligible distances so an approximate index cannot narrow the candidates.
 
